@@ -17,6 +17,56 @@ export type AwardLevel =
   | 'RUNNER_4TH'
   | 'RUNNER_5TH';
 
+export type TicketStatus = 'NOT_ISSUED' | 'ISSUED' | 'CHECKED_IN' | 'REVOKED';
+export type TicketTheme = 'riseup' | 'royal' | 'light' | 'emerald';
+
+export type EventType =
+  | 'Event'
+  | 'Hackathon'
+  | 'Workshop'
+  | 'Conference'
+  | 'Summit'
+  | 'Competition'
+  | 'Symposium'
+  | 'Bootcamp';
+
+export const EVENT_TYPES: EventType[] = [
+  'Event',
+  'Hackathon',
+  'Workshop',
+  'Conference',
+  'Summit',
+  'Competition',
+  'Symposium',
+  'Bootcamp',
+];
+
+export type TicketFieldKey =
+  | 'participantName'
+  | 'organizationName'
+  | 'eventType'
+  | 'teamName'
+  | 'email'
+  | 'contact'
+  | 'topicTitle'
+  | 'topicDomain'
+  | 'location'
+  | 'ticketId'
+  | 'qrCode';
+
+export interface TicketConfigData {
+  mode?: 'preset' | 'custom';
+  customTemplateUrl?: string;
+  overlayStyle?: 'dark-glass' | 'light-glass' | 'transparent';
+  overlayX?: number;
+  overlayY?: number;
+  overlayTextColor?: string;
+  qrPosition?: 'right' | 'bottom-right' | 'bottom-left' | 'hidden';
+  selectedFields?: TicketFieldKey[];
+  customNote?: string;
+  eventType?: string;
+}
+
 export interface User {
   id: string;
   name: string;
@@ -49,6 +99,7 @@ export interface User {
   // Admin & Event Host specific
   canApproveCertificates?: boolean;
   assignedEvent?: string;
+  eventType?: string;
   eventRounds?: string;
   eventDates?: string;
   eventPrizes?: string;
@@ -102,6 +153,18 @@ export interface User {
   awardOrientation?: 'landscape' | 'portrait';
   runnerTheme?: 'white' | 'black';
 
+  // Event Entry Ticket details
+  ticketId?: string;
+  ticketStatus?: TicketStatus;
+  ticketIssuedAt?: string;
+  ticketIssuedBy?: string;
+  ticketPassType?: string;
+  ticketVenue?: string;
+  ticketEventDate?: string;
+  ticketGate?: string;
+  ticketTheme?: TicketTheme;
+  ticketConfig?: string;
+
   // Password reset
   resetPasswordToken?: string;
   resetPasswordExpires?: string;
@@ -135,6 +198,7 @@ export interface PublicParticipantInfo {
 
   canApproveCertificates?: boolean;
   assignedEvent?: string;
+  eventType?: string;
   eventRounds?: string;
   eventDates?: string;
   eventPrizes?: string;
@@ -184,9 +248,22 @@ export interface PublicParticipantInfo {
   awardLevel?: AwardLevel;
   awardOrientation?: 'landscape' | 'portrait';
   runnerTheme?: 'white' | 'black';
+
+  // Event Entry Ticket details
+  ticketId?: string;
+  ticketStatus?: TicketStatus;
+  ticketIssuedAt?: string;
+  ticketIssuedBy?: string;
+  ticketPassType?: string;
+  ticketVenue?: string;
+  ticketEventDate?: string;
+  ticketGate?: string;
+  ticketTheme?: TicketTheme;
+  ticketConfig?: string;
 }
 
 export interface CertificateVerificationData {
+  recordType?: 'CERTIFICATE' | 'TICKET';
   certificateId: string;
   participantName: string;
   category: UserCategory;
@@ -195,12 +272,18 @@ export interface CertificateVerificationData {
   topicTitle?: string;
   topicDomain?: string;
   presentedOn: string;
+  eventType?: string;
   college?: string;
   organization?: string;
   designation?: string;
   specialization?: string;
   technicalResponsibility?: string;
   committeeRole?: string;
+  ticketPassType?: string;
+  ticketVenue?: string;
+  ticketEventDate?: string;
+  ticketGate?: string;
+  ticketStatus?: TicketStatus;
   issueDate: string;
   status: 'VALID' | 'REVOKED' | 'NOT_FOUND';
   directorName: string;

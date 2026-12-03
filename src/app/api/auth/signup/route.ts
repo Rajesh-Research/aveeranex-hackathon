@@ -34,6 +34,7 @@ export async function POST(request: NextRequest) {
       committeeRole,
       linkedinUrl,
       assignedEvent,
+      eventType,
       eventRounds,
       eventDates,
       eventPrizes,
@@ -57,17 +58,22 @@ export async function POST(request: NextRequest) {
 
     // Role-specific validation
     if (category === 'PARTICIPANT') {
+      const isCompetitionFormat =
+        !eventType || eventType === 'Hackathon' || eventType === 'Competition';
       if (
-        !teamName?.trim() ||
         !college?.trim() ||
         !location?.trim() ||
         !state?.trim() ||
-        !topicTitle?.trim() ||
-        !topicDomain?.trim() ||
-        !presentedOn?.trim()
+        !presentedOn?.trim() ||
+        (isCompetitionFormat &&
+          (!teamName?.trim() || !topicTitle?.trim() || !topicDomain?.trim()))
       ) {
         return NextResponse.json(
-          { error: 'All participant fields (Team Name, College, Location, Topic, Domain, Event) are required.' },
+          {
+            error: isCompetitionFormat
+              ? 'All participant fields (Team Name, College, Location, Topic, Domain, Event) are required.'
+              : 'Institution / Organization, City, State, and Selected Event are required.',
+          },
           { status: 400 }
         );
       }
@@ -144,6 +150,7 @@ export async function POST(request: NextRequest) {
       committeeRole: committeeRole?.trim(),
       linkedinUrl: linkedinUrl?.trim(),
       assignedEvent: assignedEvent?.trim() || presentedOn?.trim(),
+      eventType: eventType?.trim() || 'Hackathon',
       eventRounds: eventRounds?.trim(),
       eventDates: eventDates?.trim(),
       eventPrizes: eventPrizes?.trim(),

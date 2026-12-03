@@ -28,25 +28,23 @@ import {
   Building,
   Linkedin,
 } from 'lucide-react';
-import { UserCategory } from '@/lib/types';
+import { UserCategory, EVENT_TYPES, EventType } from '@/lib/types';
 
 export default function SignupPage() {
   const router = useRouter();
 
   const [category, setCategory] = useState<UserCategory>('PARTICIPANT');
 
-  useEffect(() => {
-    if (typeof window !== 'undefined') {
-      const params = new URLSearchParams(window.location.search);
-      const roleParam = params.get('role') as UserCategory | null;
-      if (
-        roleParam &&
-        ['PARTICIPANT', 'MENTOR_JURY', 'TECHNICAL_COORDINATOR', 'EVENT_COORDINATOR', 'ADMIN'].includes(roleParam)
-      ) {
-        setCategory(roleParam);
-      }
-    }
-  }, []);
+  const defaultEventOptions: { name: string; eventType?: string }[] = [
+    { name: "AVEERANEX INNOVATE ONLINE HACKATHON  Nov'26", eventType: 'Hackathon' },
+    { name: 'AVEERANEX AI & CLOUD CHALLENGE 2026', eventType: 'Hackathon' },
+    { name: 'AVEERANEX CAMPUS INVENT HACKATHON 2026', eventType: 'Hackathon' },
+  ];
+
+  const [availableEvents, setAvailableEvents] = useState<{ name: string; eventType?: string }[]>(
+    defaultEventOptions
+  );
+  const [useCustomEventInput, setUseCustomEventInput] = useState(false);
 
   const [formData, setFormData] = useState({
     name: '',
@@ -61,6 +59,7 @@ export default function SignupPage() {
     topicTitle: '',
     topicDomain: 'AI / Machine Learning',
     presentedOn: "AVEERANEX INNOVATE ONLINE HACKATHON  Nov'26",
+    eventType: 'Hackathon' as EventType,
     organization: '',
     designation: '',
     specialization: 'AI / Machine Learning',
@@ -75,6 +74,75 @@ export default function SignupPage() {
     password: '',
     confirmPassword: '',
   });
+
+  useEffect(() => {
+    let mounted = true;
+    const initFromParamsAndEvents = async () => {
+      let urlRole: UserCategory | null = null;
+      let urlEvent: string | null = null;
+      let urlType: EventType | null = null;
+
+      if (typeof window !== 'undefined') {
+        const params = new URLSearchParams(window.location.search);
+        const roleParam = params.get('role') as UserCategory | null;
+        if (
+          roleParam &&
+          ['PARTICIPANT', 'MENTOR_JURY', 'TECHNICAL_COORDINATOR', 'EVENT_COORDINATOR', 'ADMIN'].includes(roleParam)
+        ) {
+          urlRole = roleParam;
+          setCategory(roleParam);
+        }
+        const evParam = params.get('event')?.trim() || null;
+        if (evParam) urlEvent = evParam;
+
+        const typeParam = params.get('type')?.trim() as EventType | null;
+        if (typeParam && (EVENT_TYPES as string[]).includes(typeParam)) {
+          urlType = typeParam;
+        }
+      }
+
+      const mergedMap = new Map<string, { name: string; eventType?: string }>();
+      defaultEventOptions.forEach((ev) => mergedMap.set(ev.name, ev));
+
+      try {
+        const res = await fetch('/api/public/events');
+        if (res.ok) {
+          const data = await res.json();
+          const opts: { name: string; eventType?: string }[] = Array.isArray(data.eventOptions)
+            ? data.eventOptions
+            : (data.events || []).map((name: string) => ({ name, eventType: 'Hackathon' }));
+          opts.forEach((ev) => {
+            if (ev?.name) mergedMap.set(ev.name, ev);
+          });
+        }
+      } catch {
+        // Fallback safely to defaults
+      }
+
+      if (urlEvent && !mergedMap.has(urlEvent)) {
+        mergedMap.set(urlEvent, { name: urlEvent, eventType: urlType || 'Event' });
+      }
+
+      if (!mounted) return;
+      const mergedList = Array.from(mergedMap.values());
+      setAvailableEvents(mergedList);
+
+      if (urlEvent || urlType || urlRole) {
+        const matchedEventObj = urlEvent ? mergedMap.get(urlEvent) : undefined;
+        setFormData((prev) => ({
+          ...prev,
+          presentedOn: urlEvent || prev.presentedOn,
+          assignedEvent: urlEvent || prev.assignedEvent,
+          eventType: urlType || (matchedEventObj?.eventType as EventType) || prev.eventType,
+        }));
+      }
+    };
+
+    initFromParamsAndEvents();
+    return () => {
+      mounted = false;
+    };
+  }, []);
 
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -95,11 +163,9 @@ export default function SignupPage() {
     'Open Innovation & Social Impact',
   ];
 
-  const presentedOnOptions = [
-    "AVEERANEX INNOVATE ONLINE HACKATHON  Nov'26",
-    "AVEERANEX AI & CLOUD CHALLENGE 2026",
-    "AVEERANEX CAMPUS INVENT HACKATHON 2026",
-  ];
+  const presentedOnOptions = availableEvents.map((e) => e.name);
+  const isTeamBasedEvent =
+    formData.eventType === 'Hackathon' || formData.eventType === 'Competition';
 
   const handleChange = (
     e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>
@@ -273,10 +339,101 @@ export default function SignupPage() {
             </div>
 
             {/* ========================================================================= */}
-            {/* CATEGORY 1: PARTICIPANT LAYOUT (ORIGINAL LAYOUT - 100% UNTOUCHED)        */}
+            {/* CATEGORY 1: PARTICIPANT LAYOUT (SYSTEMATIC EVENT & TICKET REGISTRATION)   */}
             {/* ========================================================================= */}
             {category === 'PARTICIPANT' && (
               <>
+                {/* 0. Event Format & Particular Event Selector */}
+                <div className="p-5 rounded-2xl bg-slate-900/80 border border-orange-500/30 space-y-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <label className="block text-xs font-bold text-orange-300 uppercase tracking-wider font-mono">
+                      Select Program Format &amp; Particular Event <span className="text-rose-400">*</span>
+                    </label>
+                    <span className="text-[11px] text-slate-400">
+                      Systematic Ticket &amp; Event Mapping
+                    </span>
+                  </div>
+
+                  {/* Event Type Pills */}
+                  <div className="flex flex-wrap gap-1.5">
+                    {EVENT_TYPES.map((et) => (
+                      <button
+                        key={et}
+                        type="button"
+                        onClick={() => {
+                          setFormData((prev) => ({ ...prev, eventType: et }));
+                          setError(null);
+                        }}
+                        className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition-all ${
+                          formData.eventType === et
+                            ? 'bg-gradient-to-r from-[#FF5722] to-amber-500 border-orange-400 text-white shadow'
+                            : 'bg-slate-950 border-slate-800 text-slate-400 hover:text-white'
+                        }`}
+                      >
+                        {et}
+                      </button>
+                    ))}
+                  </div>
+
+                  {/* Particular Event Picker */}
+                  <div>
+                    <label className="block text-xs font-medium text-slate-300 mb-1.5">
+                      Registering For Particular {formData.eventType} <span className="text-rose-400">*</span>
+                    </label>
+                    <div className="relative">
+                      <Calendar className="w-4 h-4 text-slate-500 absolute left-3.5 top-3" />
+                      <select
+                        value={useCustomEventInput ? '__CUSTOM__' : formData.presentedOn}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          if (val === '__CUSTOM__') {
+                            setUseCustomEventInput(true);
+                            setFormData((prev) => ({ ...prev, presentedOn: '' }));
+                          } else {
+                            setUseCustomEventInput(false);
+                            const matched = availableEvents.find((ev) => ev.name === val);
+                            setFormData((prev) => ({
+                              ...prev,
+                              presentedOn: val,
+                              eventType:
+                                matched?.eventType &&
+                                (EVENT_TYPES as string[]).includes(matched.eventType)
+                                  ? (matched.eventType as EventType)
+                                  : prev.eventType,
+                            }));
+                          }
+                          setError(null);
+                        }}
+                        className="w-full pl-10 pr-4 py-2.5 rounded-xl bg-slate-950 border border-slate-700/80 text-white text-sm focus:border-orange-400 outline-none transition-all appearance-none cursor-pointer"
+                      >
+                        {availableEvents.map((ev) => (
+                          <option key={ev.name} value={ev.name} className="bg-slate-950 text-white">
+                            [{ev.eventType || 'Hackathon'}] {ev.name}
+                          </option>
+                        ))}
+                        <option value="__CUSTOM__" className="bg-slate-950 text-orange-300 font-semibold">
+                          + Enter a Specific Event Name Manually
+                        </option>
+                      </select>
+                    </div>
+
+                    {useCustomEventInput && (
+                      <input
+                        type="text"
+                        name="presentedOn"
+                        required
+                        placeholder={`Enter exact ${formData.eventType} name...`}
+                        value={formData.presentedOn}
+                        onChange={handleChange}
+                        className="mt-2.5 w-full px-4 py-2.5 rounded-xl bg-slate-950 border border-orange-500/50 text-white placeholder-slate-500 text-sm focus:border-orange-400 outline-none transition-all"
+                      />
+                    )}
+                    <p className="text-[11px] text-slate-400 mt-1.5">
+                      Your chosen {formData.eventType} format, Name, and Institution will be systematically placed on your Event Entry Ticket.
+                    </p>
+                  </div>
+                </div>
+
                 {/* 1. Personal & Contact Details */}
                 <div className="space-y-4">
                   <div className="flex items-center gap-2 pb-2 border-b border-aveeranex-border/40">
@@ -310,22 +467,24 @@ export default function SignupPage() {
 
                     <div>
                       <label className="block text-xs font-medium text-slate-300 mb-1.5">
-                        Team Name <span className="text-rose-400">*</span>
+                        Team Name {isTeamBasedEvent ? <span className="text-rose-400">*</span> : <span className="text-slate-500">(Optional)</span>}
                       </label>
                       <div className="relative">
                         <Users className="w-4 h-4 text-slate-500 absolute left-3.5 top-3" />
                         <input
                           type="text"
                           name="teamName"
-                          required
-                          placeholder="e.g. Neural Nexians"
+                          required={isTeamBasedEvent}
+                          placeholder={isTeamBasedEvent ? 'e.g. Neural Nexians' : 'e.g. Individual / Optional Team Name'}
                           value={formData.teamName}
                           onChange={handleChange}
                           className="w-full pl-10 pr-4 py-2.5 rounded-xl bg-slate-900/80 border border-slate-700/80 text-white placeholder-slate-500 text-sm focus:border-aveeranex-cyan outline-none transition-all"
                         />
                       </div>
                       <p className="text-[11px] text-slate-500 mt-1">
-                        Your hackathon team identifier.
+                        {isTeamBasedEvent
+                          ? 'Your hackathon / competition team identifier.'
+                          : `Optional for ${formData.eventType} attendees.`}
                       </p>
                     </div>
 
@@ -382,7 +541,7 @@ export default function SignupPage() {
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                     <div className="sm:col-span-2">
                       <label className="block text-xs font-medium text-slate-300 mb-1.5">
-                        College / University / Institution <span className="text-rose-400">*</span>
+                        College / University / Organization / Company <span className="text-rose-400">*</span>
                       </label>
                       <div className="relative">
                         <School className="w-4 h-4 text-slate-500 absolute left-3.5 top-3" />
@@ -390,12 +549,15 @@ export default function SignupPage() {
                           type="text"
                           name="college"
                           required
-                          placeholder="e.g. Indian Institute of Technology (IIT), Delhi"
+                          placeholder="e.g. Indian Institute of Technology (IIT), Delhi / Google"
                           value={formData.college}
                           onChange={handleChange}
                           className="w-full pl-10 pr-4 py-2.5 rounded-xl bg-slate-900/80 border border-slate-700/80 text-white placeholder-slate-500 text-sm focus:border-aveeranex-cyan outline-none transition-all"
                         />
                       </div>
+                      <p className="text-[11px] text-slate-500 mt-1">
+                        Automatically fetched onto your official Event Entry Ticket &amp; Certificate.
+                      </p>
                     </div>
 
                     <div>
@@ -471,78 +633,65 @@ export default function SignupPage() {
                   </div>
                 </div>
 
-                {/* 3. Hackathon Topic Presentation Details */}
+                {/* 3. Topic / Session Track Details */}
                 <div className="space-y-4">
                   <div className="flex items-center gap-2 pb-2 border-b border-aveeranex-border/40">
                     <Lightbulb className="w-4 h-4 text-aveeranex-cyan" />
                     <h3 className="text-sm font-semibold text-slate-200 uppercase tracking-wider font-mono">
-                      3. Hackathon Presentation Details
+                      3. {isTeamBasedEvent ? 'Hackathon / Competition Presentation Details' : `${formData.eventType} Session & Track Details`}
                     </h3>
                   </div>
 
                   <div className="space-y-4">
                     <div>
                       <label className="block text-xs font-medium text-slate-300 mb-1.5">
-                        Topic / Project Title <span className="text-rose-400">*</span>
+                        {isTeamBasedEvent ? (
+                          <>Topic / Project Title <span className="text-rose-400">*</span></>
+                        ) : (
+                          <>Session Topic / Area of Interest <span className="text-slate-500">(Optional)</span></>
+                        )}
                       </label>
                       <div className="relative">
                         <Lightbulb className="w-4 h-4 text-slate-500 absolute left-3.5 top-3" />
                         <input
                           type="text"
                           name="topicTitle"
-                          required
-                          placeholder="e.g. Autonomous Edge AI for Real-Time Medical Diagnostics"
+                          required={isTeamBasedEvent}
+                          placeholder={
+                            isTeamBasedEvent
+                              ? 'e.g. Autonomous Edge AI for Real-Time Medical Diagnostics'
+                              : `e.g. Track or session topic for this ${formData.eventType}`
+                          }
                           value={formData.topicTitle}
                           onChange={handleChange}
                           className="w-full pl-10 pr-4 py-2.5 rounded-xl bg-slate-900/80 border border-slate-700/80 text-white placeholder-slate-500 text-sm focus:border-aveeranex-cyan outline-none transition-all"
                         />
                       </div>
                       <p className="text-[11px] text-slate-500 mt-1">
-                        Exact innovation title presented in the hackathon round.
+                        {isTeamBasedEvent
+                          ? 'Exact innovation title presented in the hackathon round.'
+                          : `Optional interest topic fetched onto your ${formData.eventType} badge/ticket if enabled by the host.`}
                       </p>
                     </div>
 
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                      <div>
-                        <label className="block text-xs font-medium text-slate-300 mb-1.5">
-                          Topic Domain / Track <span className="text-rose-400">*</span>
-                        </label>
-                        <div className="relative">
-                          <Layers className="w-4 h-4 text-slate-500 absolute left-3.5 top-3" />
-                          <select
-                            name="topicDomain"
-                            value={formData.topicDomain}
-                            onChange={handleChange}
-                            className="w-full pl-10 pr-4 py-2.5 rounded-xl bg-slate-900 border border-slate-700/80 text-white text-sm focus:border-aveeranex-cyan outline-none transition-all appearance-none cursor-pointer"
-                          >
-                            {topicDomains.map((domain) => (
-                              <option key={domain} value={domain} className="bg-slate-900 text-white">
-                                {domain}
-                              </option>
-                            ))}
-                          </select>
-                        </div>
-                      </div>
-
-                      <div>
-                        <label className="block text-xs font-medium text-slate-300 mb-1.5">
-                          Presented On (Event Name) <span className="text-rose-400">*</span>
-                        </label>
-                        <div className="relative">
-                          <Calendar className="w-4 h-4 text-slate-500 absolute left-3.5 top-3" />
-                          <select
-                            name="presentedOn"
-                            value={formData.presentedOn}
-                            onChange={handleChange}
-                            className="w-full pl-10 pr-4 py-2.5 rounded-xl bg-slate-900 border border-slate-700/80 text-white text-sm focus:border-aveeranex-cyan outline-none transition-all appearance-none cursor-pointer"
-                          >
-                            {presentedOnOptions.map((opt) => (
-                              <option key={opt} value={opt} className="bg-slate-900 text-white">
-                                {opt}
-                              </option>
-                            ))}
-                          </select>
-                        </div>
+                    <div>
+                      <label className="block text-xs font-medium text-slate-300 mb-1.5">
+                        Topic Domain / Track <span className="text-rose-400">*</span>
+                      </label>
+                      <div className="relative">
+                        <Layers className="w-4 h-4 text-slate-500 absolute left-3.5 top-3" />
+                        <select
+                          name="topicDomain"
+                          value={formData.topicDomain}
+                          onChange={handleChange}
+                          className="w-full pl-10 pr-4 py-2.5 rounded-xl bg-slate-900 border border-slate-700/80 text-white text-sm focus:border-aveeranex-cyan outline-none transition-all appearance-none cursor-pointer"
+                        >
+                          {topicDomains.map((domain) => (
+                            <option key={domain} value={domain} className="bg-slate-900 text-white">
+                              {domain}
+                            </option>
+                          ))}
+                        </select>
                       </div>
                     </div>
                   </div>
@@ -945,9 +1094,27 @@ export default function SignupPage() {
                     </div>
                   </div>
 
-                  <div className="sm:col-span-2">
+                  <div>
                     <label className="block text-xs font-medium text-slate-300 mb-1.5">
-                      Event / Hackathon / Competition Name to Host <span className="text-rose-400">*</span>
+                      Event Format / Category <span className="text-rose-400">*</span>
+                    </label>
+                    <select
+                      name="eventType"
+                      value={formData.eventType}
+                      onChange={handleChange}
+                      className="w-full px-4 py-2.5 rounded-xl bg-slate-900 border border-slate-700/80 text-white text-sm focus:border-emerald-400 outline-none transition-all cursor-pointer"
+                    >
+                      {EVENT_TYPES.map((et) => (
+                        <option key={et} value={et} className="bg-slate-900 text-white">
+                          {et}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-medium text-slate-300 mb-1.5">
+                      Event / {formData.eventType} Name to Host <span className="text-rose-400">*</span>
                     </label>
                     <div className="relative">
                       <Calendar className="w-4 h-4 text-slate-500 absolute left-3.5 top-3" />
@@ -955,7 +1122,7 @@ export default function SignupPage() {
                         type="text"
                         name="assignedEvent"
                         required
-                        placeholder="Type your Event / Hackathon / Competition Name"
+                        placeholder={`Type your ${formData.eventType} Name`}
                         value={formData.assignedEvent}
                         onChange={handleChange}
                         className="w-full pl-10 pr-4 py-2.5 rounded-xl bg-slate-900/80 border border-slate-700/80 text-white placeholder-slate-500 text-sm focus:border-emerald-400 outline-none transition-all"
@@ -1128,9 +1295,27 @@ export default function SignupPage() {
                     </div>
                   </div>
 
+                  <div>
+                    <label className="block text-xs font-medium text-slate-300 mb-1.5">
+                      Event Format / Category <span className="text-rose-400">*</span>
+                    </label>
+                    <select
+                      name="eventType"
+                      value={formData.eventType}
+                      onChange={handleChange}
+                      className="w-full px-4 py-2.5 rounded-xl bg-slate-900 border border-slate-700/80 text-white text-sm focus:border-purple-400 outline-none transition-all cursor-pointer"
+                    >
+                      {EVENT_TYPES.map((et) => (
+                        <option key={et} value={et} className="bg-slate-900 text-white">
+                          {et}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
                   <div className="sm:col-span-2">
                     <label className="block text-xs font-medium text-slate-300 mb-1.5">
-                      Event / Hackathon / Competition Name to Host <span className="text-rose-400">*</span>
+                      Event / {formData.eventType} Name to Host <span className="text-rose-400">*</span>
                     </label>
                     <div className="relative">
                       <Calendar className="w-4 h-4 text-slate-500 absolute left-3.5 top-3" />
@@ -1138,7 +1323,7 @@ export default function SignupPage() {
                         type="text"
                         name="assignedEvent"
                         required
-                        placeholder="Type your Event / Hackathon / Competition Name"
+                        placeholder={`Type your ${formData.eventType} Name`}
                         value={formData.assignedEvent}
                         onChange={handleChange}
                         className="w-full pl-10 pr-4 py-2.5 rounded-xl bg-slate-900/80 border border-slate-700/80 text-white placeholder-slate-500 text-sm focus:border-purple-400 outline-none transition-all"

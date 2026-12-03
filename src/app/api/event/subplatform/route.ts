@@ -9,8 +9,9 @@ import {
   updateUser,
   approveCertificate,
   rejectCertificate,
+  issueEventTicket,
 } from '@/lib/db';
-import { UserCategory, AwardLevel } from '@/lib/types';
+import { UserCategory, AwardLevel, TicketTheme } from '@/lib/types';
 
 export const dynamic = 'force-dynamic';
 
@@ -60,10 +61,18 @@ export async function GET(request: NextRequest) {
       return (b.leaderboardScore || 0) - (a.leaderboardScore || 0);
     });
 
+    let parsedTicketConfig: Record<string, any> = {};
+    if (caller.ticketConfig) {
+      try {
+        parsedTicketConfig = JSON.parse(caller.ticketConfig);
+      } catch {}
+    }
+
     return NextResponse.json({
       eventName: caller.assignedEvent || caller.presentedOn || 'My Hosted Event',
       event: {
         name: caller.assignedEvent || caller.presentedOn || 'My Hosted Event',
+        eventType: caller.eventType || parsedTicketConfig.eventType || 'Hackathon',
         rounds: caller.eventRounds || '3 Rounds (Round 1: Abstract & PPT, Round 2: Prototype, Round 3: Grand Finale)',
         dates: caller.eventDates || 'Upcoming',
         prizes: caller.eventPrizes || '1st: ₹50,000 | 2nd: ₹25,000 | 3rd: ₹10,000',
@@ -71,6 +80,15 @@ export async function GET(request: NextRequest) {
         description: caller.eventDescription || '',
         approved: Boolean(caller.eventApproved),
         isLeaderboardPublished: Boolean(caller.isLeaderboardPublished),
+        ticketConfig: {
+          ...parsedTicketConfig,
+          venue: caller.ticketVenue || 'Main Auditorium / Online Event Space',
+          eventDate: caller.ticketEventDate || caller.eventDates || 'Upcoming Event Date',
+          passType: caller.ticketPassType || 'PARTICIPANT PASS',
+          gate: caller.ticketGate || 'Gate A • Main Entry',
+          theme: caller.ticketTheme || 'riseup',
+          eventType: caller.eventType || parsedTicketConfig.eventType || 'Hackathon',
+        },
       },
       users: eventUsers,
       participants,
@@ -121,10 +139,11 @@ export async function POST(request: NextRequest) {
 
     // 1. UPDATE EVENT CONFIGURATION
     if (action === 'UPDATE_EVENT') {
-      const { name, rounds, dates, prizes, bannerUrl, description, isLeaderboardPublished } = body;
+      const { name, eventType, rounds, dates, prizes, bannerUrl, description, isLeaderboardPublished } = body;
       const updatedCaller = await updateUser(caller.id, {
         assignedEvent: name?.trim() || hostEventName,
         presentedOn: name?.trim() || hostEventName,
+        eventType: eventType?.trim() || caller.eventType || 'Hackathon',
         eventRounds: rounds?.trim(),
         eventDates: dates?.trim(),
         eventPrizes: prizes?.trim(),
@@ -394,6 +413,232 @@ export async function POST(request: NextRequest) {
       const updated = await rejectCertificate(userId, reason || 'Did not meet event evaluation criteria.');
       return NextResponse.json({
         message: 'Certificate request declined with reviewer remarks.',
+        user: updated ? toPublicUser(updated) : null,
+      });
+    }
+
+    // Event-scope isolation helper for Event Ticket management
+    const callerIsSuperAdmin = caller.role === 'super_admin' || caller.email.toLowerCase() === 'info@aveeranex.com';
+    const eventScope = (caller.assignedEvent || caller.presentedOn || '').trim().toLowerCase();
+    const isInHostEvent = (u: { assignedEvent?: string; presentedOn?: string }) => {
+      if (callerIsSuperAdmin || !eventScope) return true;
+      const userEvent = (u.assignedEvent || u.presentedOn || '').trim().toLowerCase();
+      return userEvent === eventScope || userEvent.includes(eventScope) || eventScope.includes(userEvent);
+    };
+
+    const buildTicketConfigStrings = (
+      rawTicketConfig: unknown,
+      fallbackEventType?: string
+    ): { hostTicketConfigStr?: string; participantTicketConfigStr?: string } => {
+      if (!rawTicketConfig) return {};
+      try {
+        const obj =
+          typeof rawTicketConfig === 'string'
+            ? JSON.parse(rawTicketConfig)
+            : { ...(rawTicketConfig as Record<string, unknown>) };
+        const hostObj = {
+          ...obj,
+          eventType: fallbackEventType || obj.eventType || caller.eventType || 'Hackathon',
+        };
+        const { customTemplateUrl: _omit, ...liteObj } = hostObj;
+        return {
+          hostTicketConfigStr: JSON.stringify(hostObj),
+          participantTicketConfigStr: JSON.stringify(liteObj),
+        };
+      } catch {
+        return {};
+      }
+    };
+
+    const saveCallerTicketDefaults = async (cfg: {
+      passType?: string;
+      venue?: string;
+      eventDate?: string;
+      gate?: string;
+      theme?: TicketTheme;
+      eventType?: string;
+      hostTicketConfigStr?: string;
+    }) => {
+      if (
+        cfg.passType ||
+        cfg.venue ||
+        cfg.eventDate ||
+        cfg.gate ||
+        cfg.theme ||
+        cfg.eventType ||
+        cfg.hostTicketConfigStr
+      ) {
+        return updateUser(caller.id, {
+          ticketVenue: cfg.venue?.trim() || caller.ticketVenue,
+          ticketEventDate: cfg.eventDate?.trim() || caller.ticketEventDate,
+          ticketPassType: cfg.passType?.trim() || caller.ticketPassType,
+          ticketGate: cfg.gate?.trim() || caller.ticketGate,
+          ticketTheme: cfg.theme || caller.ticketTheme,
+          eventType: cfg.eventType?.trim() || caller.eventType,
+          ticketConfig:
+            cfg.hostTicketConfigStr !== undefined ? cfg.hostTicketConfigStr : caller.ticketConfig,
+        });
+      }
+      return null;
+    };
+
+    // 10. UPDATE DEFAULT EVENT TICKET CONFIGURATION
+    if (action === 'UPDATE_TICKET_CONFIG') {
+      const { venue, eventDate, passType, gate, theme, eventType, ticketConfig } = body;
+      const { hostTicketConfigStr } = buildTicketConfigStrings(ticketConfig, eventType);
+      const updatedCaller = await updateUser(caller.id, {
+        ticketVenue: venue?.trim() || caller.ticketVenue || 'Main Auditorium / Online Event Space',
+        ticketEventDate: eventDate?.trim() || caller.ticketEventDate || caller.eventDates,
+        ticketPassType: passType?.trim() || caller.ticketPassType || 'PARTICIPANT PASS',
+        ticketGate: gate?.trim() || caller.ticketGate || 'Gate A • Main Entry',
+        ticketTheme: (theme as TicketTheme) || caller.ticketTheme || 'riseup',
+        eventType: eventType?.trim() || caller.eventType || 'Hackathon',
+        ticketConfig:
+          hostTicketConfigStr !== undefined ? hostTicketConfigStr : caller.ticketConfig,
+      });
+      return NextResponse.json({
+        message: 'Event ticket settings and template saved successfully!',
+        user: updatedCaller ? toPublicUser(updatedCaller) : null,
+      });
+    }
+
+    // 11. ISSUE INDIVIDUAL EVENT ENTRY TICKET
+    if (action === 'ISSUE_TICKET') {
+      const { userId, passType, venue, eventDate, gate, theme, eventType, ticketConfig } = body;
+      const target = await getUserById(userId);
+      if (!target) {
+        return NextResponse.json({ error: 'Participant not found.' }, { status: 404 });
+      }
+      if (!isInHostEvent(target)) {
+        return NextResponse.json({ error: 'Forbidden. Participant belongs to another hosted event.' }, { status: 403 });
+      }
+
+      const { hostTicketConfigStr, participantTicketConfigStr } = buildTicketConfigStrings(
+        ticketConfig,
+        eventType
+      );
+      await saveCallerTicketDefaults({
+        passType,
+        venue,
+        eventDate,
+        gate,
+        theme,
+        eventType,
+        hostTicketConfigStr,
+      });
+
+      const updated = await issueEventTicket(userId, {
+        issuedBy: caller.name,
+        passType: passType?.trim(),
+        venue: venue?.trim(),
+        eventDate: eventDate?.trim(),
+        gate: gate?.trim(),
+        theme: theme as TicketTheme,
+        eventType: eventType?.trim() || caller.eventType,
+        ticketConfig: participantTicketConfigStr,
+      });
+
+      return NextResponse.json({
+        message: `Event ticket (${updated?.ticketId}) created for ${target.name}!`,
+        user: updated ? toPublicUser(updated) : null,
+      });
+    }
+
+    // 12. BULK ISSUE EVENT ENTRY TICKETS FOR ALL PARTICIPANTS
+    if (action === 'BULK_ISSUE_TICKETS') {
+      const { userIds, passType, venue, eventDate, gate, theme, eventType, ticketConfig, overwriteExisting } = body;
+      const { hostTicketConfigStr, participantTicketConfigStr } = buildTicketConfigStrings(
+        ticketConfig,
+        eventType
+      );
+      await saveCallerTicketDefaults({
+        passType,
+        venue,
+        eventDate,
+        gate,
+        theme,
+        eventType,
+        hostTicketConfigStr,
+      });
+
+      const allUsers = await getAllUsers();
+      const targets = allUsers.filter((u) => {
+        if ((u.category || 'PARTICIPANT') !== 'PARTICIPANT') return false;
+        if (u.email.toLowerCase() === 'info@aveeranex.com' || u.id === caller.id) return false;
+        if (!isInHostEvent(u)) return false;
+        if (Array.isArray(userIds) && !userIds.includes(u.id)) return false;
+        if (!overwriteExisting && (u.ticketStatus === 'ISSUED' || u.ticketStatus === 'CHECKED_IN')) {
+          return false;
+        }
+        return true;
+      });
+
+      let issuedCount = 0;
+      for (const target of targets) {
+        try {
+          await issueEventTicket(target.id, {
+            issuedBy: caller.name,
+            passType: passType?.trim(),
+            venue: venue?.trim(),
+            eventDate: eventDate?.trim(),
+            gate: gate?.trim(),
+            theme: theme as TicketTheme,
+            eventType: eventType?.trim() || caller.eventType,
+            ticketConfig: participantTicketConfigStr,
+          });
+          issuedCount++;
+        } catch (err) {
+          console.error('Error issuing ticket for user:', target.id, err);
+        }
+      }
+
+      return NextResponse.json({
+        message: `Successfully issued event tickets for ${issuedCount} participants!`,
+        issuedCount,
+      });
+    }
+
+    // 13. CHECK-IN / UNDO CHECK-IN PARTICIPANT TICKET AT VENUE
+    if (action === 'CHECK_IN_TICKET') {
+      const { userId, checkedIn } = body;
+      const target = await getUserById(userId);
+      if (!target) {
+        return NextResponse.json({ error: 'Participant not found.' }, { status: 404 });
+      }
+      if (!isInHostEvent(target)) {
+        return NextResponse.json({ error: 'Forbidden. Participant belongs to another hosted event.' }, { status: 403 });
+      }
+      if (!target.ticketId) {
+        return NextResponse.json({ error: 'No ticket has been issued for this participant yet.' }, { status: 400 });
+      }
+
+      const updated = await updateUser(userId, {
+        ticketStatus: checkedIn ? 'CHECKED_IN' : 'ISSUED',
+      });
+
+      return NextResponse.json({
+        message: checkedIn ? `${target.name} marked as Checked In!` : `Check-in reverted for ${target.name}.`,
+        user: updated ? toPublicUser(updated) : null,
+      });
+    }
+
+    // 14. REVOKE EVENT TICKET
+    if (action === 'REVOKE_TICKET') {
+      const { userId } = body;
+      const target = await getUserById(userId);
+      if (!target) {
+        return NextResponse.json({ error: 'Participant not found.' }, { status: 404 });
+      }
+      if (!isInHostEvent(target)) {
+        return NextResponse.json({ error: 'Forbidden. Participant belongs to another hosted event.' }, { status: 403 });
+      }
+
+      const updated = await updateUser(userId, {
+        ticketStatus: 'REVOKED',
+      });
+
+      return NextResponse.json({
+        message: `Event ticket revoked for ${target.name}.`,
         user: updated ? toPublicUser(updated) : null,
       });
     }

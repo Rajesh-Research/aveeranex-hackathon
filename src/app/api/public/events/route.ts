@@ -10,6 +10,7 @@ export async function GET() {
       .filter((u) => u.eventApproved && u.assignedEvent)
       .map((u) => ({
         name: u.assignedEvent as string,
+        eventType: u.eventType || 'Hackathon',
         hostName: u.name,
         organization: u.organization || u.college || 'Aveeranex Partner',
         rounds: u.eventRounds || '',
@@ -27,12 +28,45 @@ export async function GET() {
       ])
     );
 
+    const seenNames = new Set<string>(["AVEERANEX INNOVATE - NOV'26"]);
+    const eventOptions = [
+      {
+        name: "AVEERANEX INNOVATE - NOV'26",
+        eventType: 'Hackathon',
+        dates: '',
+        organization: 'AVEERANEX',
+      },
+    ];
+    for (const ev of approvedEvents) {
+      if (!seenNames.has(ev.name)) {
+        seenNames.add(ev.name);
+        eventOptions.push({
+          name: ev.name,
+          eventType: ev.eventType,
+          dates: ev.dates,
+          organization: ev.organization,
+        });
+      }
+    }
+
     return NextResponse.json({
       events: eventNames,
       details: approvedEvents,
+      eventOptions,
     });
   } catch (error) {
     console.error('Fetch public events error:', error);
-    return NextResponse.json({ events: ["AVEERANEX INNOVATE - NOV'26"], details: [] });
+    return NextResponse.json({
+      events: ["AVEERANEX INNOVATE - NOV'26"],
+      details: [],
+      eventOptions: [
+        {
+          name: "AVEERANEX INNOVATE - NOV'26",
+          eventType: 'Hackathon',
+          dates: '',
+          organization: 'AVEERANEX',
+        },
+      ],
+    });
   }
 }

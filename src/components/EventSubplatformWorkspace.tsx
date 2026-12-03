@@ -34,13 +34,28 @@ import {
   SlidersHorizontal,
   Move,
   Layers,
+  Ticket,
+  MapPin,
+  QrCode,
+  UserCheck,
+  Ban,
+  Copy,
 } from 'lucide-react';
 import confetti from 'canvas-confetti';
-import { PublicParticipantInfo, UserCategory, AwardLevel } from '@/lib/types';
+import {
+  PublicParticipantInfo,
+  UserCategory,
+  AwardLevel,
+  TicketTheme,
+  EVENT_TYPES,
+  TicketConfigData,
+  TicketFieldKey,
+} from '@/lib/types';
 import CertificateCanvas, {
   CertificateTemplateConfig,
   CertificateSignatureItem,
 } from '@/components/CertificateCanvas';
+import EventTicketCanvas, { DEFAULT_TICKET_FIELDS } from '@/components/EventTicketCanvas';
 
 interface EventSubplatformWorkspaceProps {
   hostUser: PublicParticipantInfo;
@@ -51,9 +66,9 @@ export default function EventSubplatformWorkspace({
   hostUser,
   onTemplateSaved,
 }: EventSubplatformWorkspaceProps) {
-  // Navigation Tabs: LEADERBOARD | SUBMISSIONS | ONBOARD | CERTIFICATES | EVENT_INFO
+  // Navigation Tabs: LEADERBOARD | SUBMISSIONS | ONBOARD | TICKETS | CERTIFICATES | EVENT_INFO
   const [activeTab, setActiveTab] = useState<
-    'LEADERBOARD' | 'SUBMISSIONS' | 'ONBOARD' | 'CERTIFICATES' | 'EVENT_INFO'
+    'LEADERBOARD' | 'SUBMISSIONS' | 'ONBOARD' | 'TICKETS' | 'CERTIFICATES' | 'EVENT_INFO'
   >('LEADERBOARD');
 
   const isEvaluator = hostUser.category === 'MENTOR_JURY' || hostUser.category === 'TECHNICAL_COORDINATOR';
@@ -65,6 +80,9 @@ export default function EventSubplatformWorkspace({
   // Event Configuration State
   const [eventTitle, setEventTitle] = useState(
     hostUser.assignedEvent || hostUser.presentedOn || "AVEERANEX INNOVATE - NOV'26"
+  );
+  const [eventType, setEventType] = useState(
+    hostUser.eventType || 'Hackathon'
   );
   const [eventRounds, setEventRounds] = useState(
     hostUser.eventRounds || '3 Rounds (Round 1: Abstract & PPT, Round 2: Prototype, Round 3: Grand Finale)'
@@ -209,6 +227,86 @@ export default function EventSubplatformWorkspace({
   // Approval action in progress
   const [awardingId, setAwardingId] = useState<string | null>(null);
 
+  // Event Entry Ticket Studio State
+  let savedTicketCfg: TicketConfigData = {};
+  if (hostUser.ticketConfig) {
+    try {
+      const parsed = JSON.parse(hostUser.ticketConfig);
+      if (parsed && typeof parsed === 'object') savedTicketCfg = parsed;
+    } catch {}
+  }
+
+  const [ticketVenue, setTicketVenue] = useState(
+    hostUser.ticketVenue || 'Main Auditorium / Online Event Space'
+  );
+  const [ticketEventDate, setTicketEventDate] = useState(
+    hostUser.ticketEventDate || hostUser.eventDates || '15 Dec 2026 • 09:00 AM'
+  );
+  const [ticketPassType, setTicketPassType] = useState(
+    hostUser.ticketPassType || 'PARTICIPANT PASS'
+  );
+  const [ticketGate, setTicketGate] = useState(
+    hostUser.ticketGate || 'Gate A • Main Entry'
+  );
+  const [ticketTheme, setTicketTheme] = useState<TicketTheme>(
+    hostUser.ticketTheme || 'riseup'
+  );
+  const [ticketMode, setTicketMode] = useState<'preset' | 'custom'>(
+    savedTicketCfg.mode || 'preset'
+  );
+  const [customTicketTemplateUrl, setCustomTicketTemplateUrl] = useState<string>(
+    savedTicketCfg.customTemplateUrl || ''
+  );
+  const [ticketOverlayStyle, setTicketOverlayStyle] = useState<'dark-glass' | 'light-glass' | 'transparent'>(
+    savedTicketCfg.overlayStyle || 'dark-glass'
+  );
+  const [ticketOverlayX, setTicketOverlayX] = useState<number>(
+    savedTicketCfg.overlayX || 0
+  );
+  const [ticketOverlayY, setTicketOverlayY] = useState<number>(
+    savedTicketCfg.overlayY || 0
+  );
+  const [ticketOverlayTextColor, setTicketOverlayTextColor] = useState<string>(
+    savedTicketCfg.overlayTextColor || '#FFFFFF'
+  );
+  const [ticketQrPosition, setTicketQrPosition] = useState<'right' | 'bottom-right' | 'bottom-left' | 'hidden'>(
+    savedTicketCfg.qrPosition || 'right'
+  );
+  const [ticketSelectedFields, setTicketSelectedFields] = useState<TicketFieldKey[]>(
+    savedTicketCfg.selectedFields && savedTicketCfg.selectedFields.length > 0
+      ? savedTicketCfg.selectedFields
+      : DEFAULT_TICKET_FIELDS
+  );
+  const [ticketCustomNote, setTicketCustomNote] = useState<string>(
+    savedTicketCfg.customNote || ''
+  );
+  const [ticketStudioSubTab, setTicketStudioSubTab] = useState<'TEMPLATE' | 'FIELDS' | 'DETAILS'>('TEMPLATE');
+  const [copiedRegLink, setCopiedRegLink] = useState(false);
+
+  const [includeHostLogoOnTicket, setIncludeHostLogoOnTicket] = useState<boolean>(
+    Boolean(hostUser.certCustomLogoUrl)
+  );
+  const [selectedTicketUserId, setSelectedTicketUserId] = useState<string | null>(null);
+  const [ticketSearch, setTicketSearch] = useState('');
+  const [ticketFilter, setTicketFilter] = useState<'ALL' | 'ISSUED' | 'PENDING' | 'CHECKED_IN'>('ALL');
+  const [ticketActionId, setTicketActionId] = useState<string | null>(null);
+  const [savingTicketConfig, setSavingTicketConfig] = useState(false);
+  const [useCustomGuestTicket, setUseCustomGuestTicket] = useState(false);
+  const [guestTicketName, setGuestTicketName] = useState('Aarav Mehta');
+  const [guestTicketOrg, setGuestTicketOrg] = useState(
+    hostUser.organization || hostUser.college || 'National Institute of Technology'
+  );
+  const [guestTicketTeam, setGuestTicketTeam] = useState('Team Innovators');
+
+  useEffect(() => {
+    if (typeof window !== 'undefined' && !isEvaluator) {
+      const params = new URLSearchParams(window.location.search);
+      if (params.get('tab') === 'TICKETS') {
+        setActiveTab('TICKETS');
+      }
+    }
+  }, [isEvaluator]);
+
   const fetchEventData = async () => {
     setLoadingUsers(true);
     try {
@@ -218,12 +316,33 @@ export default function EventSubplatformWorkspace({
         setEventUsers(data.users || []);
         if (data.event) {
           if (data.event.name) setEventTitle(data.event.name);
+          if (data.event.eventType) setEventType(data.event.eventType);
           if (data.event.rounds) setEventRounds(data.event.rounds);
           if (data.event.dates) setEventDates(data.event.dates);
           if (data.event.prizes) setEventPrizes(data.event.prizes);
           if (data.event.bannerUrl) setEventBannerUrl(data.event.bannerUrl);
           if (data.event.description) setEventDescription(data.event.description);
           setIsLeaderboardPublished(Boolean(data.event.isLeaderboardPublished));
+          if (data.event.ticketConfig) {
+            const tc = data.event.ticketConfig;
+            if (tc.venue) setTicketVenue(tc.venue);
+            if (tc.eventDate) setTicketEventDate(tc.eventDate);
+            if (tc.passType) setTicketPassType(tc.passType);
+            if (tc.gate) setTicketGate(tc.gate);
+            if (tc.theme) setTicketTheme(tc.theme);
+            if (tc.mode) setTicketMode(tc.mode);
+            if (tc.customTemplateUrl !== undefined) setCustomTicketTemplateUrl(tc.customTemplateUrl || '');
+            if (tc.overlayStyle) setTicketOverlayStyle(tc.overlayStyle);
+            if (tc.overlayX !== undefined) setTicketOverlayX(tc.overlayX);
+            if (tc.overlayY !== undefined) setTicketOverlayY(tc.overlayY);
+            if (tc.overlayTextColor) setTicketOverlayTextColor(tc.overlayTextColor);
+            if (tc.qrPosition) setTicketQrPosition(tc.qrPosition);
+            if (Array.isArray(tc.selectedFields) && tc.selectedFields.length > 0) {
+              setTicketSelectedFields(tc.selectedFields);
+            }
+            if (tc.customNote !== undefined) setTicketCustomNote(tc.customNote || '');
+            if (tc.eventType) setEventType(tc.eventType);
+          }
         }
       }
     } catch (e) {
@@ -249,6 +368,7 @@ export default function EventSubplatformWorkspace({
         body: JSON.stringify({
           action: 'UPDATE_EVENT',
           name: eventTitle,
+          eventType,
           rounds: eventRounds,
           dates: eventDates,
           prizes: eventPrizes,
@@ -491,8 +611,188 @@ export default function EventSubplatformWorkspace({
     }
   };
 
+  // Event Entry Ticket Handlers
+  const currentTicketConfig: TicketConfigData = {
+    mode: ticketMode,
+    customTemplateUrl: customTicketTemplateUrl || undefined,
+    overlayStyle: ticketOverlayStyle,
+    overlayX: ticketOverlayX,
+    overlayY: ticketOverlayY,
+    overlayTextColor: ticketOverlayTextColor,
+    qrPosition: ticketQrPosition,
+    selectedFields: ticketSelectedFields,
+    customNote: ticketCustomNote || undefined,
+    eventType,
+  };
+
+  const toggleTicketField = (fieldKey: TicketFieldKey) => {
+    setTicketSelectedFields((prev) =>
+      prev.includes(fieldKey) ? prev.filter((k) => k !== fieldKey) : [...prev, fieldKey]
+    );
+  };
+
+  const handleCopyRegistrationLink = () => {
+    if (typeof window === 'undefined') return;
+    const url = `${window.location.origin}/signup?role=PARTICIPANT&event=${encodeURIComponent(
+      eventTitle
+    )}&type=${encodeURIComponent(eventType)}`;
+    navigator.clipboard?.writeText(url);
+    setCopiedRegLink(true);
+    setStatusMsg(`Registration link copied! Participants registering via this link are tagged as "${eventType}".`);
+    setTimeout(() => setCopiedRegLink(false), 3000);
+  };
+
+  const handleSaveTicketConfig = async () => {
+    setSavingTicketConfig(true);
+    setStatusMsg(null);
+    try {
+      const res = await fetch('/api/event/subplatform', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'UPDATE_TICKET_CONFIG',
+          venue: ticketVenue,
+          eventDate: ticketEventDate,
+          passType: ticketPassType,
+          gate: ticketGate,
+          theme: ticketTheme,
+          eventType,
+          ticketConfig: JSON.stringify(currentTicketConfig),
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Failed to save ticket configuration.');
+      setStatusMsg('Event Ticket template, registration fields & settings saved!');
+      if (onTemplateSaved && data.user) onTemplateSaved(data.user);
+    } catch (err: any) {
+      setStatusMsg(err.message);
+    } finally {
+      setSavingTicketConfig(false);
+    }
+  };
+
+  const handleIssueTicket = async (userId: string) => {
+    setTicketActionId(userId);
+    setStatusMsg(null);
+    try {
+      const res = await fetch('/api/event/subplatform', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'ISSUE_TICKET',
+          userId,
+          passType: ticketPassType,
+          venue: ticketVenue,
+          eventDate: ticketEventDate,
+          gate: ticketGate,
+          theme: ticketTheme,
+          eventType,
+          ticketConfig: JSON.stringify(currentTicketConfig),
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Ticket creation failed.');
+      setSelectedTicketUserId(userId);
+      setUseCustomGuestTicket(false);
+      setStatusMsg(data.message);
+      confetti({ particleCount: 45, spread: 60, origin: { y: 0.6 } });
+      await fetchEventData();
+    } catch (err: any) {
+      setStatusMsg(err.message);
+    } finally {
+      setTicketActionId(null);
+    }
+  };
+
+  const handleBulkIssueTickets = async (overwriteExisting: boolean) => {
+    const confirmText = overwriteExisting
+      ? 'Re-issue & update Event Tickets for all registered participants using the current settings?'
+      : 'Create Event Entry Tickets for all participants who do not have a ticket yet?';
+    if (!confirm(confirmText)) return;
+    setTicketActionId('bulk');
+    setStatusMsg(null);
+    try {
+      const res = await fetch('/api/event/subplatform', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'BULK_ISSUE_TICKETS',
+          passType: ticketPassType,
+          venue: ticketVenue,
+          eventDate: ticketEventDate,
+          gate: ticketGate,
+          theme: ticketTheme,
+          eventType,
+          ticketConfig: JSON.stringify(currentTicketConfig),
+          overwriteExisting,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Bulk ticket creation failed.');
+      setStatusMsg(data.message);
+      confetti({ particleCount: 80, spread: 90, origin: { y: 0.5 } });
+      await fetchEventData();
+    } catch (err: any) {
+      setStatusMsg(err.message);
+    } finally {
+      setTicketActionId(null);
+    }
+  };
+
+  const handleCheckInTicket = async (userId: string, checkedIn: boolean) => {
+    setTicketActionId(userId);
+    setStatusMsg(null);
+    try {
+      const res = await fetch('/api/event/subplatform', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'CHECK_IN_TICKET',
+          userId,
+          checkedIn,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Check-in update failed.');
+      setStatusMsg(data.message);
+      await fetchEventData();
+    } catch (err: any) {
+      setStatusMsg(err.message);
+    } finally {
+      setTicketActionId(null);
+    }
+  };
+
+  const handleRevokeTicket = async (userId: string) => {
+    if (!confirm('Revoke this participant event entry ticket? They can be re-issued a ticket later.')) return;
+    setTicketActionId(userId);
+    setStatusMsg(null);
+    try {
+      const res = await fetch('/api/event/subplatform', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'REVOKE_TICKET',
+          userId,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Revoke failed.');
+      setStatusMsg(data.message);
+      await fetchEventData();
+    } catch (err: any) {
+      setStatusMsg(err.message);
+    } finally {
+      setTicketActionId(null);
+    }
+  };
+
   // Helpers for Studio Image Resizing & Signatories
-  const compressImageToDataUrl = (file: File, maxDim: number = 800): Promise<string> => {
+  const compressImageToDataUrl = (
+    file: File,
+    maxDim: number = 800,
+    mimeType: 'image/png' | 'image/jpeg' = 'image/png'
+  ): Promise<string> => {
     return new Promise((resolve) => {
       const reader = new FileReader();
       reader.onload = (e) => {
@@ -517,7 +817,11 @@ export default function EventSubplatformWorkspace({
           const ctx = canvas.getContext('2d');
           if (ctx) {
             ctx.drawImage(img, 0, 0, w, h);
-            resolve(canvas.toDataURL('image/png'));
+            resolve(
+              mimeType === 'image/jpeg'
+                ? canvas.toDataURL('image/jpeg', 0.86)
+                : canvas.toDataURL('image/png')
+            );
           } else {
             resolve(dataUrl);
           }
@@ -664,6 +968,36 @@ export default function EventSubplatformWorkspace({
   const allParticipants = eventUsers.filter((u) => (u.category || 'PARTICIPANT') === 'PARTICIPANT');
   const allTeamStaff = eventUsers.filter((u) => u.category && u.category !== 'PARTICIPANT');
 
+  // Event Ticket Metrics & Filtered List
+  const issuedTicketsCount = allParticipants.filter(
+    (p) => p.ticketStatus === 'ISSUED' || p.ticketStatus === 'CHECKED_IN'
+  ).length;
+  const checkedInCount = allParticipants.filter((p) => p.ticketStatus === 'CHECKED_IN').length;
+  const pendingTicketsCount = allParticipants.length - issuedTicketsCount;
+  const activeTicketUser =
+    allParticipants.find((p) => p.id === selectedTicketUserId) || allParticipants[0] || null;
+
+  const ticketParticipants = allParticipants.filter((p) => {
+    const q = ticketSearch.trim().toLowerCase();
+    const matchQ =
+      !q ||
+      p.name.toLowerCase().includes(q) ||
+      (p.college && p.college.toLowerCase().includes(q)) ||
+      (p.organization && p.organization.toLowerCase().includes(q)) ||
+      (p.teamName && p.teamName.toLowerCase().includes(q)) ||
+      p.email.toLowerCase().includes(q) ||
+      (p.ticketId && p.ticketId.toLowerCase().includes(q));
+
+    const isIssued = p.ticketStatus === 'ISSUED' || p.ticketStatus === 'CHECKED_IN';
+    const matchF =
+      ticketFilter === 'ALL' ||
+      (ticketFilter === 'ISSUED' && isIssued) ||
+      (ticketFilter === 'CHECKED_IN' && p.ticketStatus === 'CHECKED_IN') ||
+      (ticketFilter === 'PENDING' && !isIssued);
+
+    return matchQ && matchF;
+  });
+
   const filteredParticipants = allParticipants.filter((p) => {
     const matchQuery =
       searchQuery === '' ||
@@ -711,7 +1045,7 @@ export default function EventSubplatformWorkspace({
             )}
           </h2>
           <p className="text-xs text-slate-400">
-            Dedicated Event Space: review PPT submissions, evaluate rounds of evaluation, manage live leaderboards, onboard participants, and issue verified certificates.
+            Dedicated Event Space: review PPT submissions, evaluate rounds of evaluation, manage live leaderboards, onboard participants, create event entry tickets, and issue verified certificates.
           </p>
         </div>
 
@@ -753,6 +1087,18 @@ export default function EventSubplatformWorkspace({
               >
                 <UserPlus className="w-4 h-4" />
                 <span>Onboard ({allParticipants.length})</span>
+              </button>
+
+              <button
+                onClick={() => setActiveTab('TICKETS')}
+                className={`px-3.5 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all ${
+                  activeTab === 'TICKETS'
+                    ? 'bg-gradient-to-r from-orange-500 to-rose-600 text-white shadow-lg'
+                    : 'bg-slate-900 text-slate-300 border border-slate-800 hover:text-white'
+                }`}
+              >
+                <Ticket className="w-4 h-4" />
+                <span>Event Tickets ({issuedTicketsCount}/{allParticipants.length})</span>
               </button>
 
               <button
@@ -1416,6 +1762,915 @@ export default function EventSubplatformWorkspace({
                   ))}
                 </tbody>
               </table>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ======================================================== */}
+      {/* TAB: EVENT ENTRY TICKETS STUDIO & PASS GENERATOR         */}
+      {/* ======================================================== */}
+      {activeTab === 'TICKETS' && !isEvaluator && (
+        <div className="space-y-6">
+          {/* Header & Bulk Ticket Actions Bar */}
+          <div className="p-4 sm:p-5 rounded-2xl bg-gradient-to-r from-orange-950/40 via-slate-900 to-rose-950/30 border border-orange-500/30 flex flex-col lg:flex-row lg:items-center justify-between gap-4 shadow-xl">
+            <div className="space-y-1">
+              <h3 className="text-sm sm:text-base font-bold text-white flex items-center gap-2">
+                <Ticket className="w-4 h-4 text-[#FF5722]" />
+                <span>Event Entry Ticket Studio &amp; Attendee Passes</span>
+              </h3>
+              <p className="text-xs text-slate-300">
+                Create and issue pre-designed event tickets placing each participant&apos;s <strong className="text-white">Registered Name</strong> and <strong className="text-cyan-300">Organization / Institution Name</strong> automatically.
+              </p>
+              <div className="flex flex-wrap items-center gap-2 pt-1 text-[11px] font-mono">
+                <span className="px-2.5 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
+                  Issued: {issuedTicketsCount}
+                </span>
+                <span className="px-2.5 py-0.5 rounded-full bg-amber-500/15 text-amber-300 border border-amber-500/30">
+                  Pending: {pendingTicketsCount}
+                </span>
+                <span className="px-2.5 py-0.5 rounded-full bg-cyan-500/15 text-cyan-300 border border-cyan-500/30">
+                  Checked In: {checkedInCount}
+                </span>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2.5">
+              <button
+                type="button"
+                onClick={handleCopyRegistrationLink}
+                className="px-3.5 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-cyan-300 border border-cyan-500/30 text-xs font-bold flex items-center gap-1.5 transition-all"
+              >
+                <Copy className="w-3.5 h-3.5" />
+                <span>{copiedRegLink ? 'Copied Reg Link!' : `Copy ${eventType} Reg Link`}</span>
+              </button>
+
+              <button
+                type="button"
+                disabled={ticketActionId === 'bulk' || pendingTicketsCount === 0}
+                onClick={() => handleBulkIssueTickets(false)}
+                className="px-4 py-2.5 rounded-xl bg-gradient-to-r from-[#FF5722] to-amber-500 hover:brightness-110 text-white text-xs font-bold shadow-lg flex items-center gap-1.5 disabled:opacity-40 transition-all"
+              >
+                <Ticket className="w-4 h-4" />
+                <span>
+                  {ticketActionId === 'bulk'
+                    ? 'Issuing Tickets...'
+                    : `Issue All Pending Tickets (${pendingTicketsCount})`}
+                </span>
+              </button>
+
+              {issuedTicketsCount > 0 && (
+                <button
+                  type="button"
+                  disabled={ticketActionId === 'bulk'}
+                  onClick={() => handleBulkIssueTickets(true)}
+                  className="px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 text-xs font-bold transition-all disabled:opacity-40"
+                >
+                  Update All Issued Tickets
+                </button>
+              )}
+            </div>
+          </div>
+
+          {/* 12-Column Ticket Studio Grid */}
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+            {/* Left Controls Panel (4 cols) */}
+            <div className="lg:col-span-4 space-y-4 p-5 rounded-2xl bg-slate-900/80 border border-slate-800 shadow-xl">
+              <div className="border-b border-slate-800 pb-2.5 flex items-center justify-between">
+                <h4 className="text-xs font-bold text-white uppercase tracking-wider font-mono flex items-center gap-1.5">
+                  <Sliders className="w-3.5 h-3.5 text-orange-400" />
+                  <span>Ticket Studio Controls</span>
+                </h4>
+                <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-orange-500/15 text-orange-300 border border-orange-500/30">
+                  {eventType}
+                </span>
+              </div>
+
+              {/* 3 Studio Sub-Tabs: Template | Fetch Fields | Details */}
+              <div className="grid grid-cols-3 gap-1 p-1 bg-slate-950 rounded-xl border border-slate-800 text-[11px] font-bold">
+                {(
+                  [
+                    { id: 'TEMPLATE', label: 'Template' },
+                    { id: 'FIELDS', label: 'Fetch Fields' },
+                    { id: 'DETAILS', label: 'Details' },
+                  ] as const
+                ).map((st) => (
+                  <button
+                    key={st.id}
+                    type="button"
+                    onClick={() => setTicketStudioSubTab(st.id)}
+                    className={`py-1.5 rounded-lg transition-all ${
+                      ticketStudioSubTab === st.id
+                        ? 'bg-gradient-to-r from-[#FF5722] to-amber-500 text-white shadow'
+                        : 'text-slate-400 hover:text-white'
+                    }`}
+                  >
+                    {st.label}
+                  </button>
+                ))}
+              </div>
+
+              {/* SUBTAB 1: TEMPLATE MODE (PRE-DESIGNED OR UPLOAD CUSTOM TEMPLATE) */}
+              {ticketStudioSubTab === 'TEMPLATE' && (
+                <div className="space-y-4 animate-in fade-in duration-150">
+                  {/* Event Category / Format Selector */}
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-300 mb-1">
+                      Event Category / Format
+                    </label>
+                    <select
+                      value={eventType}
+                      onChange={(e) => setEventType(e.target.value)}
+                      className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-white text-xs outline-none focus:border-orange-400 cursor-pointer"
+                    >
+                      {EVENT_TYPES.map((et) => (
+                        <option key={et} value={et}>
+                          {et}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  {/* Ticket Mode Switcher */}
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-300 mb-1.5">
+                      Ticket Template Mode
+                    </label>
+                    <div className="grid grid-cols-2 gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setTicketMode('preset')}
+                        className={`p-2 rounded-xl text-xs font-bold border transition-all ${
+                          ticketMode === 'preset'
+                            ? 'bg-orange-500/20 border-orange-400 text-white shadow'
+                            : 'bg-slate-950 border-slate-800 text-slate-400 hover:text-white'
+                        }`}
+                      >
+                        Pre-Designed
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setTicketMode('custom')}
+                        className={`p-2 rounded-xl text-xs font-bold border transition-all ${
+                          ticketMode === 'custom'
+                            ? 'bg-cyan-500/20 border-cyan-400 text-white shadow'
+                            : 'bg-slate-950 border-slate-800 text-slate-400 hover:text-white'
+                        }`}
+                      >
+                        Upload Custom
+                      </button>
+                    </div>
+                  </div>
+
+                  {ticketMode === 'preset' ? (
+                    <>
+                      <div>
+                        <label className="block text-xs font-semibold text-slate-300 mb-1.5">
+                          Pre-Designed Ticket Style
+                        </label>
+                        <div className="grid grid-cols-2 gap-2">
+                          {[
+                            { id: 'riseup', label: 'RISEUP Dark' },
+                            { id: 'royal', label: 'Royal Gold' },
+                            { id: 'light', label: 'Clean Light' },
+                            { id: 'emerald', label: 'Tech Emerald' },
+                          ].map((th) => (
+                            <button
+                              key={th.id}
+                              type="button"
+                              onClick={() => setTicketTheme(th.id as TicketTheme)}
+                              className={`p-2 rounded-xl text-xs font-bold border transition-all ${
+                                ticketTheme === th.id
+                                  ? 'bg-orange-500/20 border-orange-400 text-white shadow'
+                                  : 'bg-slate-950 border-slate-800 text-slate-400 hover:text-white'
+                              }`}
+                            >
+                              {th.label}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+
+                      {customLogoUrl && (
+                        <label className="flex items-center justify-between p-2.5 rounded-xl bg-slate-950 border border-slate-800 cursor-pointer text-xs">
+                          <span className="text-slate-300 font-semibold">Show Host Logo on Ticket</span>
+                          <input
+                            type="checkbox"
+                            checked={includeHostLogoOnTicket}
+                            onChange={(e) => setIncludeHostLogoOnTicket(e.target.checked)}
+                            className="accent-orange-500 w-4 h-4"
+                          />
+                        </label>
+                      )}
+                    </>
+                  ) : (
+                    <div className="space-y-3 p-3 rounded-xl bg-slate-950 border border-cyan-500/30">
+                      <div className="flex items-center justify-between">
+                        <span className="text-xs font-bold text-white flex items-center gap-1.5">
+                          <ImageIcon className="w-3.5 h-3.5 text-cyan-400" />
+                          <span>Host Custom Template</span>
+                        </span>
+                        {customTicketTemplateUrl && (
+                          <button
+                            type="button"
+                            onClick={() => setCustomTicketTemplateUrl('')}
+                            className="text-[10px] text-rose-400 hover:text-rose-300 font-semibold"
+                          >
+                            Remove
+                          </button>
+                        )}
+                      </div>
+
+                      <div className="flex items-center gap-2.5">
+                        <input
+                          type="file"
+                          id="customTicketBgFile"
+                          accept="image/png,image/jpeg,image/webp"
+                          className="hidden"
+                          onChange={async (e) => {
+                            const file = e.target.files?.[0];
+                            if (file) {
+                              const url = await compressImageToDataUrl(file, 1600, 'image/jpeg');
+                              setCustomTicketTemplateUrl(url);
+                            }
+                          }}
+                        />
+                        <label
+                          htmlFor="customTicketBgFile"
+                          className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-cyan-300 border border-slate-700 text-xs font-semibold cursor-pointer inline-flex items-center gap-1.5"
+                        >
+                          <Upload className="w-3.5 h-3.5" />
+                          <span>{customTicketTemplateUrl ? 'Change Artwork' : 'Upload Artwork'}</span>
+                        </label>
+                        {customTicketTemplateUrl && (
+                          <span className="text-[11px] text-emerald-400 font-mono font-bold">✓ Loaded</span>
+                        )}
+                      </div>
+                      <p className="text-[10px] text-slate-500">
+                        Recommended size: 2200 &times; 860 px (~2.5:1 ratio, PNG/JPG/WebP). Fetched participant details &amp; QR overlay cleanly on top.
+                      </p>
+
+                      {/* Overlay Card Style */}
+                      <div>
+                        <label className="block text-[11px] text-slate-300 font-semibold mb-1">
+                          Attendee Overlay Style
+                        </label>
+                        <div className="grid grid-cols-3 gap-1">
+                          {[
+                            { id: 'dark-glass', label: 'Dark Glass' },
+                            { id: 'light-glass', label: 'Light Frost' },
+                            { id: 'transparent', label: 'Text Only' },
+                          ].map((ov) => (
+                            <button
+                              key={ov.id}
+                              type="button"
+                              onClick={() => setTicketOverlayStyle(ov.id as any)}
+                              className={`py-1.5 rounded-lg text-[10px] font-bold border ${
+                                ticketOverlayStyle === ov.id
+                                  ? 'bg-cyan-600/30 border-cyan-400 text-white'
+                                  : 'bg-slate-900 border-slate-800 text-slate-400'
+                              }`}
+                            >
+                              {ov.label}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+
+                      {ticketOverlayStyle === 'transparent' && (
+                        <div className="flex items-center justify-between text-xs">
+                          <span className="text-slate-400 text-[11px]">Overlay Text Color</span>
+                          <input
+                            type="color"
+                            value={ticketOverlayTextColor}
+                            onChange={(e) => setTicketOverlayTextColor(e.target.value)}
+                            className="w-7 h-6 rounded border border-slate-700 bg-transparent cursor-pointer"
+                          />
+                        </div>
+                      )}
+
+                      {/* Overlay Positioning Sliders */}
+                      <div className="space-y-1.5 pt-1">
+                        <div className="flex items-center justify-between text-[11px] text-slate-400">
+                          <span>Overlay X ({ticketOverlayX}px)</span>
+                          <input
+                            type="range"
+                            min="-60"
+                            max="350"
+                            step="10"
+                            value={ticketOverlayX}
+                            onChange={(e) => setTicketOverlayX(Number(e.target.value))}
+                            className="w-32 accent-cyan-400"
+                          />
+                        </div>
+                        <div className="flex items-center justify-between text-[11px] text-slate-400">
+                          <span>Overlay Y ({ticketOverlayY}px)</span>
+                          <input
+                            type="range"
+                            min="-110"
+                            max="140"
+                            step="10"
+                            value={ticketOverlayY}
+                            onChange={(e) => setTicketOverlayY(Number(e.target.value))}
+                            className="w-32 accent-cyan-400"
+                          />
+                        </div>
+                      </div>
+
+                      {/* QR Code Position */}
+                      <div>
+                        <label className="block text-[11px] text-slate-300 font-semibold mb-1">
+                          QR Code Placement
+                        </label>
+                        <div className="grid grid-cols-2 gap-1">
+                          {[
+                            { id: 'right', label: 'Right Panel' },
+                            { id: 'bottom-right', label: 'Bottom Right' },
+                            { id: 'bottom-left', label: 'Bottom Left' },
+                            { id: 'hidden', label: 'Hidden' },
+                          ].map((qp) => (
+                            <button
+                              key={qp.id}
+                              type="button"
+                              onClick={() => setTicketQrPosition(qp.id as any)}
+                              className={`py-1 rounded-lg text-[10px] font-bold border ${
+                                ticketQrPosition === qp.id
+                                  ? 'bg-cyan-600/30 border-cyan-400 text-white'
+                                  : 'bg-slate-900 border-slate-800 text-slate-400'
+                              }`}
+                            >
+                              {qp.label}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* SUBTAB 2: SYSTEMATIC PARTICIPANT REGISTRATION FIELD FETCHER */}
+              {ticketStudioSubTab === 'FIELDS' && (
+                <div className="space-y-3 animate-in fade-in duration-150">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[11px] text-slate-300 font-semibold">
+                      Systematic Field Mapping ({ticketSelectedFields.length} active)
+                    </span>
+                    <div className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => setTicketSelectedFields(DEFAULT_TICKET_FIELDS)}
+                        className="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-[10px] font-bold text-cyan-300"
+                      >
+                        Essential
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setTicketSelectedFields([
+                            'participantName',
+                            'organizationName',
+                            'eventType',
+                            'teamName',
+                            'email',
+                            'contact',
+                            'topicTitle',
+                            'topicDomain',
+                            'location',
+                            'ticketId',
+                            'qrCode',
+                          ])
+                        }
+                        className="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-[10px] font-bold text-emerald-300"
+                      >
+                        Full Profile
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setTicketSelectedFields(['participantName', 'organizationName', 'ticketId', 'qrCode'])
+                        }
+                        className="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-[10px] font-bold text-slate-300"
+                      >
+                        Minimal
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="space-y-1.5 max-h-[340px] overflow-y-auto pr-1">
+                    {(
+                      [
+                        {
+                          key: 'participantName' as TicketFieldKey,
+                          label: 'Registered Full Name',
+                          sample: activeTicketUser?.name || guestTicketName || 'Pooja Sharma',
+                        },
+                        {
+                          key: 'organizationName' as TicketFieldKey,
+                          label: 'Organization / Institution',
+                          sample:
+                            activeTicketUser?.college ||
+                            activeTicketUser?.organization ||
+                            guestTicketOrg ||
+                            'Vel Tech University',
+                        },
+                        {
+                          key: 'eventType' as TicketFieldKey,
+                          label: 'Event Format Badge',
+                          sample: eventType,
+                        },
+                        {
+                          key: 'teamName' as TicketFieldKey,
+                          label: 'Team Name',
+                          sample: activeTicketUser?.teamName || 'Neural Nexians',
+                        },
+                        {
+                          key: 'email' as TicketFieldKey,
+                          label: 'Email ID',
+                          sample: activeTicketUser?.email || 'participant@example.com',
+                        },
+                        {
+                          key: 'contact' as TicketFieldKey,
+                          label: 'Contact Phone',
+                          sample: activeTicketUser?.contact || '+91 9876543210',
+                        },
+                        {
+                          key: 'topicTitle' as TicketFieldKey,
+                          label: 'Project / Session Topic',
+                          sample: activeTicketUser?.topicTitle || 'Edge AI Diagnostics',
+                        },
+                        {
+                          key: 'topicDomain' as TicketFieldKey,
+                          label: 'Domain / Track',
+                          sample: activeTicketUser?.topicDomain || 'AI / Machine Learning',
+                        },
+                        {
+                          key: 'location' as TicketFieldKey,
+                          label: 'City / State',
+                          sample:
+                            [activeTicketUser?.location, activeTicketUser?.state]
+                              .filter(Boolean)
+                              .join(', ') || 'Bengaluru, Karnataka',
+                        },
+                        {
+                          key: 'ticketId' as TicketFieldKey,
+                          label: 'Unique Ticket ID',
+                          sample: activeTicketUser?.ticketId || 'AVX-TKT-2026-4821A',
+                        },
+                        {
+                          key: 'qrCode' as TicketFieldKey,
+                          label: 'Scannable Entry QR Code',
+                          sample: 'Public Verification Link',
+                        },
+                      ]
+                    ).map((item) => {
+                      const checked = ticketSelectedFields.includes(item.key);
+                      return (
+                        <label
+                          key={item.key}
+                          className={`flex items-start gap-2.5 p-2.5 rounded-xl border cursor-pointer transition-all text-xs ${
+                            checked
+                              ? 'bg-orange-500/10 border-orange-500/40 text-white'
+                              : 'bg-slate-950 border-slate-800 text-slate-400 hover:border-slate-700'
+                          }`}
+                        >
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={() => toggleTicketField(item.key)}
+                            className="accent-orange-500 mt-0.5 shrink-0"
+                          />
+                          <div className="min-w-0 flex-1">
+                            <div className="font-semibold text-[11px]">{item.label}</div>
+                            <div className="text-[10px] text-cyan-300/80 font-mono truncate">
+                              Fetched: {item.sample}
+                            </div>
+                          </div>
+                        </label>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              {/* SUBTAB 3: EVENT TICKET DETAILS & WALK-IN PASS */}
+              {ticketStudioSubTab === 'DETAILS' && (
+                <div className="space-y-3 animate-in fade-in duration-150">
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-300 mb-1">
+                      Pass Type / Access Badge
+                    </label>
+                    <div className="flex flex-wrap gap-1 mb-1.5">
+                      {[
+                        'PARTICIPANT PASS',
+                        'WORKSHOP PASS',
+                        'DELEGATE PASS',
+                        'SUMMIT PASS',
+                        'FINALIST PASS',
+                        'VIP PASS',
+                      ].map((preset) => (
+                        <button
+                          key={preset}
+                          type="button"
+                          onClick={() => setTicketPassType(preset)}
+                          className={`px-2 py-0.5 rounded text-[10px] font-mono font-bold border ${
+                            ticketPassType === preset
+                              ? 'bg-cyan-600/30 border-cyan-400 text-cyan-200'
+                              : 'bg-slate-950 border-slate-800 text-slate-400 hover:text-white'
+                          }`}
+                        >
+                          {preset}
+                        </button>
+                      ))}
+                    </div>
+                    <input
+                      type="text"
+                      value={ticketPassType}
+                      onChange={(e) => setTicketPassType(e.target.value)}
+                      placeholder="PARTICIPANT PASS"
+                      className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-white text-xs outline-none focus:border-orange-400"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-300 mb-1">
+                      Event Date &amp; Reporting Time
+                    </label>
+                    <input
+                      type="text"
+                      value={ticketEventDate}
+                      onChange={(e) => setTicketEventDate(e.target.value)}
+                      placeholder="15 Dec 2026 • 09:00 AM"
+                      className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-white text-xs outline-none focus:border-orange-400"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-300 mb-1">
+                      Event Venue / Mode
+                    </label>
+                    <input
+                      type="text"
+                      value={ticketVenue}
+                      onChange={(e) => setTicketVenue(e.target.value)}
+                      placeholder="Main Auditorium / Online Event Space"
+                      className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-white text-xs outline-none focus:border-orange-400"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-300 mb-1">
+                      Entry Gate / Zone
+                    </label>
+                    <input
+                      type="text"
+                      value={ticketGate}
+                      onChange={(e) => setTicketGate(e.target.value)}
+                      placeholder="Gate A • Main Entry"
+                      className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-white text-xs outline-none focus:border-orange-400"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-300 mb-1">
+                      Custom Entry Note / Instructions
+                    </label>
+                    <input
+                      type="text"
+                      value={ticketCustomNote}
+                      onChange={(e) => setTicketCustomNote(e.target.value)}
+                      placeholder="e.g. Carry College / Employee ID Card"
+                      className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-white text-xs outline-none focus:border-orange-400"
+                    />
+                  </div>
+
+                  {/* Quick Custom / Walk-in Guest Pass Section */}
+                  <div className="pt-2 border-t border-slate-800 space-y-2.5">
+                    <label className="flex items-center justify-between cursor-pointer text-xs">
+                      <span className="font-semibold text-slate-300">Quick Custom / Walk-in Pass</span>
+                      <input
+                        type="checkbox"
+                        checked={useCustomGuestTicket}
+                        onChange={(e) => setUseCustomGuestTicket(e.target.checked)}
+                        className="accent-orange-500 w-4 h-4"
+                      />
+                    </label>
+
+                    {useCustomGuestTicket && (
+                      <div className="space-y-2 p-3 rounded-xl bg-slate-950 border border-slate-800 animate-in fade-in duration-150">
+                        <input
+                          type="text"
+                          value={guestTicketName}
+                          onChange={(e) => setGuestTicketName(e.target.value)}
+                          placeholder="Attendee Full Name"
+                          className="w-full px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-white text-xs outline-none focus:border-orange-400"
+                        />
+                        <input
+                          type="text"
+                          value={guestTicketOrg}
+                          onChange={(e) => setGuestTicketOrg(e.target.value)}
+                          placeholder="Organization / Institution Name"
+                          className="w-full px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-white text-xs outline-none focus:border-orange-400"
+                        />
+                        <input
+                          type="text"
+                          value={guestTicketTeam}
+                          onChange={(e) => setGuestTicketTeam(e.target.value)}
+                          placeholder="Team Name (Optional)"
+                          className="w-full px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-white text-xs outline-none focus:border-orange-400"
+                        />
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              <button
+                type="button"
+                onClick={handleSaveTicketConfig}
+                disabled={savingTicketConfig}
+                className="w-full py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-cyan-300 border border-slate-700 text-xs font-bold transition-all disabled:opacity-50"
+              >
+                {savingTicketConfig ? 'Saving Settings...' : 'Save Ticket Template & Settings'}
+              </button>
+            </div>
+
+            {/* Right Live Ticket Preview (8 cols) */}
+            <div
+              id="ticket-preview-anchor"
+              className="lg:col-span-8 p-5 rounded-2xl bg-slate-900/70 border border-slate-800 space-y-4"
+            >
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-800 pb-3">
+                <div>
+                  <span className="text-xs font-mono text-orange-400 uppercase font-bold flex items-center gap-1.5">
+                    <QrCode className="w-3.5 h-3.5" />
+                    <span>Live Ticket Canvas Preview</span>
+                  </span>
+                  <div className="text-xs text-slate-300 mt-0.5">
+                    {useCustomGuestTicket ? (
+                      <span>
+                        Custom Walk-in Pass: <strong className="text-white">{guestTicketName || 'Attendee'}</strong> &bull;{' '}
+                        <span className="text-cyan-300">{guestTicketOrg || 'Institution'}</span>
+                      </span>
+                    ) : activeTicketUser ? (
+                      <span>
+                        Attendee: <strong className="text-white">{activeTicketUser.name}</strong> &bull;{' '}
+                        <span className="text-cyan-300">
+                          {activeTicketUser.college || activeTicketUser.organization || 'Registered Institution'}
+                        </span>
+                      </span>
+                    ) : (
+                      <span>Sample Pre-Designed Ticket (Onboard participants to issue individual passes)</span>
+                    )}
+                  </div>
+                </div>
+
+                {!useCustomGuestTicket &&
+                  activeTicketUser &&
+                  activeTicketUser.ticketStatus !== 'ISSUED' &&
+                  activeTicketUser.ticketStatus !== 'CHECKED_IN' && (
+                    <button
+                      type="button"
+                      disabled={ticketActionId === activeTicketUser.id}
+                      onClick={() => handleIssueTicket(activeTicketUser.id)}
+                      className="px-4 py-2 rounded-xl bg-gradient-to-r from-[#FF5722] to-amber-500 hover:brightness-110 text-white text-xs font-bold shadow flex items-center gap-1.5 shrink-0 disabled:opacity-50"
+                    >
+                      <Ticket className="w-3.5 h-3.5" />
+                      <span>
+                        {ticketActionId === activeTicketUser.id
+                          ? 'Issuing...'
+                          : `Issue Ticket for ${activeTicketUser.name}`}
+                      </span>
+                    </button>
+                  )}
+              </div>
+
+              <EventTicketCanvas
+                participantName={
+                  useCustomGuestTicket
+                    ? guestTicketName || 'Walk-in Attendee'
+                    : activeTicketUser?.name || 'Aarav Mehta'
+                }
+                organizationName={
+                  useCustomGuestTicket
+                    ? guestTicketOrg || 'Partner Institution'
+                    : activeTicketUser?.college ||
+                      activeTicketUser?.organization ||
+                      hostUser.organization ||
+                      hostUser.college ||
+                      'Registered Institution'
+                }
+                eventName={eventTitle}
+                ticketId={
+                  useCustomGuestTicket
+                    ? 'AVX-TKT-WALKIN-2026'
+                    : activeTicketUser?.ticketId || 'AVX-TKT-PREVIEW'
+                }
+                ticketStatus={
+                  useCustomGuestTicket
+                    ? 'ISSUED'
+                    : activeTicketUser?.ticketStatus || 'NOT_ISSUED'
+                }
+                passType={ticketPassType}
+                eventDate={ticketEventDate}
+                venue={ticketVenue}
+                gate={ticketGate}
+                teamName={
+                  useCustomGuestTicket
+                    ? guestTicketTeam || undefined
+                    : activeTicketUser?.teamName
+                }
+                eventType={eventType}
+                email={
+                  useCustomGuestTicket
+                    ? 'guest@aveeranex.com'
+                    : activeTicketUser?.email
+                }
+                contact={
+                  useCustomGuestTicket
+                    ? '+91 9876543210'
+                    : activeTicketUser?.contact
+                }
+                topicTitle={
+                  useCustomGuestTicket
+                    ? undefined
+                    : activeTicketUser?.topicTitle
+                }
+                topicDomain={
+                  useCustomGuestTicket
+                    ? undefined
+                    : activeTicketUser?.topicDomain
+                }
+                location={
+                  useCustomGuestTicket
+                    ? undefined
+                    : [activeTicketUser?.location, activeTicketUser?.state]
+                        .filter(Boolean)
+                        .join(', ') || undefined
+                }
+                theme={ticketTheme}
+                hostLogoUrl={includeHostLogoOnTicket && customLogoUrl ? customLogoUrl : undefined}
+                ticketConfig={currentTicketConfig}
+                isPreviewDraft={!useCustomGuestTicket && (!activeTicketUser || !activeTicketUser.ticketId)}
+                onDownloadSuccess={() => {
+                  confetti({ particleCount: 40, spread: 60, origin: { y: 0.6 } });
+                }}
+              />
+            </div>
+          </div>
+
+          {/* Registered Participants Ticket Registry Table */}
+          <div className="space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="relative flex-1 max-w-md">
+                <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-3" />
+                <input
+                  type="text"
+                  placeholder="Search registered name, organization, email or Ticket ID..."
+                  value={ticketSearch}
+                  onChange={(e) => setTicketSearch(e.target.value)}
+                  className="w-full pl-10 pr-4 py-2.5 rounded-xl bg-slate-900 border border-slate-700 text-white text-xs outline-none focus:border-orange-400"
+                />
+              </div>
+
+              <div className="flex flex-wrap gap-1.5">
+                {(['ALL', 'PENDING', 'ISSUED', 'CHECKED_IN'] as const).map((f) => (
+                  <button
+                    key={f}
+                    type="button"
+                    onClick={() => setTicketFilter(f)}
+                    className={`px-3 py-1.5 rounded-lg text-[11px] font-bold transition-all ${
+                      ticketFilter === f
+                        ? 'bg-orange-500 text-white'
+                        : 'bg-slate-900 text-slate-400 border border-slate-800 hover:text-white'
+                    }`}
+                  >
+                    {f === 'ALL'
+                      ? 'All'
+                      : f === 'PENDING'
+                      ? 'Pending Ticket'
+                      : f === 'ISSUED'
+                      ? 'Issued'
+                      : 'Checked In'}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="bg-slate-900/60 border border-slate-800 rounded-2xl overflow-hidden">
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs">
+                  <thead className="bg-slate-950 border-b border-slate-800 text-[11px] font-mono uppercase text-slate-400">
+                    <tr>
+                      <th className="p-3.5">Registered Participant</th>
+                      <th className="p-3.5">Organization / Institution</th>
+                      <th className="p-3.5 text-center">Ticket Status &amp; ID</th>
+                      <th className="p-3.5 text-right">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-800/60">
+                    {ticketParticipants.length === 0 ? (
+                      <tr>
+                        <td colSpan={4} className="p-8 text-center text-slate-500">
+                          No registered participants match your filter. Use the Onboard tab to add participants.
+                        </td>
+                      </tr>
+                    ) : (
+                      ticketParticipants.map((p) => {
+                        const isIssued = p.ticketStatus === 'ISSUED' || p.ticketStatus === 'CHECKED_IN';
+                        const isCheckedIn = p.ticketStatus === 'CHECKED_IN';
+                        const isSelected = activeTicketUser?.id === p.id && !useCustomGuestTicket;
+
+                        return (
+                          <tr
+                            key={p.id}
+                            className={`hover:bg-slate-800/40 ${isSelected ? 'bg-orange-950/20' : ''}`}
+                          >
+                            <td className="p-3.5">
+                              <div className="font-bold text-white">{p.name}</div>
+                              <div className="text-[11px] text-slate-400">
+                                {p.teamName ? `${p.teamName} • ` : ''}
+                                {p.email}
+                              </div>
+                            </td>
+                            <td className="p-3.5 text-slate-200 font-medium">
+                              {p.college || p.organization || 'Registered Institution'}
+                            </td>
+                            <td className="p-3.5 text-center">
+                              {isCheckedIn ? (
+                                <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-mono font-bold bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
+                                  <UserCheck className="w-3 h-3" />
+                                  {p.ticketId} (Checked In)
+                                </span>
+                              ) : isIssued ? (
+                                <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-mono font-bold bg-cyan-500/15 text-cyan-300 border border-cyan-500/30">
+                                  <Ticket className="w-3 h-3" />
+                                  {p.ticketId}
+                                </span>
+                              ) : p.ticketStatus === 'REVOKED' ? (
+                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-bold bg-rose-500/10 text-rose-400 border border-rose-500/30">
+                                  Revoked
+                                </span>
+                              ) : (
+                                <span className="text-slate-500 text-[11px]">Not Issued</span>
+                              )}
+                            </td>
+                            <td className="p-3.5 text-right space-x-1.5 whitespace-nowrap">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setUseCustomGuestTicket(false);
+                                  setSelectedTicketUserId(p.id);
+                                  document.getElementById('ticket-preview-anchor')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                                }}
+                                className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 text-[11px] font-semibold"
+                              >
+                                Preview &amp; Download
+                              </button>
+
+                              {!isIssued ? (
+                                <button
+                                  type="button"
+                                  disabled={ticketActionId === p.id}
+                                  onClick={() => handleIssueTicket(p.id)}
+                                  className="px-2.5 py-1 rounded-lg bg-gradient-to-r from-[#FF5722] to-amber-500 hover:brightness-110 text-white text-[11px] font-bold disabled:opacity-50"
+                                >
+                                  {ticketActionId === p.id ? 'Creating...' : 'Create Ticket'}
+                                </button>
+                              ) : (
+                                <>
+                                  <button
+                                    type="button"
+                                    disabled={ticketActionId === p.id}
+                                    onClick={() => handleCheckInTicket(p.id, !isCheckedIn)}
+                                    className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border disabled:opacity-50 ${
+                                      isCheckedIn
+                                        ? 'bg-slate-800 text-amber-300 border-slate-700 hover:bg-slate-700'
+                                        : 'bg-emerald-600 text-white border-emerald-500 hover:bg-emerald-500'
+                                    }`}
+                                  >
+                                    {isCheckedIn ? 'Undo Check-In' : 'Check In'}
+                                  </button>
+
+                                  <button
+                                    type="button"
+                                    disabled={ticketActionId === p.id}
+                                    onClick={() => handleRevokeTicket(p.id)}
+                                    title="Revoke Ticket"
+                                    className="p-1.5 rounded-lg bg-slate-900 hover:bg-rose-950/60 text-slate-400 hover:text-rose-400 border border-slate-800 hover:border-rose-700/50 inline-flex items-center align-middle disabled:opacity-50"
+                                  >
+                                    <Ban className="w-3.5 h-3.5" />
+                                  </button>
+                                </>
+                              )}
+                            </td>
+                          </tr>
+                        );
+                      })
+                    )}
+                  </tbody>
+                </table>
+              </div>
             </div>
           </div>
         </div>
@@ -2112,8 +3367,8 @@ export default function EventSubplatformWorkspace({
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            <div className="md:col-span-2">
-              <label className="block text-xs font-semibold text-slate-300 mb-1">Event / Hackathon Name *</label>
+            <div>
+              <label className="block text-xs font-semibold text-slate-300 mb-1">Event / Program Name *</label>
               <input
                 type="text"
                 required
@@ -2121,6 +3376,21 @@ export default function EventSubplatformWorkspace({
                 onChange={(e) => setEventTitle(e.target.value)}
                 className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-white text-xs outline-none focus:border-cyan-400"
               />
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-slate-300 mb-1">Event Format / Type</label>
+              <select
+                value={eventType}
+                onChange={(e) => setEventType(e.target.value)}
+                className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-white text-xs outline-none focus:border-cyan-400 cursor-pointer"
+              >
+                {EVENT_TYPES.map((et) => (
+                  <option key={et} value={et}>
+                    {et}
+                  </option>
+                ))}
+              </select>
             </div>
 
             <div>

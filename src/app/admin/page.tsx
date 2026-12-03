@@ -33,6 +33,7 @@ import {
   Medal,
   ChevronDown,
   ArrowRight,
+  Ticket,
 } from 'lucide-react';
 import { PublicParticipantInfo, AwardLevel } from '@/lib/types';
 
@@ -550,19 +551,28 @@ export default function AdminPage() {
             Event Space &amp; Leaderboard Command Center
           </div>
           <h3 className="text-sm sm:text-base font-bold text-white">
-            Manage Event Submissions, PPT Rounds &amp; Certificate Studio
+            Manage Event Submissions, PPT Rounds, Event Tickets &amp; Certificate Studio
           </h3>
           <p className="text-xs text-slate-400">
-            Switch to your dedicated Event Space to onboard participants, advance PPT submission rounds, score teams, and issue verified certificates.
+            Switch to your dedicated Event Space to onboard participants, create pre-designed event entry tickets, advance PPT rounds, score teams, and issue verified certificates.
           </p>
         </div>
-        <Link
-          href="/dashboard"
-          className="px-4 py-2.5 rounded-xl bg-gradient-to-r from-aveeranex-teal to-aveeranex-cyan text-slate-950 font-extrabold text-xs hover:brightness-110 shadow-lg shadow-cyan-950/40 flex items-center justify-center gap-2 whitespace-nowrap transition-all"
-        >
-          <span>Open Event Space Workspace</span>
-          <ArrowRight className="w-4 h-4" />
-        </Link>
+        <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+          <Link
+            href="/dashboard?tab=TICKETS"
+            className="px-4 py-2.5 rounded-xl bg-gradient-to-r from-[#FF5722] to-amber-500 text-white font-bold text-xs hover:brightness-110 shadow-lg flex items-center justify-center gap-2 whitespace-nowrap transition-all"
+          >
+            <Ticket className="w-4 h-4" />
+            <span>Create Event Tickets</span>
+          </Link>
+          <Link
+            href="/dashboard"
+            className="px-4 py-2.5 rounded-xl bg-gradient-to-r from-aveeranex-teal to-aveeranex-cyan text-slate-950 font-extrabold text-xs hover:brightness-110 shadow-lg shadow-cyan-950/40 flex items-center justify-center gap-2 whitespace-nowrap transition-all"
+          >
+            <span>Open Event Space Workspace</span>
+            <ArrowRight className="w-4 h-4" />
+          </Link>
+        </div>
       </div>
 
       {/* Super Admin Quick Stakeholder Dashboard Previews */}

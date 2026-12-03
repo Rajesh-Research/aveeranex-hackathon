@@ -2,7 +2,7 @@ import fs from 'fs';
 import path from 'path';
 import bcrypt from 'bcryptjs';
 import { Pool } from '@neondatabase/serverless';
-import { User, CertificateStatus, UserCategory, AwardLevel } from './types';
+import { User, CertificateStatus, UserCategory, AwardLevel, TicketStatus, TicketTheme } from './types';
 
 const DB_DIR = path.join(process.cwd(), 'data');
 const DB_FILE = path.join(DB_DIR, 'db.json');
@@ -137,6 +137,19 @@ function rowToUser(row: any): User {
     resetPasswordExpires: row.reset_password_expires
       ? new Date(row.reset_password_expires).toISOString()
       : undefined,
+    ticketId: row.ticket_id || undefined,
+    ticketStatus: (row.ticket_status || 'NOT_ISSUED') as TicketStatus,
+    ticketIssuedAt: row.ticket_issued_at
+      ? new Date(row.ticket_issued_at).toISOString()
+      : undefined,
+    ticketIssuedBy: row.ticket_issued_by || undefined,
+    ticketPassType: row.ticket_pass_type || undefined,
+    ticketVenue: row.ticket_venue || undefined,
+    ticketEventDate: row.ticket_event_date || undefined,
+    ticketGate: row.ticket_gate || undefined,
+    ticketTheme: (row.ticket_theme || undefined) as TicketTheme | undefined,
+    eventType: row.event_type || undefined,
+    ticketConfig: row.ticket_config || undefined,
   };
 }
 
@@ -294,6 +307,17 @@ export async function initDatabase(): Promise<void> {
           "ALTER TABLE users ADD COLUMN IF NOT EXISTS leaderboard_rank INT",
           "ALTER TABLE users ADD COLUMN IF NOT EXISTS is_finalist BOOLEAN DEFAULT FALSE",
           "ALTER TABLE users ADD COLUMN IF NOT EXISTS is_leaderboard_published BOOLEAN DEFAULT FALSE",
+          "ALTER TABLE users ADD COLUMN IF NOT EXISTS ticket_id VARCHAR(100)",
+          "ALTER TABLE users ADD COLUMN IF NOT EXISTS ticket_status VARCHAR(50) DEFAULT 'NOT_ISSUED'",
+          "ALTER TABLE users ADD COLUMN IF NOT EXISTS ticket_issued_at TIMESTAMPTZ",
+          "ALTER TABLE users ADD COLUMN IF NOT EXISTS ticket_issued_by VARCHAR(255)",
+          "ALTER TABLE users ADD COLUMN IF NOT EXISTS ticket_pass_type VARCHAR(100)",
+          "ALTER TABLE users ADD COLUMN IF NOT EXISTS ticket_venue VARCHAR(255)",
+          "ALTER TABLE users ADD COLUMN IF NOT EXISTS ticket_event_date VARCHAR(255)",
+          "ALTER TABLE users ADD COLUMN IF NOT EXISTS ticket_gate VARCHAR(150)",
+          "ALTER TABLE users ADD COLUMN IF NOT EXISTS ticket_theme VARCHAR(50)",
+          "ALTER TABLE users ADD COLUMN IF NOT EXISTS event_type VARCHAR(100)",
+          "ALTER TABLE users ADD COLUMN IF NOT EXISTS ticket_config TEXT",
         ];
 
         for (const colSql of columnMigrations) {
@@ -479,6 +503,28 @@ export async function getUserByCertificateId(certId: string): Promise<User | und
   );
 }
 
+export async function getUserByTicketId(ticketId: string): Promise<User | undefined> {
+  if (!ticketId) return undefined;
+  await initDatabase();
+  const normalized = ticketId.trim().toUpperCase();
+  const p = getPool();
+  if (p) {
+    try {
+      const res = await p.query(
+        'SELECT * FROM users WHERE UPPER(ticket_id) = $1 LIMIT 1',
+        [normalized]
+      );
+      if (res.rows.length > 0) {
+        return rowToUser(res.rows[0]);
+      }
+      return undefined;
+    } catch (err) {
+      console.error('Postgres getUserByTicketId error, falling back to memory:', err);
+    }
+  }
+  return memoryUsers.find((u) => u.ticketId?.toUpperCase() === normalized);
+}
+
 export async function createUser(
   userData: Omit<User, 'id' | 'createdAt' | 'certificateStatus'>
 ): Promise<User> {
@@ -502,8 +548,8 @@ export async function createUser(
            organization, designation, specialization, technical_responsibility, committee_role,
            linkedin_url, can_approve_certificates, assigned_event,
            event_rounds, event_dates, event_prizes, event_banner_url, event_description, event_approved,
-           created_at, certificate_status
-         ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30, $31, $32, $33)
+           created_at, certificate_status, event_type
+         ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30, $31, $32, $33, $34)
          ON CONFLICT (email) DO UPDATE SET
            name = EXCLUDED.name,
            team_name = EXCLUDED.team_name,
@@ -533,7 +579,8 @@ export async function createUser(
             role = EXCLUDED.role,
             award_level = EXCLUDED.award_level,
             event_approved = EXCLUDED.event_approved,
-            can_approve_certificates = EXCLUDED.can_approve_certificates`,
+            can_approve_certificates = EXCLUDED.can_approve_certificates,
+            event_type = EXCLUDED.event_type`,
         [
           newUser.id,
           newUser.name,
@@ -568,6 +615,7 @@ export async function createUser(
           Boolean(newUser.eventApproved),
           newUser.createdAt,
           newUser.certificateStatus,
+          newUser.eventType || 'Hackathon',
         ]
       );
     } catch (err: any) {
@@ -665,8 +713,19 @@ export async function updateUser(id: string, updates: Partial<User>): Promise<Us
            leaderboard_score = $62,
            leaderboard_rank = $63,
            is_finalist = $64,
-           is_leaderboard_published = $65
-         WHERE id = $66`,
+           is_leaderboard_published = $65,
+           ticket_id = $66,
+           ticket_status = $67,
+           ticket_issued_at = $68,
+           ticket_issued_by = $69,
+           ticket_pass_type = $70,
+           ticket_venue = $71,
+           ticket_event_date = $72,
+           ticket_gate = $73,
+           ticket_theme = $74,
+           event_type = $75,
+           ticket_config = $76
+         WHERE id = $77`,
         [
           merged.name,
           merged.teamName || null,
@@ -733,6 +792,17 @@ export async function updateUser(id: string, updates: Partial<User>): Promise<Us
           merged.leaderboardRank !== undefined ? merged.leaderboardRank : null,
           Boolean(merged.isFinalist),
           Boolean(merged.isLeaderboardPublished),
+          merged.ticketId || null,
+          merged.ticketStatus || 'NOT_ISSUED',
+          merged.ticketIssuedAt || null,
+          merged.ticketIssuedBy || null,
+          merged.ticketPassType || null,
+          merged.ticketVenue || null,
+          merged.ticketEventDate || null,
+          merged.ticketGate || null,
+          merged.ticketTheme || null,
+          merged.eventType || null,
+          merged.ticketConfig || null,
           id,
         ]
       );
@@ -836,6 +906,42 @@ export async function rejectCertificate(userId: string, reason: string): Promise
   return updateUser(userId, {
     certificateStatus: 'REJECTED',
     rejectionReason: reason || 'Details did not match criteria.',
+  });
+}
+
+export async function issueEventTicket(
+  userId: string,
+  options: {
+    issuedBy: string;
+    passType?: string;
+    venue?: string;
+    eventDate?: string;
+    gate?: string;
+    theme?: TicketTheme;
+    eventType?: string;
+    ticketConfig?: string;
+  }
+): Promise<User | null> {
+  const user = await getUserById(userId);
+  if (!user) return null;
+
+  const hasValidPrefix = user.ticketId?.startsWith('AVX-TKT-');
+  const num = Math.floor(1000 + Math.random() * 9000);
+  const letter = String.fromCharCode(65 + Math.floor(Math.random() * 26));
+  const ticketId = hasValidPrefix && user.ticketId ? user.ticketId : `AVX-TKT-2026-${num}${letter}`;
+
+  return updateUser(userId, {
+    ticketId,
+    ticketStatus: 'ISSUED',
+    ticketIssuedAt: new Date().toISOString(),
+    ticketIssuedBy: options.issuedBy,
+    ticketPassType: options.passType || user.ticketPassType || 'PARTICIPANT PASS',
+    ticketVenue: options.venue || user.ticketVenue || 'Official Event Venue',
+    ticketEventDate: options.eventDate || user.ticketEventDate || 'Scheduled Event Date',
+    ticketGate: options.gate || user.ticketGate || 'Gate A • Main Entry',
+    ticketTheme: options.theme || user.ticketTheme || 'riseup',
+    eventType: options.eventType || user.eventType || 'Hackathon',
+    ticketConfig: options.ticketConfig !== undefined ? options.ticketConfig : user.ticketConfig,
   });
 }
 

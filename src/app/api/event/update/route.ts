@@ -19,6 +19,7 @@ export async function POST(request: NextRequest) {
 
     const formData = await request.formData();
     const assignedEvent = (formData.get('assignedEvent') as string) || caller.assignedEvent;
+    const eventType = (formData.get('eventType') as string) || caller.eventType || 'Hackathon';
     const eventRounds = (formData.get('eventRounds') as string) || '';
     const eventDates = (formData.get('eventDates') as string) || '';
     const eventPrizes = (formData.get('eventPrizes') as string) || '';
@@ -58,6 +59,7 @@ export async function POST(request: NextRequest) {
 
     const updated = await updateUser(caller.id, {
       assignedEvent: assignedEvent?.trim(),
+      eventType: eventType.trim(),
       eventRounds: eventRounds.trim(),
       eventDates: eventDates.trim(),
       eventPrizes: eventPrizes.trim(),

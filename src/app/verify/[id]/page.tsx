@@ -17,6 +17,8 @@ import {
   Search,
   Trophy,
   Medal,
+  Ticket,
+  MapPin,
 } from 'lucide-react';
 import { CertificateVerificationData } from '@/lib/types';
 
@@ -67,10 +69,10 @@ export default function VerifyPage({ params }: { params: { id: string } }) {
             Official Credential Verification Engine
           </div>
           <h1 className="text-3xl sm:text-4xl font-extrabold text-white tracking-tight">
-            Verify AVEERANEX Certificate
+            Verify Credential or Event Pass
           </h1>
           <p className="text-slate-400 text-sm max-w-lg mx-auto">
-            Authenticating certificates issued across the AVEERANEX HACKATHON PLATFORM.
+            Authenticating official certificates and event entry tickets issued on AVEERANEX RISEUP.
           </p>
         </div>
 
@@ -80,7 +82,7 @@ export default function VerifyPage({ params }: { params: { id: string } }) {
             <Search className="w-4 h-4 text-slate-500 absolute left-3.5 top-3.5" />
             <input
               type="text"
-              placeholder="Enter Certificate ID (e.g. AVX-2026-NOV-9841, AVX-MJ-2026-..., AVX-WIN1-...)"
+              placeholder="Enter Certificate or Ticket ID (e.g. AVX-2026-NOV-9841 or AVX-TKT-2026-...)"
               value={lookupId}
               onChange={(e) => setLookupId(e.target.value)}
               className="w-full pl-10 pr-4 py-3 rounded-xl bg-slate-900 border border-slate-700/80 text-white text-sm outline-none focus:border-aveeranex-cyan"
@@ -110,20 +112,30 @@ export default function VerifyPage({ params }: { params: { id: string } }) {
             </p>
           </div>
         ) : (
-          /* Verified Certificate Record */
+          /* Verified Credential / Event Ticket Record */
           <div className="bg-aveeranex-card/80 border border-emerald-500/40 rounded-3xl p-6 sm:p-10 shadow-2xl relative overflow-hidden backdrop-blur-xl">
             {/* Top Verified Ribbon */}
             <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 pb-6 border-b border-aveeranex-border/50">
               <div className="flex items-center gap-3">
                 <div className="w-10 h-10 rounded-xl bg-emerald-500/20 border border-emerald-500/40 text-emerald-400 flex items-center justify-center">
-                  <CheckCircle2 className="w-6 h-6" />
+                  {data.recordType === 'TICKET' ? (
+                    <Ticket className="w-6 h-6" />
+                  ) : (
+                    <CheckCircle2 className="w-6 h-6" />
+                  )}
                 </div>
                 <div>
                   <span className="text-xs font-mono uppercase tracking-widest text-emerald-400 font-bold">
-                    OFFICIALLY VERIFIED & ACTIVE
+                    {data.recordType === 'TICKET'
+                      ? data.ticketStatus === 'CHECKED_IN'
+                        ? 'CHECKED IN AT VENUE'
+                        : 'VALID EVENT ENTRY TICKET'
+                      : 'OFFICIALLY VERIFIED & ACTIVE'}
                   </span>
                   <h3 className="text-lg font-extrabold text-white">
-                    {data.category === 'MENTOR_JURY'
+                    {data.recordType === 'TICKET'
+                      ? data.ticketPassType || 'Official Event Entry Pass'
+                      : data.category === 'MENTOR_JURY'
                       ? 'Certificate of Appreciation & Recognition'
                       : data.category === 'TECHNICAL_COORDINATOR'
                       ? 'Certificate of Technical Coordination'
@@ -145,7 +157,9 @@ export default function VerifyPage({ params }: { params: { id: string } }) {
               </div>
 
               <div className="text-left sm:text-right">
-                <span className="text-[11px] text-slate-400 font-mono block">CERTIFICATE ID</span>
+                <span className="text-[11px] text-slate-400 font-mono block">
+                  {data.recordType === 'TICKET' ? 'TICKET ID' : 'CERTIFICATE ID'}
+                </span>
                 <span className="text-sm font-mono font-bold text-cyan-300">{data.certificateId}</span>
               </div>
             </div>
@@ -153,7 +167,9 @@ export default function VerifyPage({ params }: { params: { id: string } }) {
             {/* Recipient Details */}
             <div className="py-8 space-y-6">
               <div className="text-center space-y-2">
-                <span className="text-xs uppercase font-mono text-slate-400">Awarded & Issued To</span>
+                <span className="text-xs uppercase font-mono text-slate-400">
+                  {data.recordType === 'TICKET' ? 'Issued To Registered Attendee' : 'Awarded & Issued To'}
+                </span>
                 <h2 className="text-3xl sm:text-4xl font-extrabold text-white tracking-tight">
                   {data.participantName}
                 </h2>
@@ -195,10 +211,38 @@ export default function VerifyPage({ params }: { params: { id: string } }) {
                 <div className="p-4 rounded-xl bg-slate-900/80 border border-slate-800 space-y-1">
                   <span className="text-slate-400 font-mono uppercase flex items-center gap-1.5">
                     <Calendar className="w-3.5 h-3.5 text-emerald-400" />
-                    Date of Issue
+                    {data.recordType === 'TICKET' ? 'Event Schedule' : 'Date of Issue'}
                   </span>
-                  <div className="text-white font-semibold text-sm">{data.issueDate}</div>
+                  <div className="text-white font-semibold text-sm">
+                    {data.recordType === 'TICKET'
+                      ? data.ticketEventDate || data.issueDate
+                      : data.issueDate}
+                  </div>
                 </div>
+
+                {data.recordType === 'TICKET' && (
+                  <>
+                    <div className="p-4 rounded-xl bg-slate-900/80 border border-slate-800 space-y-1">
+                      <span className="text-slate-400 font-mono uppercase flex items-center gap-1.5">
+                        <MapPin className="w-3.5 h-3.5 text-orange-400" />
+                        Venue / Mode
+                      </span>
+                      <div className="text-white font-semibold text-sm">
+                        {data.ticketVenue || 'Official Event Venue'}
+                      </div>
+                    </div>
+
+                    <div className="p-4 rounded-xl bg-slate-900/80 border border-slate-800 space-y-1">
+                      <span className="text-slate-400 font-mono uppercase flex items-center gap-1.5">
+                        <Ticket className="w-3.5 h-3.5 text-cyan-400" />
+                        Entry Gate / Pass Type
+                      </span>
+                      <div className="text-white font-semibold text-sm">
+                        {data.ticketGate || 'Gate A • Main Entry'} &bull; {data.ticketPassType || 'PARTICIPANT PASS'}
+                      </div>
+                    </div>
+                  </>
+                )}
 
                 {data.topicTitle && (
                   <div className="p-4 rounded-xl bg-slate-900/80 border border-slate-800 space-y-1 sm:col-span-2">
@@ -244,7 +288,9 @@ export default function VerifyPage({ params }: { params: { id: string } }) {
                 </div>
                 <div>
                   <div className="text-slate-200 font-bold">{data.organizationName || 'AVEERANEX (OPC) PRIVATE LIMITED'}</div>
-                  <div className="text-slate-400 text-[11px]">Authorized Director: {data.directorName}</div>
+                  <div className="text-slate-400 text-[11px]">
+                    {data.recordType === 'TICKET' ? `Issued By: ${data.directorName}` : `Authorized Director: ${data.directorName}`}
+                  </div>
                 </div>
               </div>
 
