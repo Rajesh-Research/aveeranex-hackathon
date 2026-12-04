@@ -88,7 +88,7 @@ export default function AdminPage() {
   const fetchUsers = async () => {
     try {
       setLoading(true);
-      const res = await fetch('/api/admin/participants');
+      const res = await fetch('/api/admin/participants', { cache: 'no-store' });
       if (res.ok) {
         const data = await res.json();
         setAllUsers(data.participants || []);

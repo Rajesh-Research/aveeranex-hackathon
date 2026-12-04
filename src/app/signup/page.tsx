@@ -1,8 +1,8 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, Suspense } from 'react';
 import Link from 'next/link';
-import { useRouter } from 'next/navigation';
+import { useRouter, useSearchParams } from 'next/navigation';
 import {
   User,
   Users,
@@ -26,24 +26,90 @@ import {
   Cpu,
   BookmarkCheck,
   Building,
+  Building2,
   Linkedin,
+  Sparkles,
 } from 'lucide-react';
 import { UserCategory, EVENT_TYPES, EventType } from '@/lib/types';
+import {
+  PublicEventOption,
+  inferEventType,
+  isEventDatePassed,
+} from '@/lib/eventStatus';
 
-export default function SignupPage() {
-  const router = useRouter();
+const VALID_SIGNUP_CATEGORIES: UserCategory[] = [
+  'PARTICIPANT',
+  'MENTOR_JURY',
+  'TECHNICAL_COORDINATOR',
+  'EVENT_COORDINATOR',
+  'ADMIN',
+];
 
-  const [category, setCategory] = useState<UserCategory>('PARTICIPANT');
+function formatEventOptionLabel(ev: PublicEventOption): string {
+  const orgSuffix = ev.organization ? ` — ${ev.organization}` : '';
+  const completedSuffix = ev.status === 'COMPLETED' ? ' (Completed)' : '';
+  return `[${ev.eventType}] ${ev.name}${orgSuffix}${completedSuffix}`;
+}
 
-  const defaultEventOptions: { name: string; eventType?: string }[] = [
-    { name: "AVEERANEX INNOVATE ONLINE HACKATHON  Nov'26", eventType: 'Hackathon' },
-    { name: 'AVEERANEX AI & CLOUD CHALLENGE 2026', eventType: 'Hackathon' },
-    { name: 'AVEERANEX CAMPUS INVENT HACKATHON 2026', eventType: 'Hackathon' },
-  ];
-
-  const [availableEvents, setAvailableEvents] = useState<{ name: string; eventType?: string }[]>(
-    defaultEventOptions
+function renderStandardEventOptGroups(
+  liveList: PublicEventOption[],
+  completedList: PublicEventOption[]
+) {
+  return (
+    <>
+      {liveList.length > 0 && (
+        <optgroup label="Live Approved Events" className="bg-slate-900 text-emerald-300">
+          {liveList.map((ev) => (
+            <option key={`std-live-${ev.name}`} value={ev.name} className="bg-slate-900 text-white">
+              {formatEventOptionLabel(ev)}
+            </option>
+          ))}
+        </optgroup>
+      )}
+      {completedList.length > 0 && (
+        <optgroup label="Completed Editions" className="bg-slate-900 text-slate-400">
+          {completedList.map((ev) => (
+            <option key={`std-done-${ev.name}`} value={ev.name} className="bg-slate-900 text-white">
+              {formatEventOptionLabel(ev)}
+            </option>
+          ))}
+        </optgroup>
+      )}
+    </>
   );
+}
+
+function SignupPageContent() {
+  const router = useRouter();
+  const searchParams = useSearchParams();
+
+  const roleParam = searchParams.get('role') as UserCategory | null;
+  const urlRole: UserCategory | null =
+    roleParam && VALID_SIGNUP_CATEGORIES.includes(roleParam) ? roleParam : null;
+  const urlEvent = searchParams.get('event')?.trim() || null;
+  const urlTypeRaw = searchParams.get('type')?.trim() || null;
+  const initialEventType: EventType =
+    urlTypeRaw || urlEvent ? inferEventType(urlTypeRaw, urlEvent) : 'Hackathon';
+
+  const initialSeedEvents: PublicEventOption[] = urlEvent
+    ? [
+        {
+          id: 'url-selected',
+          name: urlEvent,
+          eventType: initialEventType,
+          dates: '',
+          organization: '',
+          venue: '',
+          hostName: '',
+          status: 'LIVE',
+        },
+      ]
+    : [];
+
+  const [category, setCategory] = useState<UserCategory>(urlRole || 'PARTICIPANT');
+  const [availableEvents, setAvailableEvents] =
+    useState<PublicEventOption[]>(initialSeedEvents);
+  const [eventsLoading, setEventsLoading] = useState<boolean>(true);
   const [useCustomEventInput, setUseCustomEventInput] = useState(false);
 
   const [formData, setFormData] = useState({
@@ -58,8 +124,8 @@ export default function SignupPage() {
     pincode: '',
     topicTitle: '',
     topicDomain: 'AI / Machine Learning',
-    presentedOn: "AVEERANEX INNOVATE ONLINE HACKATHON  Nov'26",
-    eventType: 'Hackathon' as EventType,
+    presentedOn: urlEvent || '',
+    eventType: initialEventType,
     organization: '',
     designation: '',
     specialization: 'AI / Machine Learning',
@@ -77,72 +143,148 @@ export default function SignupPage() {
 
   useEffect(() => {
     let mounted = true;
-    const initFromParamsAndEvents = async () => {
-      let urlRole: UserCategory | null = null;
-      let urlEvent: string | null = null;
-      let urlType: EventType | null = null;
 
-      if (typeof window !== 'undefined') {
-        const params = new URLSearchParams(window.location.search);
-        const roleParam = params.get('role') as UserCategory | null;
-        if (
-          roleParam &&
-          ['PARTICIPANT', 'MENTOR_JURY', 'TECHNICAL_COORDINATOR', 'EVENT_COORDINATOR', 'ADMIN'].includes(roleParam)
-        ) {
-          urlRole = roleParam;
-          setCategory(roleParam);
-        }
-        const evParam = params.get('event')?.trim() || null;
-        if (evParam) urlEvent = evParam;
+    if (urlRole) {
+      setCategory(urlRole);
+    }
 
-        const typeParam = params.get('type')?.trim() as EventType | null;
-        if (typeParam && (EVENT_TYPES as string[]).includes(typeParam)) {
-          urlType = typeParam;
-        }
-      }
-
-      const mergedMap = new Map<string, { name: string; eventType?: string }>();
-      defaultEventOptions.forEach((ev) => mergedMap.set(ev.name, ev));
+    const loadApprovedEvents = async () => {
+      setEventsLoading(true);
+      let fetched: PublicEventOption[] = [];
 
       try {
-        const res = await fetch('/api/public/events');
+        const res = await fetch('/api/public/events', { cache: 'no-store' });
         if (res.ok) {
           const data = await res.json();
-          const opts: { name: string; eventType?: string }[] = Array.isArray(data.eventOptions)
-            ? data.eventOptions
-            : (data.events || []).map((name: string) => ({ name, eventType: 'Hackathon' }));
-          opts.forEach((ev) => {
-            if (ev?.name) mergedMap.set(ev.name, ev);
-          });
+          if (Array.isArray(data.showcaseEvents) && data.showcaseEvents.length > 0) {
+            fetched = data.showcaseEvents.map((ev: any) => ({
+              id: String(ev.id || ev.name),
+              name: String(ev.name || '').trim(),
+              eventType: inferEventType(ev.eventType, ev.name),
+              dates: String(ev.dates || ''),
+              organization: String(ev.organization || ''),
+              venue: String(ev.venue || ''),
+              hostName: String(ev.hostName || ''),
+              status:
+                ev.status === 'COMPLETED' || isEventDatePassed(ev.dates)
+                  ? 'COMPLETED'
+                  : 'LIVE',
+            }));
+          } else if (Array.isArray(data.eventOptions) && data.eventOptions.length > 0) {
+            fetched = data.eventOptions.map((ev: any, idx: number) => ({
+              id: String(ev.id || `opt-${idx}`),
+              name: String(ev.name || '').trim(),
+              eventType: inferEventType(ev.eventType, ev.name),
+              dates: String(ev.dates || ''),
+              organization: String(ev.organization || ''),
+              venue: String(ev.venue || ''),
+              hostName: String(ev.hostName || ''),
+              status:
+                ev.status === 'COMPLETED' || isEventDatePassed(ev.dates)
+                  ? 'COMPLETED'
+                  : 'LIVE',
+            }));
+          } else if (Array.isArray(data.events)) {
+            fetched = data.events.map((name: string, idx: number) => ({
+              id: `ev-${idx}`,
+              name: String(name || '').trim(),
+              eventType: inferEventType(null, name),
+              dates: '',
+              organization: '',
+              venue: '',
+              hostName: '',
+              status: name.toLowerCase().includes("nov'26") ? 'COMPLETED' : 'LIVE',
+            }));
+          }
         }
       } catch {
-        // Fallback safely to defaults
+        // Fallback handled cleanly below
       }
 
-      if (urlEvent && !mergedMap.has(urlEvent)) {
-        mergedMap.set(urlEvent, { name: urlEvent, eventType: urlType || 'Event' });
+      if (fetched.length === 0) {
+        fetched = [
+          {
+            id: 'baseline-aveeranex-innovate-nov26',
+            name: "AVEERANEX INNOVATE - NOV'26",
+            eventType: 'Hackathon',
+            dates: '22 November 2026',
+            organization: 'AVEERANEX (OPC) PRIVATE LIMITED',
+            venue: 'Online Portal',
+            hostName: 'Dr. Rajesh Kumar',
+            status: 'COMPLETED',
+          },
+        ];
       }
 
-      if (!mounted) return;
-      const mergedList = Array.from(mergedMap.values());
-      setAvailableEvents(mergedList);
+      // Remove empty names and deduplicate case-insensitively while preserving LIVE-first order
+      const deduped = new Map<string, PublicEventOption>();
+      fetched
+        .filter((ev) => Boolean(ev.name))
+        .sort((a, b) => (a.status === b.status ? 0 : a.status === 'LIVE' ? -1 : 1))
+        .forEach((ev) => {
+          const key = ev.name.toLowerCase();
+          if (!deduped.has(key)) {
+            deduped.set(key, ev);
+          }
+        });
 
-      if (urlEvent || urlType || urlRole) {
-        const matchedEventObj = urlEvent ? mergedMap.get(urlEvent) : undefined;
+      let mergedList = Array.from(deduped.values());
+      const resolvedUrlType: EventType | null =
+        urlTypeRaw || urlEvent ? inferEventType(urlTypeRaw, urlEvent) : null;
+
+      if (urlEvent) {
+        const matched = mergedList.find(
+          (ev) => ev.name.trim().toLowerCase() === urlEvent.toLowerCase()
+        );
+        if (!matched) {
+          const syntheticUrlOption: PublicEventOption = {
+            id: 'url-selected',
+            name: urlEvent,
+            eventType: resolvedUrlType || 'Event',
+            dates: '',
+            organization: '',
+            venue: '',
+            hostName: '',
+            status: 'LIVE',
+          };
+          mergedList = [syntheticUrlOption, ...mergedList];
+        }
+
+        if (!mounted) return;
+        setAvailableEvents(mergedList);
+        setUseCustomEventInput(false);
         setFormData((prev) => ({
           ...prev,
-          presentedOn: urlEvent || prev.presentedOn,
-          assignedEvent: urlEvent || prev.assignedEvent,
-          eventType: urlType || (matchedEventObj?.eventType as EventType) || prev.eventType,
+          presentedOn: matched ? matched.name : urlEvent,
+          eventType: matched
+            ? matched.eventType || inferEventType(urlTypeRaw, matched.name)
+            : resolvedUrlType || prev.eventType,
         }));
+      } else {
+        if (!mounted) return;
+        setAvailableEvents(mergedList);
+        const firstLive = mergedList.find((ev) => ev.status === 'LIVE');
+        const defaultPick = firstLive || mergedList[0];
+        if (defaultPick) {
+          setUseCustomEventInput(false);
+          setFormData((prev) => ({
+            ...prev,
+            presentedOn: defaultPick.name,
+            eventType: defaultPick.eventType || prev.eventType,
+          }));
+        }
+      }
+
+      if (mounted) {
+        setEventsLoading(false);
       }
     };
 
-    initFromParamsAndEvents();
+    loadApprovedEvents();
     return () => {
       mounted = false;
     };
-  }, []);
+  }, [urlRole, urlEvent, urlTypeRaw]);
 
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -163,7 +305,24 @@ export default function SignupPage() {
     'Open Innovation & Social Impact',
   ];
 
-  const presentedOnOptions = availableEvents.map((e) => e.name);
+  const liveEvents = availableEvents.filter((ev) => ev.status === 'LIVE');
+  const completedEvents = availableEvents.filter((ev) => ev.status === 'COMPLETED');
+  const matchingLiveEvents = liveEvents.filter(
+    (ev) => ev.eventType.toLowerCase() === formData.eventType.toLowerCase()
+  );
+  const otherLiveEvents = liveEvents.filter(
+    (ev) => ev.eventType.toLowerCase() !== formData.eventType.toLowerCase()
+  );
+  const selectedEventObj = !useCustomEventInput
+    ? availableEvents.find(
+        (ev) => ev.name.trim().toLowerCase() === formData.presentedOn.trim().toLowerCase()
+      )
+    : undefined;
+  const isFromHomeScreen = Boolean(
+    urlEvent &&
+      selectedEventObj &&
+      selectedEventObj.name.trim().toLowerCase() === urlEvent.toLowerCase()
+  );
   const isTeamBasedEvent =
     formData.eventType === 'Hackathon' || formData.eventType === 'Competition';
 
@@ -356,24 +515,93 @@ export default function SignupPage() {
 
                   {/* Event Type Pills */}
                   <div className="flex flex-wrap gap-1.5">
-                    {EVENT_TYPES.map((et) => (
-                      <button
-                        key={et}
-                        type="button"
-                        onClick={() => {
-                          setFormData((prev) => ({ ...prev, eventType: et }));
-                          setError(null);
-                        }}
-                        className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition-all ${
-                          formData.eventType === et
-                            ? 'bg-gradient-to-r from-[#FF5722] to-amber-500 border-orange-400 text-white shadow'
-                            : 'bg-slate-950 border-slate-800 text-slate-400 hover:text-white'
-                        }`}
-                      >
-                        {et}
-                      </button>
-                    ))}
+                    {EVENT_TYPES.map((et) => {
+                      const liveCountForType = liveEvents.filter(
+                        (ev) => ev.eventType.toLowerCase() === et.toLowerCase()
+                      ).length;
+                      return (
+                        <button
+                          key={et}
+                          type="button"
+                          onClick={() => {
+                            const matching = liveEvents.filter(
+                              (ev) => ev.eventType.toLowerCase() === et.toLowerCase()
+                            );
+                            if (matching.length > 0) {
+                              setUseCustomEventInput(false);
+                              setFormData((prev) => ({
+                                ...prev,
+                                eventType: et,
+                                presentedOn: matching[0].name,
+                              }));
+                            } else {
+                              setFormData((prev) => ({ ...prev, eventType: et }));
+                            }
+                            setError(null);
+                          }}
+                          className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition-all inline-flex items-center gap-1.5 ${
+                            formData.eventType === et
+                              ? 'bg-gradient-to-r from-[#FF5722] to-amber-500 border-orange-400 text-white shadow'
+                              : 'bg-slate-950 border-slate-800 text-slate-400 hover:text-white'
+                          }`}
+                        >
+                          <span>{et}</span>
+                          {liveCountForType > 0 && (
+                            <span
+                              className={`px-1.5 py-0.5 rounded-md text-[10px] font-mono ${
+                                formData.eventType === et
+                                  ? 'bg-black/25 text-white'
+                                  : 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/30'
+                              }`}
+                            >
+                              {liveCountForType}
+                            </span>
+                          )}
+                        </button>
+                      );
+                    })}
                   </div>
+
+                  {/* Auto-Selected Live Approved Event Banner */}
+                  {!useCustomEventInput &&
+                    selectedEventObj &&
+                    selectedEventObj.status === 'LIVE' && (
+                      <div className="p-3.5 rounded-xl bg-gradient-to-r from-emerald-500/10 via-cyan-500/10 to-orange-500/10 border border-emerald-500/35 flex flex-col gap-1.5">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-emerald-500/20 border border-emerald-500/40 text-emerald-300 text-[10px] font-mono font-bold uppercase tracking-wider">
+                            <Sparkles className="w-3 h-3" />
+                            {isFromHomeScreen
+                              ? 'SELECTED FROM HOME SCREEN'
+                              : 'LIVE APPROVED EDITION'}
+                          </span>
+                          <span className="px-2 py-0.5 rounded-full bg-orange-500/15 border border-orange-500/30 text-orange-300 text-[10px] font-mono font-bold uppercase">
+                            {selectedEventObj.eventType}
+                          </span>
+                        </div>
+                        <div className="text-sm sm:text-base font-bold text-white tracking-tight">
+                          {selectedEventObj.name}
+                        </div>
+                        {(selectedEventObj.organization || selectedEventObj.dates) && (
+                          <div className="flex flex-wrap items-center gap-2 text-[11px] text-slate-300">
+                            {selectedEventObj.organization && (
+                              <span className="inline-flex items-center gap-1">
+                                <Building2 className="w-3 h-3 text-cyan-400" />
+                                <span>Hosted by {selectedEventObj.organization}</span>
+                              </span>
+                            )}
+                            {selectedEventObj.organization && selectedEventObj.dates && (
+                              <span className="text-slate-500">&bull;</span>
+                            )}
+                            {selectedEventObj.dates && (
+                              <span className="inline-flex items-center gap-1 text-orange-300">
+                                <Calendar className="w-3 h-3" />
+                                <span>{selectedEventObj.dates}</span>
+                              </span>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    )}
 
                   {/* Particular Event Picker */}
                   <div>
@@ -383,6 +611,7 @@ export default function SignupPage() {
                     <div className="relative">
                       <Calendar className="w-4 h-4 text-slate-500 absolute left-3.5 top-3" />
                       <select
+                        required={!useCustomEventInput}
                         value={useCustomEventInput ? '__CUSTOM__' : formData.presentedOn}
                         onChange={(e) => {
                           const val = e.target.value;
@@ -395,27 +624,92 @@ export default function SignupPage() {
                             setFormData((prev) => ({
                               ...prev,
                               presentedOn: val,
-                              eventType:
-                                matched?.eventType &&
-                                (EVENT_TYPES as string[]).includes(matched.eventType)
-                                  ? (matched.eventType as EventType)
-                                  : prev.eventType,
+                              eventType: matched ? matched.eventType : prev.eventType,
                             }));
                           }
                           setError(null);
                         }}
                         className="w-full pl-10 pr-4 py-2.5 rounded-xl bg-slate-950 border border-slate-700/80 text-white text-sm focus:border-orange-400 outline-none transition-all appearance-none cursor-pointer"
                       >
-                        {availableEvents.map((ev) => (
-                          <option key={ev.name} value={ev.name} className="bg-slate-950 text-white">
-                            [{ev.eventType || 'Hackathon'}] {ev.name}
+                        {availableEvents.length === 0 && (
+                          <option value="" disabled className="bg-slate-950 text-slate-400">
+                            {eventsLoading
+                              ? 'Loading live approved events...'
+                              : 'No events loaded — choose manual entry below'}
                           </option>
-                        ))}
+                        )}
+                        {matchingLiveEvents.length > 0 && (
+                          <optgroup
+                            label={`Live Approved ${formData.eventType}s`}
+                            className="bg-slate-950 text-emerald-300"
+                          >
+                            {matchingLiveEvents.map((ev) => (
+                              <option
+                                key={`match-${ev.name}`}
+                                value={ev.name}
+                                className="bg-slate-950 text-white"
+                              >
+                                {formatEventOptionLabel(ev)}
+                              </option>
+                            ))}
+                          </optgroup>
+                        )}
+                        {(matchingLiveEvents.length > 0 ? otherLiveEvents : liveEvents).length >
+                          0 && (
+                          <optgroup
+                            label={
+                              matchingLiveEvents.length > 0
+                                ? 'Other Live Approved Events'
+                                : 'Live & Open Approved Events'
+                            }
+                            className="bg-slate-950 text-cyan-300"
+                          >
+                            {(matchingLiveEvents.length > 0 ? otherLiveEvents : liveEvents).map(
+                              (ev) => (
+                                <option
+                                  key={`live-${ev.name}`}
+                                  value={ev.name}
+                                  className="bg-slate-950 text-white"
+                                >
+                                  {formatEventOptionLabel(ev)}
+                                </option>
+                              )
+                            )}
+                          </optgroup>
+                        )}
+                        {completedEvents.length > 0 && (
+                          <optgroup
+                            label="Completed Editions"
+                            className="bg-slate-950 text-slate-400"
+                          >
+                            {completedEvents.map((ev) => (
+                              <option
+                                key={`comp-${ev.name}`}
+                                value={ev.name}
+                                className="bg-slate-950 text-white"
+                              >
+                                {formatEventOptionLabel(ev)}
+                              </option>
+                            ))}
+                          </optgroup>
+                        )}
                         <option value="__CUSTOM__" className="bg-slate-950 text-orange-300 font-semibold">
                           + Enter a Specific Event Name Manually
                         </option>
                       </select>
                     </div>
+
+                    {!eventsLoading && !useCustomEventInput && matchingLiveEvents.length === 0 && (
+                      <div className="mt-2 px-3 py-2 rounded-lg bg-amber-500/10 border border-amber-500/30 text-[11px] text-amber-200 flex items-start gap-2">
+                        <AlertCircle className="w-3.5 h-3.5 text-amber-400 shrink-0 mt-0.5" />
+                        <span>
+                          No live approved{' '}
+                          <strong className="text-amber-300">{formData.eventType}</strong> is currently
+                          published. Select an available live event above or choose &lsquo;+ Enter a
+                          Specific Event Name Manually&rsquo;.
+                        </span>
+                      </div>
+                    )}
 
                     {useCustomEventInput && (
                       <input
@@ -835,11 +1129,7 @@ export default function SignupPage() {
                         onChange={handleChange}
                         className="w-full pl-10 pr-4 py-2.5 rounded-xl bg-slate-900 border border-slate-700/80 text-white text-sm focus:border-amber-400 outline-none transition-all appearance-none cursor-pointer"
                       >
-                        {presentedOnOptions.map((opt) => (
-                          <option key={opt} value={opt} className="bg-slate-900 text-white">
-                            {opt}
-                          </option>
-                        ))}
+                        {renderStandardEventOptGroups(liveEvents, completedEvents)}
                       </select>
                     </div>
                   </div>
@@ -979,11 +1269,7 @@ export default function SignupPage() {
                         onChange={handleChange}
                         className="w-full pl-10 pr-4 py-2.5 rounded-xl bg-slate-900 border border-slate-700/80 text-white text-sm focus:border-cyan-400 outline-none transition-all appearance-none cursor-pointer"
                       >
-                        {presentedOnOptions.map((opt) => (
-                          <option key={opt} value={opt} className="bg-slate-900 text-white">
-                            {opt}
-                          </option>
-                        ))}
+                        {renderStandardEventOptGroups(liveEvents, completedEvents)}
                       </select>
                     </div>
                   </div>
@@ -1474,5 +1760,13 @@ export default function SignupPage() {
         </div>
       </div>
     </div>
+  );
+}
+
+export default function SignupPage() {
+  return (
+    <Suspense fallback={<div className="min-h-screen bg-black" />}>
+      <SignupPageContent />
+    </Suspense>
   );
 }

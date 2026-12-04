@@ -94,7 +94,7 @@ export default function DashboardPage() {
     try {
       const [meRes, evRes] = await Promise.all([
         fetch('/api/auth/me'),
-        fetch('/api/public/events'),
+        fetch('/api/public/events', { cache: 'no-store' }),
       ]);
 
       if (evRes.ok) {

@@ -120,6 +120,10 @@ export async function POST(request: NextRequest) {
     const passwordHash = await bcrypt.hash(password, 10);
 
     const userRole: UserRole = category === 'ADMIN' ? 'admin' : 'user';
+    const isHostCategory = category === 'EVENT_COORDINATOR' || category === 'ADMIN';
+    const resolvedEventName = isHostCategory
+      ? assignedEvent?.trim() || presentedOn?.trim() || "AVEERANEX INNOVATE - NOV'26"
+      : presentedOn?.trim() || assignedEvent?.trim() || "AVEERANEX INNOVATE - NOV'26";
 
     // Create user
     const newUser = await createUser({
@@ -129,7 +133,7 @@ export async function POST(request: NextRequest) {
       passwordHash,
       role: userRole,
       category,
-      presentedOn: presentedOn?.trim() || assignedEvent?.trim() || "AVEERANEX INNOVATE ONLINE HACKATHON  Nov'26",
+      presentedOn: resolvedEventName,
 
       // Participant
       teamName: teamName?.trim(),
@@ -149,7 +153,7 @@ export async function POST(request: NextRequest) {
       technicalResponsibility: technicalResponsibility?.trim(),
       committeeRole: committeeRole?.trim(),
       linkedinUrl: linkedinUrl?.trim(),
-      assignedEvent: assignedEvent?.trim() || presentedOn?.trim(),
+      assignedEvent: resolvedEventName,
       eventType: eventType?.trim() || 'Hackathon',
       eventRounds: eventRounds?.trim(),
       eventDates: eventDates?.trim(),

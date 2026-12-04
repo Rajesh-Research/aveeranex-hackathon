@@ -1,14 +1,44 @@
 import { NextResponse } from 'next/server';
 import { getAllUsers } from '@/lib/db';
+import { EVENT_TYPES, EventType, User } from '@/lib/types';
 import {
   PublicShowcaseEvent,
+  PublicEventOption,
   parseEventEndDate,
   isEventDatePassed,
+  inferEventType,
 } from '@/lib/eventStatus';
 
 export const dynamic = 'force-dynamic';
 
 const BASELINE_EVENT_NAME = "AVEERANEX INNOVATE - NOV'26";
+
+function resolveHostEventType(
+  user: Pick<User, 'eventType' | 'ticketConfig'>,
+  eventName: string
+): { eventType: EventType; isExplicit: boolean } {
+  let ticketCfgEventType: string | undefined;
+  if (user.ticketConfig && typeof user.ticketConfig === 'string') {
+    try {
+      const parsed = JSON.parse(user.ticketConfig);
+      if (parsed && typeof parsed.eventType === 'string') {
+        ticketCfgEventType = parsed.eventType;
+      }
+    } catch {
+      // Ignore malformed ticketConfig JSON
+    }
+  }
+
+  const rawExplicit = (user.eventType || ticketCfgEventType || '').trim();
+  const isExplicit = Boolean(
+    rawExplicit && EVENT_TYPES.some((et) => et.toLowerCase() === rawExplicit.toLowerCase())
+  );
+
+  return {
+    eventType: inferEventType(rawExplicit || null, eventName),
+    isExplicit,
+  };
+}
 
 function buildBaselineShowcaseEvent(
   participantCount: number = 0,
@@ -42,49 +72,28 @@ export async function GET() {
       (u) => u.eventApproved && Boolean((u.assignedEvent || u.presentedOn)?.trim())
     );
 
-    const details = approvedHosts.map((u) => ({
-      name: (u.assignedEvent || u.presentedOn) as string,
-      eventType: u.eventType || 'Hackathon',
-      hostName: u.name,
-      organization: u.organization || u.college || 'Aveeranex Partner',
-      rounds: u.eventRounds || '',
-      dates: u.eventDates || '',
-      prizes: u.eventPrizes || '',
-      bannerUrl: u.eventBannerUrl || '',
-      description: u.eventDescription || '',
-    }));
-
-    // Preserve backward-compatible deduplicated arrays for /signup & /dashboard
-    const eventNames = Array.from(
-      new Set([BASELINE_EVENT_NAME, ...details.map((e) => e.name)])
-    );
-
-    const seenOptionNames = new Set<string>([BASELINE_EVENT_NAME]);
-    const eventOptions = [
-      {
-        name: BASELINE_EVENT_NAME,
-        eventType: 'Hackathon',
-        dates: '',
-        organization: 'AVEERANEX',
-      },
-    ];
-    for (const ev of details) {
-      if (!seenOptionNames.has(ev.name)) {
-        seenOptionNames.add(ev.name);
-        eventOptions.push({
-          name: ev.name,
-          eventType: ev.eventType,
-          dates: ev.dates,
-          organization: ev.organization,
-        });
-      }
-    }
+    const details = approvedHosts.map((u) => {
+      const evName = ((u.assignedEvent || u.presentedOn) as string).trim();
+      const { eventType } = resolveHostEventType(u, evName);
+      return {
+        name: evName,
+        eventType,
+        hostName: u.name,
+        organization: u.organization || u.college || 'Aveeranex Partner',
+        rounds: u.eventRounds || '',
+        dates: (u.eventDates || u.ticketEventDate || '').trim(),
+        prizes: u.eventPrizes || '',
+        bannerUrl: u.eventBannerUrl || '',
+        description: u.eventDescription || '',
+      };
+    });
 
     // Deduplicate approved hosts by normalized lowercase event name and merge non-empty fields
     interface MergedHostRecord {
       id: string;
       name: string;
-      eventType: string;
+      eventType: EventType;
+      hasExplicitEventType: boolean;
       hostName: string;
       organization: string;
       rounds: string;
@@ -103,12 +112,14 @@ export async function GET() {
       const effectiveDate = (u.eventDates || u.ticketEventDate || '').trim();
       const effectiveOrg = (u.organization || u.college || '').trim() || 'Aveeranex Partner';
       const effectiveVenue = (u.ticketVenue || '').trim();
+      const { eventType: resolvedType, isExplicit } = resolveHostEventType(u, evName);
 
       if (!existing) {
         hostMap.set(key, {
           id: u.id,
           name: evName,
-          eventType: u.eventType || 'Hackathon',
+          eventType: resolvedType,
+          hasExplicitEventType: isExplicit,
           hostName: u.name,
           organization: effectiveOrg,
           rounds: u.eventRounds || '',
@@ -119,7 +130,10 @@ export async function GET() {
           description: u.eventDescription || '',
         });
       } else {
-        existing.eventType = existing.eventType || u.eventType || 'Hackathon';
+        if (!existing.hasExplicitEventType && isExplicit) {
+          existing.eventType = resolvedType;
+          existing.hasExplicitEventType = true;
+        }
         if (existing.organization === 'Aveeranex Partner' && effectiveOrg !== 'Aveeranex Partner') {
           existing.organization = effectiveOrg;
         }
@@ -151,7 +165,7 @@ export async function GET() {
       showcaseEvents.push({
         id: rec.id,
         name: rec.name,
-        eventType: rec.eventType || 'Hackathon',
+        eventType: rec.eventType,
         hostName: rec.hostName,
         organization: rec.organization,
         rounds: rec.rounds,
@@ -207,6 +221,19 @@ export async function GET() {
       return a.name.localeCompare(b.name);
     });
 
+    const eventOptions: PublicEventOption[] = showcaseEvents.map((ev) => ({
+      id: ev.id,
+      name: ev.name,
+      eventType: inferEventType(ev.eventType, ev.name),
+      dates: ev.dates,
+      organization: ev.organization,
+      venue: ev.venue,
+      hostName: ev.hostName,
+      status: ev.status,
+    }));
+
+    const eventNames = showcaseEvents.map((ev) => ev.name);
+
     return NextResponse.json(
       {
         events: eventNames,
@@ -222,19 +249,23 @@ export async function GET() {
     );
   } catch (error) {
     console.error('Fetch public events error:', error);
+    const baselineFallback = buildBaselineShowcaseEvent();
+    const fallbackOption: PublicEventOption = {
+      id: baselineFallback.id,
+      name: baselineFallback.name,
+      eventType: 'Hackathon',
+      dates: baselineFallback.dates,
+      organization: baselineFallback.organization,
+      venue: baselineFallback.venue,
+      hostName: baselineFallback.hostName,
+      status: 'COMPLETED',
+    };
     return NextResponse.json(
       {
         events: [BASELINE_EVENT_NAME],
         details: [],
-        eventOptions: [
-          {
-            name: BASELINE_EVENT_NAME,
-            eventType: 'Hackathon',
-            dates: '',
-            organization: 'AVEERANEX',
-          },
-        ],
-        showcaseEvents: [buildBaselineShowcaseEvent()],
+        eventOptions: [fallbackOption],
+        showcaseEvents: [baselineFallback],
       },
       {
         headers: {

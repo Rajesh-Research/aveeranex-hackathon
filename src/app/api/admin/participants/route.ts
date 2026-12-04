@@ -48,11 +48,18 @@ export async function GET(request: NextRequest) {
       isPostgres: isPostgresConnected(),
     };
 
-    return NextResponse.json({ 
-      participants: publicList, 
-      stats,
-      caller: toPublicUser(caller)
-    });
+    return NextResponse.json(
+      {
+        participants: publicList,
+        stats,
+        caller: toPublicUser(caller),
+      },
+      {
+        headers: {
+          'Cache-Control': 'no-store, max-age=0',
+        },
+      }
+    );
   } catch (error) {
     console.error('Admin participants fetch error:', error);
     return NextResponse.json({ error: 'Internal server error.' }, { status: 500 });

@@ -1,3 +1,5 @@
+import { EVENT_TYPES, EventType } from '@/lib/types';
+
 export interface PublicShowcaseEvent {
   id: string;
   name: string;
@@ -15,6 +17,40 @@ export interface PublicShowcaseEvent {
   participantCount: number;
   approvedCertCount: number;
   sampleCertificateId: string | null;
+}
+
+export interface PublicEventOption {
+  id: string;
+  name: string;
+  eventType: EventType;
+  dates: string;
+  organization: string;
+  venue: string;
+  hostName: string;
+  status: 'LIVE' | 'COMPLETED';
+}
+
+export function inferEventType(
+  explicitType?: string | null,
+  eventName?: string | null
+): EventType {
+  const cleanedExplicit = explicitType?.trim();
+  if (cleanedExplicit) {
+    const matched = EVENT_TYPES.find(
+      (et) => et.toLowerCase() === cleanedExplicit.toLowerCase()
+    );
+    if (matched) return matched;
+  }
+
+  const lowerName = (eventName || '').toLowerCase();
+  if (/\bsummit\b/.test(lowerName)) return 'Summit';
+  if (/\bworkshop\b/.test(lowerName)) return 'Workshop';
+  if (/\bconference\b/.test(lowerName)) return 'Conference';
+  if (/\bsymposium\b/.test(lowerName)) return 'Symposium';
+  if (/\bboot\s?camp\b/.test(lowerName)) return 'Bootcamp';
+  if (/\b(competition|challenge|contest)\b/.test(lowerName)) return 'Competition';
+  if (/\bhackathon\b|\bhack\b/.test(lowerName)) return 'Hackathon';
+  return 'Event';
 }
 
 const MONTH_MAP: Record<string, number> = {
