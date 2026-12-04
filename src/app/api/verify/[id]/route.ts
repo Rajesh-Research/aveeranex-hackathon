@@ -74,6 +74,7 @@ export async function GET(
         ticketEventDate: ticketUser.ticketEventDate || ticketUser.eventDates || 'Scheduled Event Date',
         ticketGate: ticketUser.ticketGate || 'Gate A • Main Entry',
         ticketStatus: ticketUser.ticketStatus,
+        ticketAttendanceMode: ticketUser.ticketAttendanceMode,
         issueDate: ticketUser.ticketIssuedAt
           ? new Date(ticketUser.ticketIssuedAt).toLocaleDateString('en-GB', {
               day: 'numeric',

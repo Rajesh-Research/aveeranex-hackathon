@@ -87,7 +87,6 @@ export async function POST(request: NextRequest) {
       submissionRound: round,
       submissionStatus: 'PENDING_REVIEW',
       submittedAt: new Date().toISOString(),
-      certificateStatus: caller.certificateStatus === 'APPROVED' ? 'APPROVED' : 'PENDING_APPROVAL',
     });
 
     if (!updated) {

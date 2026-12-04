@@ -504,7 +504,7 @@ export async function POST(request: NextRequest) {
 
     // 11. ISSUE INDIVIDUAL EVENT ENTRY TICKET
     if (action === 'ISSUE_TICKET') {
-      const { userId, passType, venue, eventDate, gate, theme, eventType, ticketConfig } = body;
+      const { userId, passType, venue, eventDate, gate, theme, eventType, ticketConfig, remarks, attendanceMode } = body;
       const target = await getUserById(userId);
       if (!target) {
         return NextResponse.json({ error: 'Participant not found.' }, { status: 404 });
@@ -534,19 +534,21 @@ export async function POST(request: NextRequest) {
         eventDate: eventDate?.trim(),
         gate: gate?.trim(),
         theme: theme as TicketTheme,
-        eventType: eventType?.trim() || caller.eventType,
+        eventType: target.eventType || eventType?.trim() || caller.eventType,
         ticketConfig: participantTicketConfigStr,
+        attendanceMode: attendanceMode || target.ticketAttendanceMode,
+        remarks: typeof remarks === 'string' ? remarks : undefined,
       });
 
       return NextResponse.json({
-        message: `Event ticket (${updated?.ticketId}) created for ${target.name}!`,
+        message: `Event ticket (${updated?.ticketId}) approved & issued for ${target.name}!`,
         user: updated ? toPublicUser(updated) : null,
       });
     }
 
     // 12. BULK ISSUE EVENT ENTRY TICKETS FOR ALL PARTICIPANTS
     if (action === 'BULK_ISSUE_TICKETS') {
-      const { userIds, passType, venue, eventDate, gate, theme, eventType, ticketConfig, overwriteExisting } = body;
+      const { userIds, passType, venue, eventDate, gate, theme, eventType, ticketConfig, overwriteExisting, remarks } = body;
       const { hostTicketConfigStr, participantTicketConfigStr } = buildTicketConfigStrings(
         ticketConfig,
         eventType
@@ -583,8 +585,10 @@ export async function POST(request: NextRequest) {
             eventDate: eventDate?.trim(),
             gate: gate?.trim(),
             theme: theme as TicketTheme,
-            eventType: eventType?.trim() || caller.eventType,
+            eventType: target.eventType || eventType?.trim() || caller.eventType,
             ticketConfig: participantTicketConfigStr,
+            attendanceMode: target.ticketAttendanceMode,
+            remarks: typeof remarks === 'string' ? remarks : undefined,
           });
           issuedCount++;
         } catch (err) {
@@ -622,9 +626,9 @@ export async function POST(request: NextRequest) {
       });
     }
 
-    // 14. REVOKE EVENT TICKET
+    // 14. REVOKE / DECLINE EVENT TICKET
     if (action === 'REVOKE_TICKET') {
-      const { userId } = body;
+      const { userId, remarks } = body;
       const target = await getUserById(userId);
       if (!target) {
         return NextResponse.json({ error: 'Participant not found.' }, { status: 404 });
@@ -635,10 +639,14 @@ export async function POST(request: NextRequest) {
 
       const updated = await updateUser(userId, {
         ticketStatus: 'REVOKED',
+        ticketRemarks:
+          typeof remarks === 'string' && remarks.trim()
+            ? remarks.trim()
+            : 'Ticket request was declined or revoked by the event host.',
       });
 
       return NextResponse.json({
-        message: `Event ticket revoked for ${target.name}.`,
+        message: `Event ticket declined/revoked for ${target.name}.`,
         user: updated ? toPublicUser(updated) : null,
       });
     }

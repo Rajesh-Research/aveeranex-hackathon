@@ -50,10 +50,17 @@ export async function GET(request: NextRequest) {
       }
     }
 
-    return NextResponse.json({
-      user: toPublicUser(user),
-      hostTicketConfig,
-    });
+    return NextResponse.json(
+      {
+        user: toPublicUser(user),
+        hostTicketConfig,
+      },
+      {
+        headers: {
+          'Cache-Control': 'no-store, max-age=0',
+        },
+      }
+    );
   } catch (error) {
     return NextResponse.json({ user: null }, { status: 500 });
   }

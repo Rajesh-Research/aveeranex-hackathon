@@ -2,7 +2,7 @@ import fs from 'fs';
 import path from 'path';
 import bcrypt from 'bcryptjs';
 import { Pool } from '@neondatabase/serverless';
-import { User, CertificateStatus, UserCategory, AwardLevel, TicketStatus, TicketTheme } from './types';
+import { User, CertificateStatus, UserCategory, AwardLevel, TicketStatus, TicketTheme, TicketAttendanceMode } from './types';
 
 const DB_DIR = path.join(process.cwd(), 'data');
 const DB_FILE = path.join(DB_DIR, 'db.json');
@@ -150,6 +150,8 @@ function rowToUser(row: any): User {
     ticketTheme: (row.ticket_theme || undefined) as TicketTheme | undefined,
     eventType: row.event_type || undefined,
     ticketConfig: row.ticket_config || undefined,
+    ticketAttendanceMode: (row.ticket_attendance_mode || undefined) as TicketAttendanceMode | undefined,
+    ticketRemarks: row.ticket_remarks || undefined,
   };
 }
 
@@ -318,6 +320,8 @@ export async function initDatabase(): Promise<void> {
           "ALTER TABLE users ADD COLUMN IF NOT EXISTS ticket_theme VARCHAR(50)",
           "ALTER TABLE users ADD COLUMN IF NOT EXISTS event_type VARCHAR(100)",
           "ALTER TABLE users ADD COLUMN IF NOT EXISTS ticket_config TEXT",
+          "ALTER TABLE users ADD COLUMN IF NOT EXISTS ticket_attendance_mode VARCHAR(50)",
+          "ALTER TABLE users ADD COLUMN IF NOT EXISTS ticket_remarks TEXT",
         ];
 
         for (const colSql of columnMigrations) {
@@ -724,8 +728,10 @@ export async function updateUser(id: string, updates: Partial<User>): Promise<Us
            ticket_gate = $73,
            ticket_theme = $74,
            event_type = $75,
-           ticket_config = $76
-         WHERE id = $77`,
+           ticket_config = $76,
+           ticket_attendance_mode = $77,
+           ticket_remarks = $78
+         WHERE id = $79`,
         [
           merged.name,
           merged.teamName || null,
@@ -803,6 +809,8 @@ export async function updateUser(id: string, updates: Partial<User>): Promise<Us
           merged.ticketTheme || null,
           merged.eventType || null,
           merged.ticketConfig || null,
+          merged.ticketAttendanceMode || null,
+          merged.ticketRemarks || null,
           id,
         ]
       );
@@ -920,6 +928,8 @@ export async function issueEventTicket(
     theme?: TicketTheme;
     eventType?: string;
     ticketConfig?: string;
+    attendanceMode?: TicketAttendanceMode;
+    remarks?: string;
   }
 ): Promise<User | null> {
   const user = await getUserById(userId);
@@ -930,18 +940,52 @@ export async function issueEventTicket(
   const letter = String.fromCharCode(65 + Math.floor(Math.random() * 26));
   const ticketId = hasValidPrefix && user.ticketId ? user.ticketId : `AVX-TKT-2026-${num}${letter}`;
 
+  const effectiveMode: TicketAttendanceMode | undefined =
+    options.attendanceMode || user.ticketAttendanceMode;
+
+  const resolvedEventDate =
+    user.ticketStatus === 'PENDING_APPROVAL' && user.ticketEventDate?.trim()
+      ? user.ticketEventDate
+      : options.eventDate || user.ticketEventDate || 'Scheduled Event Date';
+
+  let effectivePassType = options.passType || user.ticketPassType || 'PARTICIPANT PASS';
+  if (effectiveMode === 'ONLINE') {
+    effectivePassType =
+      options.passType && options.passType.toUpperCase().includes('ONLINE')
+        ? options.passType
+        : 'ONLINE PARTICIPANT PASS';
+  } else if (effectiveMode === 'OFFLINE') {
+    effectivePassType =
+      options.passType || user.ticketPassType || 'OFFLINE PARTICIPANT PASS';
+  }
+
+  let effectiveVenue = options.venue || user.ticketVenue || 'Official Event Venue';
+  if (effectiveMode === 'ONLINE') {
+    effectiveVenue =
+      options.venue && /online|virtual|zoom|meet/i.test(options.venue)
+        ? options.venue
+        : 'Online / Virtual Event Access';
+  }
+
+  const resolvedRemarks =
+    options.remarks !== undefined
+      ? options.remarks.trim() || undefined
+      : user.ticketRemarks;
+
   return updateUser(userId, {
     ticketId,
     ticketStatus: 'ISSUED',
     ticketIssuedAt: new Date().toISOString(),
     ticketIssuedBy: options.issuedBy,
-    ticketPassType: options.passType || user.ticketPassType || 'PARTICIPANT PASS',
-    ticketVenue: options.venue || user.ticketVenue || 'Official Event Venue',
-    ticketEventDate: options.eventDate || user.ticketEventDate || 'Scheduled Event Date',
+    ticketPassType: effectivePassType,
+    ticketVenue: effectiveVenue,
+    ticketEventDate: resolvedEventDate,
     ticketGate: options.gate || user.ticketGate || 'Gate A • Main Entry',
     ticketTheme: options.theme || user.ticketTheme || 'riseup',
     eventType: options.eventType || user.eventType || 'Hackathon',
     ticketConfig: options.ticketConfig !== undefined ? options.ticketConfig : user.ticketConfig,
+    ticketAttendanceMode: effectiveMode,
+    ticketRemarks: resolvedRemarks,
   });
 }
 

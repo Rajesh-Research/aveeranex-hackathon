@@ -207,3 +207,51 @@ export function isEventDatePassed(dateStr?: string, now: Date = new Date()): boo
   if (!endDate) return false;
   return now.getTime() > endDate.getTime();
 }
+
+const SHORT_MONTHS = [
+  'Jan',
+  'Feb',
+  'Mar',
+  'Apr',
+  'May',
+  'Jun',
+  'Jul',
+  'Aug',
+  'Sep',
+  'Oct',
+  'Nov',
+  'Dec',
+];
+
+export function isValidIsoCalendarDate(isoDate?: string | null): boolean {
+  if (!isoDate || !/^\d{4}-\d{2}-\d{2}$/.test(isoDate.trim())) return false;
+  const [y, m, d] = isoDate.trim().split('-').map(Number);
+  if (m < 1 || m > 12 || d < 1 || d > 31) return false;
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  return (
+    dt.getUTCFullYear() === y &&
+    dt.getUTCMonth() === m - 1 &&
+    dt.getUTCDate() === d
+  );
+}
+
+export function formatIsoCalendarDate(isoDate: string): string {
+  const [y, m, d] = isoDate.trim().split('-').map(Number);
+  return `${String(d).padStart(2, '0')} ${SHORT_MONTHS[m - 1]} ${y}`;
+}
+
+export function formatCalendarDateRange(
+  startDate: string,
+  endDate?: string | null
+): string | null {
+  const cleanStart = startDate.trim();
+  const cleanEnd = endDate?.trim() || '';
+  if (!isValidIsoCalendarDate(cleanStart)) return null;
+  if (cleanEnd) {
+    if (!isValidIsoCalendarDate(cleanEnd) || cleanEnd < cleanStart) return null;
+    if (cleanEnd !== cleanStart) {
+      return `${formatIsoCalendarDate(cleanStart)} - ${formatIsoCalendarDate(cleanEnd)}`;
+    }
+  }
+  return formatIsoCalendarDate(cleanStart);
+}

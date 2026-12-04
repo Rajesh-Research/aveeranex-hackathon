@@ -17,8 +17,9 @@ export type AwardLevel =
   | 'RUNNER_4TH'
   | 'RUNNER_5TH';
 
-export type TicketStatus = 'NOT_ISSUED' | 'ISSUED' | 'CHECKED_IN' | 'REVOKED';
+export type TicketStatus = 'NOT_ISSUED' | 'PENDING_APPROVAL' | 'ISSUED' | 'CHECKED_IN' | 'REVOKED';
 export type TicketTheme = 'riseup' | 'royal' | 'light' | 'emerald';
+export type TicketAttendanceMode = 'ONLINE' | 'OFFLINE';
 
 export type EventType =
   | 'Event'
@@ -65,6 +66,9 @@ export interface TicketConfigData {
   selectedFields?: TicketFieldKey[];
   customNote?: string;
   eventType?: string;
+  requestedStartDate?: string;
+  requestedEndDate?: string;
+  attendanceMode?: TicketAttendanceMode;
 }
 
 export interface User {
@@ -164,6 +168,8 @@ export interface User {
   ticketGate?: string;
   ticketTheme?: TicketTheme;
   ticketConfig?: string;
+  ticketAttendanceMode?: TicketAttendanceMode;
+  ticketRemarks?: string;
 
   // Password reset
   resetPasswordToken?: string;
@@ -260,6 +266,8 @@ export interface PublicParticipantInfo {
   ticketGate?: string;
   ticketTheme?: TicketTheme;
   ticketConfig?: string;
+  ticketAttendanceMode?: TicketAttendanceMode;
+  ticketRemarks?: string;
 }
 
 export interface CertificateVerificationData {
@@ -284,6 +292,7 @@ export interface CertificateVerificationData {
   ticketEventDate?: string;
   ticketGate?: string;
   ticketStatus?: TicketStatus;
+  ticketAttendanceMode?: TicketAttendanceMode;
   issueDate: string;
   status: 'VALID' | 'REVOKED' | 'NOT_FOUND';
   directorName: string;

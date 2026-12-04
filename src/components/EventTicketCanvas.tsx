@@ -9,6 +9,7 @@ import {
   TicketTheme,
   TicketConfigData,
   TicketFieldKey,
+  TicketAttendanceMode,
 } from '@/lib/types';
 
 export const DEFAULT_TICKET_FIELDS: TicketFieldKey[] = [
@@ -16,6 +17,8 @@ export const DEFAULT_TICKET_FIELDS: TicketFieldKey[] = [
   'organizationName',
   'eventType',
   'teamName',
+  'email',
+  'contact',
   'ticketId',
   'qrCode',
 ];
@@ -37,6 +40,7 @@ export interface EventTicketCanvasProps {
   topicTitle?: string;
   topicDomain?: string;
   location?: string;
+  attendanceMode?: TicketAttendanceMode;
   theme?: TicketTheme;
   hostLogoUrl?: string;
   ticketConfig?: TicketConfigData;
@@ -334,6 +338,13 @@ function traceTicketShape(ctx: CanvasRenderingContext2D, w: number, h: number, s
 }
 
 function getTicketStatusMeta(ticketStatus: TicketStatus, isPreviewDraft: boolean) {
+  if (ticketStatus === 'PENDING_APPROVAL') {
+    return {
+      label: 'PENDING APPROVAL',
+      color: '#F59E0B',
+      bg: 'rgba(245, 158, 11, 0.2)',
+    };
+  }
   if (isPreviewDraft || ticketStatus === 'NOT_ISSUED') {
     return {
       label: 'PREVIEW DRAFT',
@@ -383,6 +394,7 @@ export default function EventTicketCanvas({
   topicTitle,
   topicDomain,
   location,
+  attendanceMode,
   theme = 'riseup',
   hostLogoUrl,
   ticketConfig,
@@ -415,6 +427,12 @@ export default function EventTicketCanvas({
           : DEFAULT_TICKET_FIELDS;
       const hasField = (key: TicketFieldKey) => selectedFields.includes(key);
       const resolvedEventType = (ticketConfig?.eventType || eventType || 'Event').trim();
+      const resolvedAttendance = ticketConfig?.attendanceMode || attendanceMode;
+      const rawPassLabel = (passType || 'PARTICIPANT PASS').trim().toUpperCase();
+      const effectivePassBadge =
+        resolvedAttendance && !rawPassLabel.includes(resolvedAttendance)
+          ? `[${resolvedAttendance}] ${rawPassLabel}`
+          : rawPassLabel;
 
       const extraDetails: string[] = [];
       if (hasField('email') && email?.trim()) extraDetails.push(`EMAIL: ${email.trim()}`);
@@ -548,8 +566,8 @@ export default function EventTicketCanvas({
         ctx.fillStyle = ovAccent;
         ctx.font = `700 19px monospace`;
         const eyebrowText = hasField('eventType')
-          ? `[ ${resolvedEventType.toUpperCase()} ]  •  ${(passType || 'PARTICIPANT PASS').toUpperCase()}`
-          : (passType || 'PARTICIPANT PASS').toUpperCase();
+          ? `[ ${resolvedEventType.toUpperCase()} ]  •  ${effectivePassBadge}`
+          : effectivePassBadge;
         ctx.fillText(truncateText(ctx, eyebrowText, innerMaxW), innerX, curY);
         curY += 32;
 
@@ -889,7 +907,7 @@ export default function EventTicketCanvas({
       }
 
       // Pass Type Badge (Top Right of left area)
-      const passLabel = `●  ${(passType || 'PARTICIPANT PASS').toUpperCase()}`;
+      const passLabel = `●  ${effectivePassBadge}`;
       ctx.font = `700 22px ${bodyFont}`;
       const badgeTextW = ctx.measureText(passLabel).width;
       const badgeW = Math.min(520, badgeTextW + 52);
@@ -1296,6 +1314,7 @@ export default function EventTicketCanvas({
     topicTitle,
     topicDomain,
     location,
+    attendanceMode,
     theme,
     hostLogoUrl,
     ticketConfig,

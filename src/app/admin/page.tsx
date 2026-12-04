@@ -53,6 +53,7 @@ export default function AdminPage() {
     approved: 0,
     rejected: 0,
     notRequested: 0,
+    pendingTickets: 0,
     isPostgres: false,
   });
 
@@ -67,6 +68,10 @@ export default function AdminPage() {
   const [statusFilter, setStatusFilter] = useState('ALL');
   const [selectedUser, setSelectedUser] = useState<PublicParticipantInfo | null>(null);
   const [actionInProgress, setActionInProgress] = useState<string | null>(null);
+  const [ticketRemarksInput, setTicketRemarksInput] = useState('');
+  const [submissionReviewStatus, setSubmissionReviewStatus] = useState('PENDING_REVIEW');
+  const [submissionReviewFeedback, setSubmissionReviewFeedback] = useState('');
+  const [savingReviewFeedback, setSavingReviewFeedback] = useState(false);
 
   // Award modal / dropdown state
   const [awardModalUser, setAwardModalUser] = useState<PublicParticipantInfo | null>(null);
@@ -264,6 +269,81 @@ export default function AdminPage() {
     }
   };
 
+  const openUserDetailsModal = (u: PublicParticipantInfo) => {
+    setSelectedUser(u);
+    setTicketRemarksInput(u.ticketRemarks || '');
+    setSubmissionReviewStatus(u.submissionStatus || 'PENDING_REVIEW');
+    setSubmissionReviewFeedback(u.submissionFeedback || '');
+  };
+
+  const handleAdminTicketAction = async (
+    userId: string,
+    action: 'APPROVE_TICKET' | 'DECLINE_TICKET',
+    remarks?: string
+  ) => {
+    setActionInProgress(userId);
+    try {
+      const res = await fetch('/api/admin/ticket-action', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action,
+          userId,
+          remarks,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        alert(data.error || 'Failed to update ticket status.');
+        return;
+      }
+      if (data.user && selectedUser?.id === userId) {
+        setSelectedUser(data.user);
+      }
+      if (action === 'APPROVE_TICKET') {
+        confetti({ particleCount: 55, spread: 70, origin: { y: 0.6 } });
+      }
+      await fetchUsers();
+    } catch (e) {
+      console.error(e);
+      alert('Failed to update entry ticket request.');
+    } finally {
+      setActionInProgress(null);
+    }
+  };
+
+  const handleAdminSaveSubmissionReview = async (userId: string) => {
+    setSavingReviewFeedback(true);
+    try {
+      const res = await fetch('/api/admin/ticket-action', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'REVIEW_SUBMISSION',
+          userId,
+          submissionStatus: submissionReviewStatus,
+          submissionRound: selectedUser?.submissionRound,
+          submissionFeedback: submissionReviewFeedback,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        alert(data.error || 'Failed to save submission remarks.');
+        return;
+      }
+      if (data.user && selectedUser?.id === userId) {
+        setSelectedUser(data.user);
+      }
+      await fetchUsers();
+      alert(data.message || 'Evaluation remarks saved for participant.');
+    } catch (e) {
+      console.error(e);
+      alert('Error saving submission evaluation remarks.');
+    } finally {
+      setSavingReviewFeedback(false);
+    }
+  };
+
   const handleBulkApprovePending = async () => {
     const pendingParticipants = filteredList.filter((p) => p.certificateStatus === 'PENDING_APPROVAL');
     if (pendingParticipants.length === 0) {
@@ -385,7 +465,11 @@ export default function AdminPage() {
       (u.certificateId && u.certificateId.toLowerCase().includes(searchQuery.toLowerCase()));
 
     const matchesStatus =
-      statusFilter === 'ALL' ? true : u.certificateStatus === statusFilter;
+      statusFilter === 'ALL'
+        ? true
+        : statusFilter === 'TICKET_PENDING'
+        ? u.ticketStatus === 'PENDING_APPROVAL'
+        : u.certificateStatus === statusFilter;
 
     return matchesSearch && matchesStatus;
   });
@@ -708,18 +792,29 @@ export default function AdminPage() {
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5 w-full md:w-auto">
-          {['ALL', 'PENDING_APPROVAL', 'APPROVED', 'NOT_REQUESTED', 'REJECTED'].map((st) => (
+          {[
+            'ALL',
+            ...(activeTab === 'PARTICIPANTS' ? ['TICKET_PENDING'] : []),
+            'PENDING_APPROVAL',
+            'APPROVED',
+            'NOT_REQUESTED',
+            'REJECTED',
+          ].map((st) => (
             <button
               key={st}
               onClick={() => setStatusFilter(st)}
               className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-all ${
                 statusFilter === st
-                  ? 'bg-aveeranex-cyan text-slate-950 font-bold shadow'
+                  ? st === 'TICKET_PENDING'
+                    ? 'bg-orange-500 text-white font-bold shadow'
+                    : 'bg-aveeranex-cyan text-slate-950 font-bold shadow'
                   : 'bg-slate-900 text-slate-400 hover:text-white border border-slate-800'
               }`}
             >
               {st === 'ALL'
                 ? 'All Statuses'
+                : st === 'TICKET_PENDING'
+                ? `Ticket Requests (${stats.pendingTickets})`
                 : st === 'PENDING_APPROVAL'
                 ? 'Pending'
                 : st === 'APPROVED'
@@ -969,6 +1064,40 @@ export default function AdminPage() {
                               Rejected
                             </span>
                           )}
+
+                          {activeTab === 'PARTICIPANTS' &&
+                            (user.ticketStatus === 'PENDING_APPROVAL' ||
+                              user.ticketStatus === 'ISSUED' ||
+                              user.ticketStatus === 'CHECKED_IN' ||
+                              user.ticketStatus === 'REVOKED') && (
+                              <div className="mt-1.5 space-y-0.5">
+                                {user.ticketStatus === 'PENDING_APPROVAL' ? (
+                                  <div>
+                                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-orange-500/15 border border-orange-500/40 text-orange-300 font-mono font-bold text-[10px] animate-pulse">
+                                      <Ticket className="w-3 h-3" />
+                                      Ticket Requested
+                                      {user.ticketAttendanceMode ? ` (${user.ticketAttendanceMode})` : ''}
+                                    </span>
+                                    {user.ticketEventDate && (
+                                      <div className="text-[10px] text-amber-300/90 font-mono mt-0.5">
+                                        Dates: {user.ticketEventDate}
+                                      </div>
+                                    )}
+                                  </div>
+                                ) : user.ticketStatus === 'REVOKED' ? (
+                                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-rose-500/10 border border-rose-500/30 text-rose-300 font-mono text-[10px]">
+                                    <Ticket className="w-3 h-3" />
+                                    Ticket Declined
+                                  </span>
+                                ) : (
+                                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-cyan-500/15 border border-cyan-500/30 text-cyan-300 font-mono text-[10px]">
+                                    <Ticket className="w-3 h-3" />
+                                    {user.ticketId || 'Ticket Issued'}
+                                    {user.ticketAttendanceMode ? ` • ${user.ticketAttendanceMode}` : ''}
+                                  </span>
+                                )}
+                              </div>
+                            )}
                         </div>
                       )}
                     </td>
@@ -977,12 +1106,24 @@ export default function AdminPage() {
                     <td className="px-6 py-4 text-right">
                       <div className="flex items-center justify-end gap-2">
                         <button
-                          onClick={() => setSelectedUser(user)}
+                          onClick={() => openUserDetailsModal(user)}
                           className="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white transition-colors"
                           title="View Details"
                         >
                           <Eye className="w-4 h-4" />
                         </button>
+
+                        {activeTab === 'PARTICIPANTS' &&
+                          user.ticketStatus === 'PENDING_APPROVAL' && (
+                            <button
+                              onClick={() => handleAdminTicketAction(user.id, 'APPROVE_TICKET')}
+                              disabled={actionInProgress === user.id}
+                              className="px-2.5 py-1.5 rounded-lg bg-gradient-to-r from-[#FF5722] to-amber-500 hover:brightness-110 text-white font-bold text-xs flex items-center gap-1 shadow transition-all disabled:opacity-50"
+                            >
+                              <Ticket className="w-3.5 h-3.5" />
+                              <span>Approve Ticket</span>
+                            </button>
+                          )}
 
                         {/* Admin rights toggle & Event approval for Super Admin */}
                         {activeTab === 'ADMINS' && isSuperAdmin && (
@@ -1380,6 +1521,98 @@ export default function AdminPage() {
                 </div>
               )}
 
+              {/* Entry Ticket Request & Approval Box (Participants) */}
+              {(selectedUser.category || 'PARTICIPANT') === 'PARTICIPANT' && (
+                <div className="p-4 rounded-2xl bg-orange-950/20 border border-orange-500/35 space-y-3 text-xs">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-bold text-orange-300 uppercase tracking-wider font-mono flex items-center gap-1.5">
+                      <Ticket className="w-4 h-4 text-[#FF5722]" />
+                      <span>Entry Ticket Request &amp; Approval</span>
+                    </span>
+                    <span
+                      className={`px-2.5 py-0.5 rounded-full font-mono text-[10px] font-bold ${
+                        selectedUser.ticketStatus === 'ISSUED' ||
+                        selectedUser.ticketStatus === 'CHECKED_IN'
+                          ? 'bg-emerald-500/20 text-emerald-300'
+                          : selectedUser.ticketStatus === 'PENDING_APPROVAL'
+                          ? 'bg-amber-500/20 text-amber-300 animate-pulse'
+                          : selectedUser.ticketStatus === 'REVOKED'
+                          ? 'bg-rose-500/20 text-rose-300'
+                          : 'bg-slate-800 text-slate-300'
+                      }`}
+                    >
+                      {selectedUser.ticketStatus || 'NOT_ISSUED'}
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    <div className="p-2.5 rounded-xl bg-slate-900/70 border border-slate-800">
+                      <span className="text-[10px] text-slate-400 font-mono block">Event Format &amp; Name</span>
+                      <div className="font-semibold text-white">
+                        [{selectedUser.eventType || 'Hackathon'}]{' '}
+                        {selectedUser.assignedEvent || selectedUser.presentedOn}
+                      </div>
+                    </div>
+                    <div className="p-2.5 rounded-xl bg-slate-900/70 border border-slate-800">
+                      <span className="text-[10px] text-slate-400 font-mono block">Attendance Mode &amp; Calendar Dates</span>
+                      <div className="font-semibold text-cyan-300">
+                        {selectedUser.ticketAttendanceMode || 'Not Specified'} &bull;{' '}
+                        {selectedUser.ticketEventDate || 'Not Set'}
+                      </div>
+                    </div>
+                    {selectedUser.ticketId && (
+                      <div className="p-2.5 rounded-xl bg-slate-900/70 border border-slate-800 sm:col-span-2">
+                        <span className="text-[10px] text-slate-400 font-mono block">Issued Ticket ID</span>
+                        <div className="font-mono font-bold text-emerald-400">{selectedUser.ticketId}</div>
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="space-y-2 pt-1">
+                    <label className="block text-[11px] font-semibold text-slate-300">
+                      Host Ticket Remarks (shown to participant on pass / decline notice)
+                    </label>
+                    <input
+                      type="text"
+                      value={ticketRemarksInput}
+                      onChange={(e) => setTicketRemarksInput(e.target.value)}
+                      placeholder="e.g. Approved for Auditorium Hall A / Bring College ID"
+                      className="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-white text-xs outline-none focus:border-orange-400"
+                    />
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={actionInProgress === selectedUser.id}
+                        onClick={() =>
+                          handleAdminTicketAction(selectedUser.id, 'APPROVE_TICKET', ticketRemarksInput)
+                        }
+                        className="px-4 py-2 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:brightness-110 text-white font-bold text-xs flex items-center gap-1.5 disabled:opacity-50"
+                      >
+                        <CheckCircle2 className="w-3.5 h-3.5" />
+                        <span>
+                          {selectedUser.ticketStatus === 'ISSUED' ||
+                          selectedUser.ticketStatus === 'CHECKED_IN'
+                            ? 'Update & Re-Approve Ticket'
+                            : 'Approve & Issue Ticket'}
+                        </span>
+                      </button>
+
+                      <button
+                        type="button"
+                        disabled={actionInProgress === selectedUser.id}
+                        onClick={() =>
+                          handleAdminTicketAction(selectedUser.id, 'DECLINE_TICKET', ticketRemarksInput)
+                        }
+                        className="px-4 py-2 rounded-xl bg-rose-950/70 hover:bg-rose-900 text-rose-300 border border-rose-700/60 font-bold text-xs flex items-center gap-1.5 disabled:opacity-50"
+                      >
+                        <XCircle className="w-3.5 h-3.5" />
+                        <span>Decline Request</span>
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              )}
+
               {/* Project Submission Box */}
               {selectedUser.submissionFileName && (
                 <div className="p-4 rounded-2xl bg-cyan-950/30 border border-cyan-500/40 space-y-3">
@@ -1424,6 +1657,49 @@ export default function AdminPage() {
                       <p className="text-xs text-slate-200 mt-0.5 leading-relaxed">{selectedUser.submissionNotes}</p>
                     </div>
                   )}
+
+                  {/* Evaluation Status & Host Remarks Controls */}
+                  <div className="pt-3 border-t border-cyan-900/60 space-y-2.5">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                      <div>
+                        <label className="block text-[11px] font-semibold text-slate-300 mb-1">
+                          Evaluation Status
+                        </label>
+                        <select
+                          value={submissionReviewStatus}
+                          onChange={(e) => setSubmissionReviewStatus(e.target.value)}
+                          className="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-white text-xs outline-none focus:border-cyan-400"
+                        >
+                          <option value="PENDING_REVIEW">PENDING REVIEW</option>
+                          <option value="ROUND_1_APPROVED">ROUND 1 APPROVED</option>
+                          <option value="ROUND_2_APPROVED">ROUND 2 APPROVED</option>
+                          <option value="FINALIST">FINALIST</option>
+                          <option value="NEEDS_REVISION">NEEDS REVISION</option>
+                          <option value="REJECTED">REJECTED</option>
+                        </select>
+                      </div>
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-semibold text-slate-300 mb-1">
+                        Host / Jury Review Remarks (shown on Participant Dashboard)
+                      </label>
+                      <textarea
+                        rows={2}
+                        value={submissionReviewFeedback}
+                        onChange={(e) => setSubmissionReviewFeedback(e.target.value)}
+                        placeholder="Enter project review remarks and score guidance for participant..."
+                        className="w-full p-2.5 rounded-xl bg-slate-900 border border-slate-700 text-white text-xs outline-none focus:border-cyan-400"
+                      />
+                    </div>
+                    <button
+                      type="button"
+                      disabled={savingReviewFeedback}
+                      onClick={() => handleAdminSaveSubmissionReview(selectedUser.id)}
+                      className="px-4 py-2 rounded-xl bg-cyan-600 hover:bg-cyan-500 text-white font-bold text-xs transition-all disabled:opacity-50"
+                    >
+                      {savingReviewFeedback ? 'Saving Remarks...' : 'Save Review Remarks'}
+                    </button>
+                  </div>
                 </div>
               )}
             </div>

@@ -45,6 +45,7 @@ export async function GET(request: NextRequest) {
       approved: publicList.filter((p) => p.certificateStatus === 'APPROVED').length,
       rejected: publicList.filter((p) => p.certificateStatus === 'REJECTED').length,
       notRequested: publicList.filter((p) => p.certificateStatus === 'NOT_REQUESTED').length,
+      pendingTickets: publicList.filter((p) => p.ticketStatus === 'PENDING_APPROVAL').length,
       isPostgres: isPostgresConnected(),
     };
 
