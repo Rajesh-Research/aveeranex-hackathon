@@ -1,0 +1,173 @@
+export interface PublicShowcaseEvent {
+  id: string;
+  name: string;
+  eventType: string;
+  hostName: string;
+  organization: string;
+  rounds: string;
+  dates: string;
+  venue: string;
+  prizes: string;
+  bannerUrl: string;
+  description: string;
+  status: 'LIVE' | 'COMPLETED';
+  endDateIso: string | null;
+  participantCount: number;
+  approvedCertCount: number;
+  sampleCertificateId: string | null;
+}
+
+const MONTH_MAP: Record<string, number> = {
+  jan: 0,
+  feb: 1,
+  mar: 2,
+  apr: 3,
+  may: 4,
+  jun: 5,
+  jul: 6,
+  aug: 7,
+  sep: 8,
+  oct: 9,
+  nov: 10,
+  dec: 11,
+};
+
+function findMonthIndex(segment: string): number | null {
+  const m = segment.match(/\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\b/i);
+  if (!m) return null;
+  const key = m[1].toLowerCase().slice(0, 3);
+  return key in MONTH_MAP ? MONTH_MAP[key] : null;
+}
+
+function endOfDay(year: number, monthIdx: number, day: number): Date | null {
+  if (monthIdx < 0 || monthIdx > 11 || day < 1 || day > 31) return null;
+  const d = new Date(year, monthIdx, day, 23, 59, 59, 999);
+  if (isNaN(d.getTime()) || d.getMonth() !== monthIdx) return null;
+  return d;
+}
+
+/**
+ * Parses common event date strings and ranges (e.g., "DEC 9", "25 Dec - 26 Dec 2026",
+ * "15-17 Dec 2026", "Dec 15-17, 2026", "2026-11-30", "10/11/2026", "NOV'26") and returns
+ * the end-of-day Date for the final day of the event, or null if unparseable / TBD.
+ */
+export function parseEventEndDate(
+  dateStr?: string,
+  referenceNow: Date = new Date()
+): Date | null {
+  if (!dateStr || typeof dateStr !== 'string') return null;
+
+  let cleaned = dateStr
+    .split(/[•|]/)[0]
+    .replace(/[–—]/g, '-')
+    .replace(/\bto\b/gi, '-')
+    .trim();
+
+  if (!cleaned || /^(upcoming|tbd|to be announced|ongoing)$/i.test(cleaned)) {
+    return null;
+  }
+
+  // 1. Check ISO YYYY-MM-DD dates before splitting ranges on "-"
+  const isoMatches = Array.from(cleaned.matchAll(/\b(20\d{2})-(\d{1,2})-(\d{1,2})\b/g));
+  if (isoMatches.length > 0) {
+    const last = isoMatches[isoMatches.length - 1];
+    return endOfDay(Number(last[1]), Number(last[2]) - 1, Number(last[3]));
+  }
+
+  // Extract explicit year across the string (4-digit year preferred, fallback 'YY like NOV'26)
+  const fourDigitYears = Array.from(cleaned.matchAll(/\b(20\d{2})\b/g));
+  const twoDigitYearMatch = cleaned.match(/['’](\d{2})\b/);
+  let resolvedYear = referenceNow.getFullYear();
+  let hasExplicitYear = false;
+
+  if (fourDigitYears.length > 0) {
+    resolvedYear = Number(fourDigitYears[fourDigitYears.length - 1][1]);
+    hasExplicitYear = true;
+  } else if (twoDigitYearMatch) {
+    resolvedYear = 2000 + Number(twoDigitYearMatch[1]);
+    hasExplicitYear = true;
+  }
+
+  // 2. Split date range on "-" and isolate the final date segment
+  const segments = cleaned
+    .split(/\s*-\s*/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+
+  let endSeg = segments[segments.length - 1] || cleaned;
+  if (segments.length > 1 && findMonthIndex(endSeg) === null) {
+    const startMonthMatch = segments[0].match(
+      /\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\b/i
+    );
+    if (startMonthMatch) {
+      endSeg = `${startMonthMatch[0]} ${endSeg}`;
+    }
+  }
+
+  // Strip ordinal suffixes (1st, 2nd, 3rd, 15th) and extra commas for reliable matching
+  const normalizedEndSeg = endSeg
+    .replace(/\b(\d{1,2})(st|nd|rd|th)\b/gi, '$1')
+    .replace(/,/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  // Pattern A: DD Mon [YYYY] (e.g. "26 Dec 2026", "22 November 2026")
+  const ddMonMatch = normalizedEndSeg.match(
+    /\b(\d{1,2})\s+(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*(?:\s+(20\d{2}))?\b/i
+  );
+  if (ddMonMatch) {
+    const day = Number(ddMonMatch[1]);
+    const monthIdx = MONTH_MAP[ddMonMatch[2].toLowerCase().slice(0, 3)];
+    const yr = ddMonMatch[3] ? Number(ddMonMatch[3]) : resolvedYear;
+    return endOfDay(yr, monthIdx, day);
+  }
+
+  // Pattern B: Mon DD [YYYY] (e.g. "DEC 9", "Dec 17 2026")
+  const monDdMatch = normalizedEndSeg.match(
+    /\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\s+(\d{1,2})(?:\s+(20\d{2}))?\b/i
+  );
+  if (monDdMatch) {
+    const monthIdx = MONTH_MAP[monDdMatch[1].toLowerCase().slice(0, 3)];
+    const day = Number(monDdMatch[2]);
+    const yr = monDdMatch[3] ? Number(monDdMatch[3]) : resolvedYear;
+    return endOfDay(yr, monthIdx, day);
+  }
+
+  // Pattern C: Numeric DD/MM/YYYY or DD.MM.YYYY
+  const numericMatch = normalizedEndSeg.match(/\b(\d{1,2})[\/.](\d{1,2})[\/.](\d{2,4})\b/);
+  if (numericMatch) {
+    const first = Number(numericMatch[1]);
+    const second = Number(numericMatch[2]);
+    const yr = numericMatch[3].length === 2 ? 2000 + Number(numericMatch[3]) : Number(numericMatch[3]);
+    let day = first;
+    let month = second;
+    if (first > 12) {
+      day = first;
+      month = second;
+    } else if (second > 12) {
+      day = second;
+      month = first;
+    }
+    return endOfDay(yr, month - 1, day);
+  }
+
+  // Pattern D: Month + Year only (e.g. "NOV'26", "November 2026") -> last day of that month
+  if (hasExplicitYear) {
+    const monthIdx = findMonthIndex(normalizedEndSeg);
+    if (monthIdx !== null) {
+      return new Date(resolvedYear, monthIdx + 1, 0, 23, 59, 59, 999);
+    }
+  }
+
+  return null;
+}
+
+/**
+ * Returns true if the event end date has passed relative to `now`.
+ * Unparseable / TBD dates return false so approved events stay active until a past date is reached.
+ */
+export function isEventDatePassed(dateStr?: string, now: Date = new Date()): boolean {
+  const endDate = parseEventEndDate(dateStr, now);
+  if (!endDate) return false;
+  return now.getTime() > endDate.getTime();
+}
