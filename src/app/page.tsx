@@ -4,8 +4,6 @@ import React, { useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import {
-  ShieldCheck,
-  ArrowRight,
   Search,
   CheckCircle2,
 } from 'lucide-react';
@@ -89,34 +87,8 @@ export default function HomePage() {
           Welcome to <span className="text-white font-semibold">AVEERANEX RISEUP</span> — the premier platform for hosting events, competitions, and hackathons for corporates, colleges, and universities.
         </p>
 
-        {/* Primary Action Row */}
-        <div className="mt-10 flex flex-wrap items-center justify-center gap-3.5">
-          <Link
-            href="/signup"
-            className="inline-flex items-center gap-2 px-8 py-4 rounded-2xl bg-gradient-to-r from-aveeranex-teal via-cyan-500 to-emerald-500 hover:brightness-110 active:scale-[0.98] text-white font-bold text-sm shadow-lg shadow-cyan-950/40 transition-all"
-          >
-            <span>Register Now</span>
-            <ArrowRight className="w-4 h-4" />
-          </Link>
-
-          <Link
-            href="/signin"
-            className="inline-flex items-center gap-2 px-8 py-4 rounded-2xl bg-zinc-950 hover:bg-zinc-900 active:scale-[0.98] text-zinc-200 font-semibold text-sm border border-zinc-800 transition-all"
-          >
-            <span>Sign In</span>
-          </Link>
-
-          <Link
-            href="/verify/AVX-2026-NOV-9841"
-            className="inline-flex items-center gap-2 px-6 py-4 rounded-2xl bg-zinc-950 hover:border-emerald-500/50 text-emerald-400 font-semibold text-sm border border-zinc-800 transition-all"
-          >
-            <ShieldCheck className="w-4 h-4 text-emerald-400" />
-            <span>Verify Certificate</span>
-          </Link>
-        </div>
-
         {/* Completed Edition Badge */}
-        <div className="mt-14 max-w-2xl mx-auto p-5 rounded-2xl bg-zinc-950/90 border border-zinc-800/90 flex flex-col sm:flex-row items-center justify-between gap-4 text-left">
+        <div className="mt-12 max-w-2xl mx-auto p-5 rounded-2xl bg-zinc-950/90 border border-zinc-800/90 flex flex-col sm:flex-row items-center justify-between gap-4 text-left">
           <div className="flex items-center gap-3.5">
             <div className="w-11 h-11 rounded-xl bg-emerald-950/60 border border-emerald-800/60 text-emerald-400 flex items-center justify-center shrink-0">
               <CheckCircle2 className="w-5 h-5" />
