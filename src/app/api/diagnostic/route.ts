@@ -1,15 +1,26 @@
 import { NextResponse } from 'next/server';
-import { getPool, getPostgresHostSummary, initDatabase } from '@/lib/db';
+import {
+  getPool,
+  getPostgresEnvDiagnostics,
+  getPostgresHostSummary,
+  initDatabase,
+} from '@/lib/db';
 
 export const dynamic = 'force-dynamic';
 
 export async function GET() {
   const hostSummary = getPostgresHostSummary();
+  const detectedEnvVars = getPostgresEnvDiagnostics();
   const pool = getPool();
 
   if (!pool) {
     return NextResponse.json(
-      { ok: false, database: hostSummary, error: 'No Postgres URL configured' },
+      {
+        ok: false,
+        database: hostSummary,
+        detectedEnvVars,
+        error: 'No Postgres URL configured',
+      },
       { status: 503 }
     );
   }
@@ -36,6 +47,7 @@ export async function GET() {
     return NextResponse.json({
       ok: Boolean(pingRes.rows[0]?.ok === 1),
       database: hostSummary,
+      detectedEnvVars,
       counts: countsRes.rows[0],
       userColumnsCount: colsRes.rows.length,
     });
@@ -44,6 +56,7 @@ export async function GET() {
       {
         ok: false,
         database: hostSummary,
+        detectedEnvVars,
         error: err?.message || 'Database health check failed',
       },
       { status: 503 }

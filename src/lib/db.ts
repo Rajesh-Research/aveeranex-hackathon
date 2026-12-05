@@ -68,46 +68,115 @@ let homeShowcaseMemoryInitialized = false;
 let pool: Pool | null = null;
 let initPromise: Promise<void> | null = null;
 
-export function resolvePostgresUrl(): string | null {
-  const candidates = [
-    process.env.SUPABASE_POSTGRES_URL,
-    process.env.POSTGRES_URL,
-    process.env.DATABASE_URL,
-    process.env.POSTGRES_PRISMA_URL,
-    process.env.POSTGRES_URL_NON_POOLING,
+interface PostgresEnvCandidate {
+  envKey: string;
+  url: string;
+  host?: string;
+  port?: string;
+  provider: string;
+  rank: number;
+  order: number;
+}
+
+function detectPostgresProvider(host: string): string {
+  if (host.includes('supabase.co') || host.includes('supabase.com')) return 'supabase';
+  if (host.includes('neon.tech')) return 'neon';
+  if (host === 'localhost' || host === '127.0.0.1') return 'local';
+  return 'postgres';
+}
+
+function collectPostgresEnvCandidates(): PostgresEnvCandidate[] {
+  const primaryKeys = [
+    'SUPABASE_POSTGRES_URL',
+    'POSTGRES_URL',
+    'POSTGRES_PRISMA_URL',
+    'DATABASE_URL',
+    'POSTGRES_URL_NON_POOLING',
   ];
-  for (const candidate of candidates) {
-    if (candidate && candidate.trim()) {
-      return candidate.trim();
+  const dynamicPattern =
+    /(_POSTGRES_URL|_POSTGRES_PRISMA_URL|_DATABASE_URL|_POSTGRES_URL_NON_POOLING)$/i;
+
+  const seenKeys = new Set<string>();
+  const orderedKeys: string[] = [];
+
+  for (const k of primaryKeys) {
+    if (!seenKeys.has(k)) {
+      seenKeys.add(k);
+      orderedKeys.push(k);
     }
   }
-  return null;
+  for (const k of Object.keys(process.env).sort()) {
+    if (!seenKeys.has(k) && dynamicPattern.test(k)) {
+      seenKeys.add(k);
+      orderedKeys.push(k);
+    }
+  }
+
+  const candidates: PostgresEnvCandidate[] = [];
+  orderedKeys.forEach((envKey, order) => {
+    const raw = process.env[envKey]?.trim();
+    if (!raw || !/^postgres(?:ql)?:\/\//i.test(raw)) return;
+    try {
+      const parsed = new URL(raw);
+      const host = parsed.hostname;
+      const port = parsed.port || '5432';
+      const provider = detectPostgresProvider(host);
+      let rank = 3;
+      if (provider === 'supabase') {
+        if (host.includes('pooler.supabase.com') && port === '6543') {
+          rank = 0;
+        } else if (host.includes('pooler.supabase.com')) {
+          rank = 1;
+        } else {
+          rank = 2;
+        }
+      }
+      candidates.push({ envKey, url: raw, host, port, provider, rank, order });
+    } catch {
+      candidates.push({ envKey, url: raw, provider: 'unknown', rank: 4, order });
+    }
+  });
+
+  candidates.sort((a, b) => a.rank - b.rank || a.order - b.order);
+  return candidates;
+}
+
+export function resolvePostgresUrl(): string | null {
+  const candidates = collectPostgresEnvCandidates();
+  return candidates.length > 0 ? candidates[0].url : null;
+}
+
+export function getPostgresEnvDiagnostics(): Array<{
+  envKey: string;
+  host?: string;
+  port?: string;
+  provider: string;
+}> {
+  return collectPostgresEnvCandidates().map(({ envKey, host, port, provider }) => ({
+    envKey,
+    host,
+    port,
+    provider,
+  }));
 }
 
 export function getPostgresHostSummary(): {
   configured: boolean;
+  envKey?: string;
   host?: string;
   port?: string;
   provider?: string;
 } {
-  const rawUrl = resolvePostgresUrl();
-  if (!rawUrl) return { configured: false };
-  try {
-    const parsed = new URL(rawUrl);
-    const host = parsed.hostname;
-    const port = parsed.port || '5432';
-    let provider = 'postgres';
-    if (host.includes('supabase.co') || host.includes('supabase.com')) {
-      provider = 'supabase';
-    } else if (host.includes('neon.tech')) {
-      provider = 'neon';
-    } else if (host === 'localhost' || host === '127.0.0.1') {
-      provider = 'local';
-    }
-    return { configured: true, host, port, provider };
-  } catch {
-    return { configured: true, provider: 'unknown' };
-  }
+  const candidates = collectPostgresEnvCandidates();
+  if (candidates.length === 0) return { configured: false };
+  const top = candidates[0];
+  return {
+    configured: true,
+    envKey: top.envKey,
+    host: top.host,
+    port: top.port,
+    provider: top.provider,
+  };
 }
 
 export function getPool(): Pool | null {
