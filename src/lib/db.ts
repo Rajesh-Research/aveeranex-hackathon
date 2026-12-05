@@ -85,6 +85,14 @@ function detectPostgresProvider(host: string): string {
   return 'postgres';
 }
 
+function extractPostgresUrl(rawValue: string): string | null {
+  const trimmed = rawValue.trim().replace(/^(['"])(.*)\1$/, '$2').trim();
+  const match = trimmed.match(/postgres(?:ql)?:\/\/[^\s'"]+/i);
+  if (!match) return null;
+  const cleaned = match[0].replace(/['";]+$/, '').trim();
+  return cleaned || null;
+}
+
 function collectPostgresEnvCandidates(): PostgresEnvCandidate[] {
   const primaryKeys = [
     'SUPABASE_POSTGRES_URL',
@@ -114,10 +122,11 @@ function collectPostgresEnvCandidates(): PostgresEnvCandidate[] {
 
   const candidates: PostgresEnvCandidate[] = [];
   orderedKeys.forEach((envKey, order) => {
-    const raw = process.env[envKey]?.trim();
-    if (!raw || !/^postgres(?:ql)?:\/\//i.test(raw)) return;
+    const raw = process.env[envKey];
+    const extracted = raw ? extractPostgresUrl(raw) : null;
+    if (!extracted) return;
     try {
-      const parsed = new URL(raw);
+      const parsed = new URL(extracted);
       const host = parsed.hostname;
       const port = parsed.port || '5432';
       const provider = detectPostgresProvider(host);
@@ -131,9 +140,9 @@ function collectPostgresEnvCandidates(): PostgresEnvCandidate[] {
           rank = 2;
         }
       }
-      candidates.push({ envKey, url: raw, host, port, provider, rank, order });
+      candidates.push({ envKey, url: extracted, host, port, provider, rank, order });
     } catch {
-      candidates.push({ envKey, url: raw, provider: 'unknown', rank: 4, order });
+      candidates.push({ envKey, url: extracted, provider: 'unknown', rank: 4, order });
     }
   });
 
@@ -152,12 +161,22 @@ export function getPostgresEnvDiagnostics(): Array<{
   port?: string;
   provider: string;
 }> {
-  return collectPostgresEnvCandidates().map(({ envKey, host, port, provider }) => ({
+  const results: Array<{
+    envKey: string;
+    host?: string;
+    port?: string;
+    provider: string;
+  }> = collectPostgresEnvCandidates().map(({ envKey, host, port, provider }) => ({
     envKey,
     host,
     port,
     provider,
   }));
+  const rawSupabase = process.env.SUPABASE_POSTGRES_URL;
+  if (rawSupabase && rawSupabase.trim() && !extractPostgresUrl(rawSupabase)) {
+    results.unshift({ envKey: 'SUPABASE_POSTGRES_URL', provider: 'invalid_format' });
+  }
+  return results;
 }
 
 export function getPostgresHostSummary(): {
