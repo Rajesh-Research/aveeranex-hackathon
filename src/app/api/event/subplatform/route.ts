@@ -20,8 +20,10 @@ import {
   projectUserWithEnrollment,
   getCertificatesEnabledMap,
   getEventSocialLinksMap,
+  getHomeShowcaseConfig,
   setEventSocialLinks,
 } from '@/lib/db';
+import { buildHomeShowcaseCatalog } from '@/lib/homeShowcase';
 import {
   User,
   EventEnrollment,
@@ -58,31 +60,55 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ error: 'Forbidden. Authorized evaluation or host privileges required.' }, { status: 403 });
     }
 
-    const eventScope = (caller.assignedEvent || caller.presentedOn || '').trim();
-    const [allUsers, allEnrollments, enabledMap, socialLinksMap] = await Promise.all([
-      getAllUsers(),
-      getAllEnrollments(),
-      getCertificatesEnabledMap(),
-      getEventSocialLinksMap(),
-    ]);
+    const requestedEventParam = (request.nextUrl.searchParams.get('event') || '').trim();
+    const isAllEventsScope =
+      callerIsSuperAdmin && (!requestedEventParam || requestedEventParam === '__ALL__');
+    const eventScope = callerIsSuperAdmin
+      ? isAllEventsScope
+        ? ''
+        : requestedEventParam
+      : (caller.assignedEvent || caller.presentedOn || '').trim();
+
+    const [allUsers, allEnrollments, enabledMap, socialLinksMap, showcaseConfig] =
+      await Promise.all([
+        getAllUsers(),
+        getAllEnrollments(),
+        getCertificatesEnabledMap(),
+        getEventSocialLinksMap(),
+        getHomeShowcaseConfig(),
+      ]);
     const userById = new Map(allUsers.map((u) => [u.id, u]));
 
-    // Event-wise strict isolation: combine primary records + multi-event enrollments for this host's event
+    const availableEvents = callerIsSuperAdmin
+      ? buildHomeShowcaseCatalog(allUsers, allEnrollments, showcaseConfig).allItems.map(
+          (item) => item.name
+        )
+      : undefined;
+
+    // Event-wise isolation for Host/Coord; Super Admin can inspect All Events or filter to any event
     const eventUsersMap = new Map<string, ReturnType<typeof toPublicUser>>();
 
     for (const u of allUsers) {
       if (isSuperAdminUser(u) || u.id === caller.id) continue;
       if (!callerIsSuperAdmin && (u.role === 'admin' || u.category === 'ADMIN')) continue;
-      if (!eventScope || !isSameEvent(eventScope, u.assignedEvent || u.presentedOn)) continue;
+      if (!isAllEventsScope && (!eventScope || !isSameEvent(eventScope, u.assignedEvent || u.presentedOn))) {
+        continue;
+      }
       eventUsersMap.set(u.id, toPublicUser(u));
     }
 
     for (const enr of allEnrollments) {
-      if (!eventScope || !isSameEvent(eventScope, enr.eventName)) continue;
+      if (!isAllEventsScope && (!eventScope || !isSameEvent(eventScope, enr.eventName))) continue;
       const parentUser = userById.get(enr.userId);
       if (!parentUser || isSuperAdminUser(parentUser) || parentUser.id === caller.id) continue;
       if (!callerIsSuperAdmin && (parentUser.role === 'admin' || parentUser.category === 'ADMIN')) continue;
-      eventUsersMap.set(parentUser.id, toPublicUser(projectUserWithEnrollment(parentUser, enr)));
+
+      const sameAsPrimary = isSameEvent(
+        parentUser.assignedEvent || parentUser.presentedOn,
+        enr.eventName
+      );
+      const mapKey = isAllEventsScope && !sameAsPrimary ? `${parentUser.id}__${enr.id}` : parentUser.id;
+      eventUsersMap.set(mapKey, toPublicUser(projectUserWithEnrollment(parentUser, enr)));
     }
 
     const eventUsers = Array.from(eventUsersMap.values());
@@ -98,35 +124,60 @@ export async function GET(request: NextRequest) {
       return (b.leaderboardScore || 0) - (a.leaderboardScore || 0);
     });
 
+    const hostMetaSource =
+      callerIsSuperAdmin && eventScope
+        ? allUsers.find(
+            (u) =>
+              isEventHostOrCoordinator(u) &&
+              isSameEvent(u.assignedEvent || u.presentedOn, eventScope)
+          ) || caller
+        : caller;
+
     let parsedTicketConfig: Record<string, any> = {};
-    if (caller.ticketConfig) {
+    if (hostMetaSource.ticketConfig) {
       try {
-        parsedTicketConfig = JSON.parse(caller.ticketConfig);
+        parsedTicketConfig = JSON.parse(hostMetaSource.ticketConfig);
       } catch {}
     }
 
+    const metaEventName = isAllEventsScope
+      ? 'All Platform Events'
+      : eventScope || hostMetaSource.assignedEvent || hostMetaSource.presentedOn || 'My Hosted Event';
+
     return NextResponse.json({
-      eventName: caller.assignedEvent || caller.presentedOn || 'My Hosted Event',
+      eventName: metaEventName,
+      ...(availableEvents
+        ? {
+            availableEvents,
+            activeScope: isAllEventsScope ? '__ALL__' : eventScope,
+          }
+        : {}),
       event: {
-        name: caller.assignedEvent || caller.presentedOn || 'My Hosted Event',
-        eventType: caller.eventType || parsedTicketConfig.eventType || 'Hackathon',
-        rounds: caller.eventRounds || '3 Rounds (Round 1: Abstract & PPT, Round 2: Prototype, Round 3: Grand Finale)',
-        dates: caller.eventDates || 'Upcoming',
-        prizes: caller.eventPrizes || '1st: ₹50,000 | 2nd: ₹25,000 | 3rd: ₹10,000',
-        bannerUrl: caller.eventBannerUrl || '',
-        description: caller.eventDescription || '',
-        approved: Boolean(caller.eventApproved),
-        isLeaderboardPublished: Boolean(caller.isLeaderboardPublished),
-        certificatesEnabled: isCertGenerationEnabledForEvent(eventScope, enabledMap),
-        socialLinks: resolveEventSocialLinks(eventScope, socialLinksMap, parsedTicketConfig),
+        name: metaEventName,
+        eventType: hostMetaSource.eventType || parsedTicketConfig.eventType || 'Hackathon',
+        rounds:
+          hostMetaSource.eventRounds ||
+          '3 Rounds (Round 1: Abstract & PPT, Round 2: Prototype, Round 3: Grand Finale)',
+        dates: hostMetaSource.eventDates || 'Upcoming',
+        prizes: hostMetaSource.eventPrizes || '1st: ₹50,000 | 2nd: ₹25,000 | 3rd: ₹10,000',
+        bannerUrl: hostMetaSource.eventBannerUrl || '',
+        description: hostMetaSource.eventDescription || '',
+        approved: Boolean(hostMetaSource.eventApproved),
+        isLeaderboardPublished: Boolean(hostMetaSource.isLeaderboardPublished),
+        certificatesEnabled: eventScope
+          ? isCertGenerationEnabledForEvent(eventScope, enabledMap)
+          : false,
+        socialLinks: eventScope
+          ? resolveEventSocialLinks(eventScope, socialLinksMap, parsedTicketConfig)
+          : {},
         ticketConfig: {
           ...parsedTicketConfig,
-          venue: caller.ticketVenue || 'Main Auditorium / Online Event Space',
-          eventDate: caller.ticketEventDate || caller.eventDates || 'Upcoming Event Date',
-          passType: caller.ticketPassType || 'PARTICIPANT PASS',
-          gate: caller.ticketGate || 'Gate A • Main Entry',
-          theme: caller.ticketTheme || 'riseup',
-          eventType: caller.eventType || parsedTicketConfig.eventType || 'Hackathon',
+          venue: hostMetaSource.ticketVenue || 'Main Auditorium / Online Event Space',
+          eventDate: hostMetaSource.ticketEventDate || hostMetaSource.eventDates || 'Upcoming Event Date',
+          passType: hostMetaSource.ticketPassType || 'PARTICIPANT PASS',
+          gate: hostMetaSource.ticketGate || 'Gate A • Main Entry',
+          theme: hostMetaSource.ticketTheme || 'riseup',
+          eventType: hostMetaSource.eventType || parsedTicketConfig.eventType || 'Hackathon',
         },
       },
       users: eventUsers,
@@ -147,30 +198,21 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: 'Unauthorized.' }, { status: 401 });
     }
 
-    if (isSuperAdminUser(caller)) {
-      return NextResponse.json(
-        {
-          error:
-            'Forbidden. Super Admin only approves hosted events in /admin. Participant controls belong exclusively to Event Host Admins and Event Coordinators in their separate Event Space.',
-        },
-        { status: 403 }
-      );
-    }
-
+    const callerIsSuperAdmin = isSuperAdminUser(caller);
     const isHostOrCoord = isEventHostOrCoordinator(caller);
     const isEvaluator =
       caller.category === 'MENTOR_JURY' ||
       caller.category === 'TECHNICAL_COORDINATOR';
 
-    if (!isHostOrCoord && !isEvaluator) {
-      return NextResponse.json({ error: 'Forbidden. Authorized evaluation or host privileges required.' }, { status: 403 });
+    if (!callerIsSuperAdmin && !isHostOrCoord && !isEvaluator) {
+      return NextResponse.json({ error: 'Forbidden. Authorized evaluation, host, or admin privileges required.' }, { status: 403 });
     }
 
     const body = await request.json();
     const { action } = body;
 
     // Evaluators (Jury & Technical Coordinators) can review submissions and score participants
-    if (isEvaluator && !isHostOrCoord) {
+    if (isEvaluator && !isHostOrCoord && !callerIsSuperAdmin) {
       if (action !== 'REVIEW_SUBMISSION' && action !== 'SCORE_PARTICIPANT') {
         return NextResponse.json(
           { error: 'Forbidden. Jury & Technical Coordinators are authorized to evaluate submissions and score participants.' },
@@ -179,10 +221,20 @@ export async function POST(request: NextRequest) {
       }
     }
 
-    const eventScope = (caller.assignedEvent || caller.presentedOn || '').trim();
+    const requestedTargetEvent =
+      typeof body.targetEventName === 'string' ? body.targetEventName.trim() : '';
+    const isAllEventsScope =
+      callerIsSuperAdmin && (!requestedTargetEvent || requestedTargetEvent === '__ALL__');
+    const eventScope = callerIsSuperAdmin
+      ? isAllEventsScope
+        ? ''
+        : requestedTargetEvent
+      : (caller.assignedEvent || caller.presentedOn || '').trim();
     const isInHostEvent = (u: { assignedEvent?: string; presentedOn?: string }) =>
-      isSameEvent(eventScope, u.assignedEvent || u.presentedOn);
-    const hostEventName = eventScope || "AVEERANEX INNOVATE - NOV'26";
+      isAllEventsScope || isSameEvent(eventScope, u.assignedEvent || u.presentedOn);
+    const hostEventName =
+      eventScope ||
+      (caller.assignedEvent || caller.presentedOn || "AVEERANEX INNOVATE - NOV'26").trim();
 
     const resolveTargetForHostEvent = async (
       userId: string,
@@ -203,7 +255,7 @@ export async function POST(request: NextRequest) {
         if (!enr || enr.userId !== target.id) {
           return { ok: false, status: 404, error: 'Enrollment record not found.' };
         }
-        if (!isSameEvent(eventScope, enr.eventName)) {
+        if (!callerIsSuperAdmin && !isSameEvent(eventScope, enr.eventName)) {
           return {
             ok: false,
             status: 403,
@@ -212,7 +264,7 @@ export async function POST(request: NextRequest) {
         }
         return { ok: true, user: target, enrollment: enr };
       }
-      if (isInHostEvent(target)) {
+      if (callerIsSuperAdmin || isInHostEvent(target)) {
         return { ok: true, user: target };
       }
       const userEnrs = await getEnrollmentsByUserId(target.id);
@@ -270,7 +322,7 @@ export async function POST(request: NextRequest) {
       if (enrollment) {
         const updatedEnr = await updateEventEnrollment(enrollment.id, reviewUpdates);
         let syncedUser = target;
-        if (isInHostEvent(target)) {
+        if (isSameEvent(target.assignedEvent || target.presentedOn, enrollment.eventName)) {
           syncedUser = (await updateUser(userId, reviewUpdates)) || target;
         }
         return NextResponse.json({
@@ -330,7 +382,7 @@ export async function POST(request: NextRequest) {
       if (enrollment) {
         const updatedEnr = await updateEventEnrollment(enrollment.id, scoreUpdates);
         let syncedUser = target;
-        if (isInHostEvent(target)) {
+        if (isSameEvent(target.assignedEvent || target.presentedOn, enrollment.eventName)) {
           syncedUser = (await updateUser(userId, scoreUpdates)) || target;
         }
         return NextResponse.json({
@@ -526,20 +578,20 @@ export async function POST(request: NextRequest) {
       const userById = new Map(allUsers.map((u) => [u.id, u]));
       const idFilter = Array.isArray(userIds) ? new Set<string>(userIds) : null;
 
-      const enrByUser = new Map<string, EventEnrollment>();
+      const enrTargets: Array<{ userId: string; enr: EventEnrollment }> = [];
       for (const enr of allEnrollments) {
-        if (!isSameEvent(eventScope, enr.eventName)) continue;
+        if (!isAllEventsScope && (!eventScope || !isSameEvent(eventScope, enr.eventName))) continue;
         const parent = userById.get(enr.userId);
         if (!parent || isSuperAdminUser(parent) || parent.id === caller.id) continue;
         if ((parent.category || 'PARTICIPANT') !== 'PARTICIPANT') continue;
         if (idFilter && !idFilter.has(parent.id)) continue;
-        enrByUser.set(parent.id, enr);
+        enrTargets.push({ userId: parent.id, enr });
       }
 
       let approvedCount = 0;
       const processedUserIds = new Set<string>();
 
-      for (const [uid, enr] of Array.from(enrByUser.entries())) {
+      for (const { userId: uid, enr } of enrTargets) {
         try {
           await approveEnrollmentCertificate(
             enr.id,
@@ -549,7 +601,10 @@ export async function POST(request: NextRequest) {
             caller.certOrientation || 'landscape',
             caller.runnerTheme || 'white'
           );
-          processedUserIds.add(uid);
+          const parent = userById.get(uid);
+          if (parent && isSameEvent(parent.assignedEvent || parent.presentedOn, enr.eventName)) {
+            processedUserIds.add(uid);
+          }
           approvedCount++;
         } catch (e) {
           console.error('Error approving enrollment:', enr.id, e);
@@ -899,13 +954,15 @@ export async function POST(request: NextRequest) {
       }
 
       for (const enr of allEnrollments) {
-        if (!isSameEvent(eventScope, enr.eventName)) continue;
+        if (!isAllEventsScope && (!eventScope || !isSameEvent(eventScope, enr.eventName))) continue;
         const parent = userById.get(enr.userId);
         if (!parent || isSuperAdminUser(parent) || parent.id === caller.id) continue;
         const cat = (parent.category || 'PARTICIPANT') as UserCategory;
         if (!allowedCategories.has(cat)) continue;
         if (idFilter && !idFilter.has(parent.id)) continue;
-        targetsMap.set(parent.id, { user: parent, enrollment: enr });
+        const sameAsPrimary = isSameEvent(parent.assignedEvent || parent.presentedOn, enr.eventName);
+        const targetKey = isAllEventsScope && !sameAsPrimary ? `${parent.id}__${enr.id}` : parent.id;
+        targetsMap.set(targetKey, { user: parent, enrollment: enr });
       }
 
       let issuedCount = 0;
@@ -981,7 +1038,7 @@ export async function POST(request: NextRequest) {
       if (enrollment) {
         const updatedEnr = await updateEventEnrollment(enrollment.id, { ticketStatus: nextStatus });
         let syncedUser = target;
-        if (isInHostEvent(target)) {
+        if (isSameEvent(target.assignedEvent || target.presentedOn, enrollment.eventName)) {
           syncedUser = (await updateUser(userId, { ticketStatus: nextStatus })) || target;
         }
         return NextResponse.json({
@@ -1018,7 +1075,7 @@ export async function POST(request: NextRequest) {
       if (enrollment) {
         const updatedEnr = await updateEventEnrollment(enrollment.id, revokeUpdates);
         let syncedUser = target;
-        if (isInHostEvent(target)) {
+        if (isSameEvent(target.assignedEvent || target.presentedOn, enrollment.eventName)) {
           syncedUser = (await updateUser(userId, revokeUpdates)) || target;
         }
         return NextResponse.json({

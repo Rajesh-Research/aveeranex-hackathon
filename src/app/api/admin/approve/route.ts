@@ -53,25 +53,18 @@ export async function POST(request: NextRequest) {
         ? await getEnrollmentById(enrollmentId)
         : undefined;
 
-    if (targetIsParticipant) {
-      if (isSuperAdmin) {
-        return NextResponse.json(
-          {
-            error:
-              'Forbidden. Super Admin only approves hosted events. Participant certificates are approved exclusively by their Event Host Admin or Event Coordinator.',
-          },
-          { status: 403 }
-        );
+    if (typeof enrollmentId === 'string' && enrollmentId.startsWith('enr_')) {
+      if (!targetEnr || targetEnr.userId !== targetUser.id) {
+        return NextResponse.json({ error: 'Enrollment record not found.' }, { status: 404 });
       }
+    }
 
+    if (targetIsParticipant && !isSuperAdmin) {
       if (!isHostOrCoord) {
         return NextResponse.json({ error: 'Forbidden.' }, { status: 403 });
       }
 
-      if (typeof enrollmentId === 'string' && enrollmentId.startsWith('enr_')) {
-        if (!targetEnr || targetEnr.userId !== targetUser.id) {
-          return NextResponse.json({ error: 'Enrollment record not found.' }, { status: 404 });
-        }
+      if (targetEnr) {
         if (!isSameEvent(callerEvent, targetEnr.eventName)) {
           return NextResponse.json(
             { error: 'Forbidden. Participant enrollment belongs to another hosted event.' },

@@ -60,6 +60,7 @@ import CertificateCanvas, {
 } from '@/components/CertificateCanvas';
 import EventTicketCanvas, { DEFAULT_TICKET_FIELDS } from '@/components/EventTicketCanvas';
 import BulkTicketGeneratorPanel from '@/components/BulkTicketGeneratorPanel';
+import { isSuperAdminUser } from '@/lib/eventStatus';
 
 interface EventSubplatformWorkspaceProps {
   hostUser: PublicParticipantInfo;
@@ -75,8 +76,13 @@ export default function EventSubplatformWorkspace({
     'LEADERBOARD' | 'SUBMISSIONS' | 'ONBOARD' | 'TICKETS' | 'CERTIFICATES' | 'EVENT_INFO'
   >('LEADERBOARD');
 
-  const isEvaluator = hostUser.category === 'MENTOR_JURY' || hostUser.category === 'TECHNICAL_COORDINATOR';
+  const isSuperAdmin = isSuperAdminUser(hostUser);
+  const isEvaluator =
+    !isSuperAdmin &&
+    (hostUser.category === 'MENTOR_JURY' || hostUser.category === 'TECHNICAL_COORDINATOR');
 
+  const [superAdminEventScope, setSuperAdminEventScope] = useState<string>('__ALL__');
+  const [availableEvents, setAvailableEvents] = useState<string[]>([]);
   const [eventUsers, setEventUsers] = useState<PublicParticipantInfo[]>([]);
   const [loadingUsers, setLoadingUsers] = useState(false);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
@@ -329,13 +335,18 @@ export default function EventSubplatformWorkspace({
     }
   }, [isEvaluator]);
 
-  const fetchEventData = async () => {
+  const fetchEventData = async (scopeOverride?: string) => {
     setLoadingUsers(true);
     try {
-      const res = await fetch('/api/event/subplatform', { cache: 'no-store' });
+      const activeScope = scopeOverride !== undefined ? scopeOverride : superAdminEventScope;
+      const qs = isSuperAdmin && activeScope ? `?event=${encodeURIComponent(activeScope)}` : '';
+      const res = await fetch(`/api/event/subplatform${qs}`, { cache: 'no-store' });
       if (res.ok) {
         const data = await res.json();
         setEventUsers(data.users || []);
+        if (Array.isArray(data.availableEvents)) {
+          setAvailableEvents(data.availableEvents);
+        }
         if (data.event) {
           if (data.event.name) setEventTitle(data.event.name);
           if (data.event.eventType) setEventType(data.event.eventType);
@@ -435,6 +446,7 @@ export default function EventSubplatformWorkspace({
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
+          ...(isSuperAdmin ? { targetEventName: superAdminEventScope } : {}),
           action: 'UPDATE_EVENT',
           name: eventTitle,
           eventType,
@@ -465,6 +477,7 @@ export default function EventSubplatformWorkspace({
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
+          ...(isSuperAdmin ? { targetEventName: superAdminEventScope } : {}),
           action: 'TOGGLE_LEADERBOARD',
           publish: nextState,
         }),
@@ -503,6 +516,7 @@ export default function EventSubplatformWorkspace({
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
+          ...(isSuperAdmin ? { targetEventName: superAdminEventScope } : {}),
           action: 'SCORE_PARTICIPANT',
           userId: scoringUser.id,
           ...(scoringUser.enrollmentId?.startsWith('enr_')
@@ -546,6 +560,7 @@ export default function EventSubplatformWorkspace({
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
+          ...(isSuperAdmin ? { targetEventName: superAdminEventScope } : {}),
           action: 'REVIEW_SUBMISSION',
           userId: reviewUser.id,
           ...(reviewUser.enrollmentId?.startsWith('enr_')
@@ -578,6 +593,7 @@ export default function EventSubplatformWorkspace({
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
+          ...(isSuperAdmin ? { targetEventName: superAdminEventScope } : {}),
           action: 'ONBOARD',
           name: onboardName,
           email: onboardEmail,
@@ -617,6 +633,7 @@ export default function EventSubplatformWorkspace({
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
+          ...(isSuperAdmin ? { targetEventName: superAdminEventScope } : {}),
           action: 'BULK_ONBOARD_PARTICIPANTS',
           rawData: bulkCsvText,
         }),
@@ -647,6 +664,7 @@ export default function EventSubplatformWorkspace({
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
+          ...(isSuperAdmin ? { targetEventName: superAdminEventScope } : {}),
           action: 'APPROVE',
           userId,
           ...(enrollmentId?.startsWith('enr_') ? { enrollmentId } : {}),
@@ -681,6 +699,7 @@ export default function EventSubplatformWorkspace({
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
+          ...(isSuperAdmin ? { targetEventName: superAdminEventScope } : {}),
           action: 'REJECT',
           userId,
           ...(enrollmentId?.startsWith('enr_') ? { enrollmentId } : {}),
@@ -709,6 +728,7 @@ export default function EventSubplatformWorkspace({
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
+          ...(isSuperAdmin ? { targetEventName: superAdminEventScope } : {}),
           action: 'BULK_APPROVE',
           awardLevel: 'PARTICIPATION',
         }),
@@ -766,6 +786,7 @@ export default function EventSubplatformWorkspace({
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
+          ...(isSuperAdmin ? { targetEventName: superAdminEventScope } : {}),
           action: 'UPDATE_TICKET_CONFIG',
           venue: ticketVenue,
           eventDate: ticketEventDate,
@@ -814,6 +835,7 @@ export default function EventSubplatformWorkspace({
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
+          ...(isSuperAdmin ? { targetEventName: superAdminEventScope } : {}),
           action: 'ISSUE_TICKET',
           userId,
           ...(enrollmentId?.startsWith('enr_') ? { enrollmentId } : {}),
@@ -854,6 +876,7 @@ export default function EventSubplatformWorkspace({
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
+          ...(isSuperAdmin ? { targetEventName: superAdminEventScope } : {}),
           action: 'BULK_ISSUE_TICKETS',
           includeCategories:
             ticketRoleFilter === 'ALL'
@@ -894,6 +917,7 @@ export default function EventSubplatformWorkspace({
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
+          ...(isSuperAdmin ? { targetEventName: superAdminEventScope } : {}),
           action: 'CHECK_IN_TICKET',
           userId,
           ...(enrollmentId?.startsWith('enr_') ? { enrollmentId } : {}),
@@ -924,6 +948,7 @@ export default function EventSubplatformWorkspace({
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
+          ...(isSuperAdmin ? { targetEventName: superAdminEventScope } : {}),
           action: 'REVOKE_TICKET',
           userId,
           ...(enrollmentId?.startsWith('enr_') ? { enrollmentId } : {}),
@@ -1224,10 +1249,14 @@ export default function EventSubplatformWorkspace({
     <div className="bg-slate-950 border border-cyan-500/30 rounded-3xl p-6 sm:p-8 shadow-2xl space-y-6">
       {/* HEADER SECTION */}
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-slate-800 pb-5">
-        <div className="space-y-1">
+        <div className="space-y-2">
           <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-cyan-950/80 border border-cyan-700 text-cyan-300 text-xs font-mono font-bold uppercase">
             <Sparkles className="w-3.5 h-3.5 text-cyan-400" />
-            {isEvaluator ? 'AVEERANEX JURY & EVALUATOR PORTAL' : 'AVEERANEX EVENT HOST & COORDINATION PORTAL'}
+            {isSuperAdmin
+              ? 'AVEERANEX SUPER ADMIN FULL COMMAND PORTAL'
+              : isEvaluator
+              ? 'AVEERANEX JURY & EVALUATOR PORTAL'
+              : 'AVEERANEX EVENT HOST & COORDINATION PORTAL'}
           </div>
           <h2 className="text-xl sm:text-2xl font-extrabold text-white flex items-center gap-2">
             <span>{eventTitle}</span>
@@ -1240,6 +1269,33 @@ export default function EventSubplatformWorkspace({
           <p className="text-xs text-slate-400">
             Dedicated Event Space: review PPT submissions, evaluate rounds of evaluation, manage live leaderboards, onboard participants, create event entry tickets, and issue verified certificates.
           </p>
+          {isSuperAdmin && (
+            <div className="pt-1 flex flex-wrap items-center gap-2">
+              <label
+                htmlFor="super-admin-event-scope"
+                className="text-[11px] font-mono font-bold uppercase text-amber-300"
+              >
+                Super Admin Event Scope:
+              </label>
+              <select
+                id="super-admin-event-scope"
+                value={superAdminEventScope}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setSuperAdminEventScope(val);
+                  fetchEventData(val);
+                }}
+                className="px-3 py-1.5 rounded-lg bg-slate-950 border border-amber-500/40 text-xs font-semibold text-white focus:outline-none focus:border-amber-400"
+              >
+                <option value="__ALL__">All Platform Events</option>
+                {availableEvents.map((ev) => (
+                  <option key={ev} value={ev}>
+                    {ev}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
         </div>
 
         {/* WORKSPACE NAVIGATION TABS */}
@@ -3377,14 +3433,14 @@ export default function EventSubplatformWorkspace({
           </div>
 
           <BulkTicketGeneratorPanel
-            mode="HOST"
-            fixedEventName={eventTitle || hostUser.assignedEvent}
-            fixedEventType={eventType}
+            mode={isSuperAdmin ? 'SUPER_ADMIN' : 'HOST'}
+            fixedEventName={isSuperAdmin ? undefined : (eventTitle || hostUser.assignedEvent)}
+            fixedEventType={isSuperAdmin ? undefined : eventType}
             defaultVenue={ticketVenue}
             defaultEventDate={ticketEventDate}
             defaultGate={ticketGate}
             defaultTheme={ticketTheme}
-            onGenerated={fetchEventData}
+            onGenerated={() => fetchEventData()}
           />
         </div>
       )}

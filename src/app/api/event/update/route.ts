@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getAuthUserFromRequest, toPublicUser } from '@/lib/auth';
 import { updateUser } from '@/lib/db';
+import { isSuperAdminUser } from '@/lib/eventStatus';
 import fs from 'fs';
 import path from 'path';
 
@@ -13,8 +14,14 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: 'Unauthorized.' }, { status: 401 });
     }
 
-    if (caller.category !== 'ADMIN' && caller.category !== 'EVENT_COORDINATOR' && caller.role !== 'admin') {
-      return NextResponse.json({ error: 'Only Host Admins and Event Coordinators can update hosted event details.' }, { status: 403 });
+    if (
+      caller.category !== 'ADMIN' &&
+      caller.category !== 'EVENT_COORDINATOR' &&
+      caller.role !== 'admin' &&
+      caller.role !== 'super_admin' &&
+      !isSuperAdminUser(caller)
+    ) {
+      return NextResponse.json({ error: 'Only Super Admins, Host Admins, and Event Coordinators can update hosted event details.' }, { status: 403 });
     }
 
     const formData = await request.formData();

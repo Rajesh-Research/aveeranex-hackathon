@@ -26,19 +26,11 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: 'Unauthorized.' }, { status: 401 });
     }
 
-    if (isSuperAdminUser(caller)) {
+    const isSuperAdmin = isSuperAdminUser(caller);
+    const isHostOrCoord = isEventHostOrCoordinator(caller);
+    if (!isSuperAdmin && !isHostOrCoord) {
       return NextResponse.json(
-        {
-          error:
-            'Forbidden. Super Admin only approves hosted events. Participant entry tickets and project submissions are controlled exclusively by Event Host Admins and Event Coordinators.',
-        },
-        { status: 403 }
-      );
-    }
-
-    if (!isEventHostOrCoordinator(caller)) {
-      return NextResponse.json(
-        { error: 'Forbidden. Event Host Admin or Event Coordinator privileges required.' },
+        { error: 'Forbidden. Super Admin, Event Host Admin, or Event Coordinator privileges required.' },
         { status: 403 }
       );
     }
@@ -66,13 +58,13 @@ export async function POST(request: NextRequest) {
       if (!targetEnr || targetEnr.userId !== target.id) {
         return NextResponse.json({ error: 'Enrollment record not found.' }, { status: 404 });
       }
-      if (!isSameEvent(callerEvent, targetEnr.eventName)) {
+      if (!isSuperAdmin && !isSameEvent(callerEvent, targetEnr.eventName)) {
         return NextResponse.json(
           { error: 'Forbidden. Enrollment belongs to another hosted event.' },
           { status: 403 }
         );
       }
-    } else if (!isPrimaryMatch) {
+    } else if (!isSuperAdmin && !isPrimaryMatch) {
       const userEnrs = await getEnrollmentsByUserId(target.id);
       targetEnr = userEnrs.find((e) => isSameEvent(callerEvent, e.eventName));
       if (!targetEnr) {
@@ -82,6 +74,10 @@ export async function POST(request: NextRequest) {
         );
       }
     }
+
+    const shouldSyncPrimary = targetEnr
+      ? isSameEvent(target.assignedEvent || target.presentedOn, targetEnr.eventName)
+      : true;
 
     if (action === 'APPROVE_TICKET') {
       const allUsers = await getAllUsers();
@@ -167,7 +163,7 @@ export async function POST(request: NextRequest) {
       if (targetEnr) {
         const updatedEnr = await updateEventEnrollment(targetEnr.id, declineUpdates);
         let syncedUser = target;
-        if (isPrimaryMatch) {
+        if (shouldSyncPrimary) {
           syncedUser = (await updateUser(userId, declineUpdates)) || target;
         }
         return NextResponse.json({
@@ -197,7 +193,7 @@ export async function POST(request: NextRequest) {
       if (targetEnr) {
         const updatedEnr = await updateEventEnrollment(targetEnr.id, reviewUpdates);
         let syncedUser = target;
-        if (isPrimaryMatch) {
+        if (shouldSyncPrimary) {
           syncedUser = (await updateUser(userId, reviewUpdates)) || target;
         }
         return NextResponse.json({

@@ -1669,29 +1669,35 @@ export default function DashboardPage() {
         </div>
       )}
 
-      {/* SUPER ADMIN EVENT GOVERNANCE CARD (When not previewing a stakeholder role) */}
+      {/* SUPER ADMIN EVENT COMMAND CARD (When not previewing a stakeholder role) */}
       {isSuperAdmin && !previewCategory && (
         <div className="bg-gradient-to-r from-indigo-950/60 via-slate-900 to-cyan-950/50 border border-indigo-500/40 rounded-3xl p-6 sm:p-8 shadow-2xl flex flex-col md:flex-row items-start md:items-center justify-between gap-6">
           <div className="space-y-2 max-w-2xl">
             <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-indigo-500/20 border border-indigo-500/40 text-indigo-200 text-xs font-mono font-bold uppercase">
               <ShieldCheck className="w-4 h-4 text-cyan-400" />
-              SUPER ADMIN EVENT GOVERNANCE PORTAL
+              SUPER ADMIN FULL COMMAND PORTAL
             </div>
             <h2 className="text-xl sm:text-2xl font-extrabold text-white">
-              Central Event Approvals &amp; Read-Only Registration Oversight
+              Full Platform Command &amp; Event Space Workspace
             </h2>
             <p className="text-xs sm:text-sm text-slate-300 leading-relaxed">
-              As Super Admin, your authority covers approving hosted events submitted by Host Admins and Event Coordinators, and viewing which event each participant is registered for. Participant controls (Entry Tickets, Project Evaluations &amp; Certificate Approvals) operate exclusively inside each Event Host Admin and Event Coordinator&apos;s dedicated Event Space.
+              Manage hosted events, approve and issue entry tickets, review project submissions, and approve or issue certificates across all events — alongside Event Host Admins and Event Coordinators.
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-3 shrink-0">
             <Link
               href="/admin"
-              className="px-6 py-3 rounded-xl bg-gradient-to-r from-aveeranex-teal to-aveeranex-cyan text-slate-950 font-extrabold text-xs sm:text-sm hover:brightness-110 shadow-lg shadow-cyan-950/40 inline-flex items-center gap-2 transition-all"
+              className="px-5 py-3 rounded-xl bg-gradient-to-r from-aveeranex-teal to-aveeranex-cyan text-slate-950 font-extrabold text-xs sm:text-sm hover:brightness-110 shadow-lg shadow-cyan-950/40 inline-flex items-center gap-2 transition-all"
             >
               <ShieldCheck className="w-4 h-4" />
-              <span>Open Super Admin Event Governance Console &rarr;</span>
+              <span>Open Super Admin Console &rarr;</span>
             </Link>
+            <a
+              href="#super-admin-event-workspace"
+              className="px-5 py-3 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-cyan-300 font-bold text-xs sm:text-sm inline-flex items-center gap-2 transition-all"
+            >
+              <span>Event Space Workspace &darr;</span>
+            </a>
           </div>
         </div>
       )}
@@ -2185,16 +2191,18 @@ export default function DashboardPage() {
           </section>
         )}
 
-      {/* EVENT SUB-PLATFORM WORKSPACE (Certificate Designer, Onboarding, Submissions & Jury Evaluations) */}
+      {/* EVENT SUB-PLATFORM WORKSPACE (Certificate Designer, Onboarding, Submissions, Tickets & Jury Evaluations) */}
       {(category === 'EVENT_COORDINATOR' ||
         category === 'ADMIN' ||
         category === 'MENTOR_JURY' ||
-        category === 'TECHNICAL_COORDINATOR') &&
-        (!isSuperAdmin || Boolean(previewCategory)) && (
-        <EventSubplatformWorkspace
-          hostUser={activeUser}
-          onTemplateSaved={(u) => setUser(u)}
-        />
+        category === 'TECHNICAL_COORDINATOR' ||
+        isSuperAdmin) && (
+        <div id="super-admin-event-workspace" className="scroll-mt-24">
+          <EventSubplatformWorkspace
+            hostUser={activeUser}
+            onTemplateSaved={(u) => setUser(u)}
+          />
+        </div>
       )}
 
       {/* ===================================================================== */}

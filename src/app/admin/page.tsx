@@ -156,7 +156,7 @@ export default function AdminPage() {
 
   const isSuperAdmin = isSuperAdminUser(currentUser);
   const isEventHost = isEventHostOrCoordinator(currentUser);
-  const canManageParticipants = isEventHost;
+  const canManageParticipants = isSuperAdmin || isEventHost;
   const canApproveStakeholders = isSuperAdmin || isEventHost;
 
   const handleAdminLogin = async (e: React.FormEvent) => {
@@ -426,7 +426,6 @@ export default function AdminPage() {
   };
 
   const handleBulkApprovePending = async () => {
-    if (isSuperAdmin && activeTab === 'PARTICIPANTS') return;
     if (activeTab === 'PARTICIPANTS' && !canManageParticipants) return;
     const pendingParticipants = filteredList.filter((p) => p.certificateStatus === 'PENDING_APPROVAL');
     if (pendingParticipants.length === 0) {
@@ -618,6 +617,35 @@ export default function AdminPage() {
       );
 
     return matchesSearch && matchesStatus && matchesEvent;
+  }).map((u) => {
+    if (activeTab !== 'PARTICIPANTS' || eventFilter === 'ALL') return u;
+    const matchingEnr = u.enrollments?.find(
+      (enr) => normalizeEventName(enr.eventName) === eventFilter
+    );
+    if (!matchingEnr) return u;
+    return {
+      ...u,
+      enrollmentId: matchingEnr.id.startsWith('enr_') ? matchingEnr.id : undefined,
+      assignedEvent: matchingEnr.eventName,
+      presentedOn: matchingEnr.eventName,
+      eventType: matchingEnr.eventType,
+      teamName: matchingEnr.teamName || u.teamName,
+      topicTitle: matchingEnr.topicTitle || u.topicTitle,
+      ticketId: matchingEnr.ticketId,
+      ticketStatus: matchingEnr.ticketStatus || 'NOT_ISSUED',
+      ticketPassType: matchingEnr.ticketPassType,
+      ticketVenue: matchingEnr.ticketVenue,
+      ticketEventDate: matchingEnr.ticketEventDate,
+      ticketAttendanceMode: matchingEnr.ticketAttendanceMode,
+      ticketRemarks: matchingEnr.ticketRemarks,
+      submissionFileName: matchingEnr.submissionFileName,
+      submissionFileUrl: matchingEnr.submissionFileUrl,
+      submissionStatus: matchingEnr.submissionStatus,
+      submissionFeedback: matchingEnr.submissionFeedback,
+      certificateId: matchingEnr.certificateId,
+      certificateStatus: matchingEnr.certificateStatus || 'NOT_REQUESTED',
+      awardLevel: matchingEnr.awardLevel || u.awardLevel,
+    };
   });
 
   const pendingInViewCount = filteredList.filter(
@@ -702,14 +730,14 @@ export default function AdminPage() {
           <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-cyan-950/80 border border-cyan-800 text-cyan-300 text-xs font-semibold uppercase tracking-wider">
             <ShieldCheck className="w-3.5 h-3.5" />
             {isSuperAdmin
-              ? 'SUPER ADMIN • EVENT GOVERNANCE'
+              ? 'SUPER ADMIN • FULL PLATFORM COMMAND'
               : currentUser.category === 'EVENT_COORDINATOR'
               ? 'EVENT COORDINATOR CONSOLE'
               : 'EVENT HOST ADMIN CONSOLE'}
           </div>
           <h1 className="text-2xl sm:text-3xl font-extrabold text-white tracking-tight">
             {isSuperAdmin
-              ? 'Event Approval & Platform Registry Console'
+              ? 'Super Admin Command & Approval Console'
               : `${currentUser.assignedEvent || currentUser.presentedOn || 'Hosted Event'} — Participant Approval Console`}
           </h1>
           <div className="flex flex-wrap items-center gap-2 pt-1 text-xs">
@@ -718,9 +746,9 @@ export default function AdminPage() {
             </span>
             <span className="text-slate-600">&bull;</span>
             {isSuperAdmin ? (
-              <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-indigo-950/80 border border-indigo-500/40 text-indigo-200 font-medium">
-                <ShieldCheck className="w-3.5 h-3.5 text-cyan-400" />
-                Event Approval Authority Only &bull; Participant Controls Delegated to Event Hosts
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-emerald-950/80 border border-emerald-500/40 text-emerald-300 font-medium">
+                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />
+                Full Control Active (Events &bull; Tickets &bull; Submissions &bull; Certificates)
               </span>
             ) : (
               <>
@@ -805,22 +833,29 @@ export default function AdminPage() {
         </div>
       </div>
 
-      {/* Super Admin Governance Separation Banner OR Event Host Quick Launch Banner */}
+      {/* Super Admin Full Command Banner OR Event Host Quick Launch Banner */}
       {isSuperAdmin ? (
         <div className="p-4 sm:p-5 rounded-2xl bg-gradient-to-r from-indigo-950/60 via-slate-900 to-cyan-950/40 border border-indigo-500/35 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
           <div className="space-y-1">
-            <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-indigo-500/20 text-indigo-300 font-mono text-[10px] font-bold uppercase">
+            <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 font-mono text-[10px] font-bold uppercase">
               <ShieldCheck className="w-3 h-3" />
-              Super Admin Governance Separation Active
+              Super Admin Full Command Center Active
             </div>
             <h3 className="text-sm sm:text-base font-bold text-white">
-              Super Admins Approve Hosted Events &bull; Event Hosts &amp; Coordinators Control Participants
+              Approve Hosted Events &bull; Issue &amp; Approve Tickets &bull; Review Submissions &amp; Certificates Across All Events
             </h3>
             <p className="text-xs text-slate-400">
-              Approve or unpublish hosted events under <strong className="text-slate-200">Event Coordinators</strong> and <strong className="text-slate-200">Host Admins Management</strong>. All participant tickets, project submissions, and certificate approvals are handled exclusively inside each Host Admin / Event Coordinator&apos;s own Event Space. The <strong className="text-cyan-300">Participants</strong> tab below provides a read-only registry with each participant&apos;s registered event.
+              In addition to Event Host Admins and Event Coordinators, Super Admins have full access to approve/issue tickets, review project submissions, generate bulk tickets, and approve or issue certificates across all platform events.
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+            <Link
+              href="/dashboard"
+              className="px-4 py-2 rounded-xl bg-gradient-to-r from-aveeranex-teal to-aveeranex-cyan hover:brightness-110 text-slate-950 font-extrabold text-xs shadow transition-all inline-flex items-center gap-1.5"
+            >
+              <span>Open Event Space Workspace</span>
+              <ArrowRight className="w-3.5 h-3.5" />
+            </Link>
             <button
               type="button"
               onClick={() => {
@@ -995,11 +1030,6 @@ export default function AdminPage() {
         >
           <Users className="w-4 h-4" />
           <span>Participants ({allUsers.filter((u) => (u.category || 'PARTICIPANT') === 'PARTICIPANT').length})</span>
-          {isSuperAdmin && (
-            <span className="px-1.5 py-0.5 rounded bg-slate-950/25 border border-current/25 text-[10px] font-mono">
-              Read-Only
-            </span>
-          )}
         </button>
 
         <button
@@ -1201,7 +1231,7 @@ export default function AdminPage() {
                   {activeTab === 'ADMINS' ? 'Approval Authority' : 'Certificate Status & Award'}
                 </th>
                 <th className="px-6 py-4 text-right">
-                  {activeTab === 'PARTICIPANTS' && isSuperAdmin ? 'Registry View' : 'Actions'}
+                  Actions
                 </th>
               </tr>
             </thead>
@@ -1518,7 +1548,8 @@ export default function AdminPage() {
 
                         {activeTab === 'PARTICIPANTS' &&
                           canManageParticipants &&
-                          user.ticketStatus === 'PENDING_APPROVAL' && (
+                          user.ticketStatus !== 'ISSUED' &&
+                          user.ticketStatus !== 'CHECKED_IN' && (
                             <button
                               onClick={() =>
                                 handleAdminTicketAction(
@@ -1532,7 +1563,11 @@ export default function AdminPage() {
                               className="px-2.5 py-1.5 rounded-lg bg-gradient-to-r from-[#FF5722] to-amber-500 hover:brightness-110 text-white font-bold text-xs flex items-center gap-1 shadow transition-all disabled:opacity-50"
                             >
                               <Ticket className="w-3.5 h-3.5" />
-                              <span>Approve Ticket</span>
+                              <span>
+                                {user.ticketStatus === 'PENDING_APPROVAL'
+                                  ? 'Approve Ticket'
+                                  : 'Issue Ticket'}
+                              </span>
                             </button>
                           )}
 
@@ -1995,37 +2030,90 @@ export default function AdminPage() {
 
                   {selectedUser.enrollments && selectedUser.enrollments.length > 0 && (
                     <div className="pt-2 border-t border-slate-800 space-y-1.5">
-                      <span className="text-[10px] font-mono uppercase text-slate-400 block">
-                        Multi-Event Applications Registry
-                      </span>
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[10px] font-mono uppercase text-slate-400 block">
+                          Multi-Event Applications Registry
+                        </span>
+                        <span className="text-[10px] text-cyan-400">
+                          Click an event to manage its ticket &amp; submission
+                        </span>
+                      </div>
                       <div className="space-y-1.5">
-                        {selectedUser.enrollments.map((enr) => (
-                          <div
-                            key={enr.id}
-                            className="p-2.5 rounded-xl bg-slate-950/80 border border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-[11px]"
-                          >
-                            <div>
-                              <span className="px-1.5 py-0.5 rounded bg-cyan-950 text-cyan-300 font-mono font-bold text-[10px] mr-1.5">
-                                {enr.eventType}
-                              </span>
-                              <span className="font-bold text-white">{enr.eventName}</span>
-                              {enr.teamName && (
-                                <span className="text-slate-400 ml-1.5">({enr.teamName})</span>
-                              )}
-                            </div>
-                            <div className="flex flex-wrap gap-1.5 font-mono text-[10px]">
-                              <span className="px-1.5 py-0.5 rounded bg-slate-900 border border-slate-700 text-slate-300">
-                                Ticket: {enr.ticketStatus || 'NOT_ISSUED'}
-                              </span>
-                              <span className="px-1.5 py-0.5 rounded bg-slate-900 border border-slate-700 text-slate-300">
-                                Sub: {enr.submissionFileName ? enr.submissionStatus || 'SUBMITTED' : 'NONE'}
-                              </span>
-                              <span className="px-1.5 py-0.5 rounded bg-slate-900 border border-slate-700 text-slate-300">
-                                Cert: {enr.certificateStatus || 'NOT_REQUESTED'}
-                              </span>
-                            </div>
-                          </div>
-                        ))}
+                        {selectedUser.enrollments.map((enr) => {
+                          const isActiveEnr = selectedUser.enrollmentId
+                            ? enr.id === selectedUser.enrollmentId
+                            : !enr.id.startsWith('enr_') ||
+                              enr.eventName === (selectedUser.assignedEvent || selectedUser.presentedOn);
+                          return (
+                            <button
+                              key={enr.id}
+                              type="button"
+                              onClick={() => {
+                                setSelectedUser((prev) =>
+                                  prev
+                                    ? {
+                                        ...prev,
+                                        enrollmentId: enr.id.startsWith('enr_') ? enr.id : undefined,
+                                        assignedEvent: enr.eventName,
+                                        presentedOn: enr.eventName,
+                                        eventType: enr.eventType,
+                                        teamName: enr.teamName || prev.teamName,
+                                        topicTitle: enr.topicTitle || prev.topicTitle,
+                                        ticketId: enr.ticketId,
+                                        ticketStatus: enr.ticketStatus || 'NOT_ISSUED',
+                                        ticketPassType: enr.ticketPassType,
+                                        ticketVenue: enr.ticketVenue,
+                                        ticketEventDate: enr.ticketEventDate,
+                                        ticketAttendanceMode: enr.ticketAttendanceMode,
+                                        ticketRemarks: enr.ticketRemarks,
+                                        submissionFileName: enr.submissionFileName,
+                                        submissionFileUrl: enr.submissionFileUrl,
+                                        submissionStatus: enr.submissionStatus,
+                                        submissionFeedback: enr.submissionFeedback,
+                                        certificateId: enr.certificateId,
+                                        certificateStatus: enr.certificateStatus || 'NOT_REQUESTED',
+                                        awardLevel: enr.awardLevel || prev.awardLevel,
+                                      }
+                                    : null
+                                );
+                                setTicketRemarksInput(enr.ticketRemarks || '');
+                                setSubmissionReviewStatus(enr.submissionStatus || 'PENDING_REVIEW');
+                                setSubmissionReviewFeedback(enr.submissionFeedback || '');
+                              }}
+                              className={`w-full text-left p-2.5 rounded-xl border flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-[11px] transition-all ${
+                                isActiveEnr
+                                  ? 'bg-cyan-950/35 border-cyan-500/70 ring-1 ring-cyan-500/30'
+                                  : 'bg-slate-950/80 border-slate-800 hover:border-slate-600'
+                              }`}
+                            >
+                              <div>
+                                <span className="px-1.5 py-0.5 rounded bg-cyan-950 text-cyan-300 font-mono font-bold text-[10px] mr-1.5">
+                                  {enr.eventType}
+                                </span>
+                                <span className="font-bold text-white">{enr.eventName}</span>
+                                {enr.teamName && (
+                                  <span className="text-slate-400 ml-1.5">({enr.teamName})</span>
+                                )}
+                                {isActiveEnr && (
+                                  <span className="ml-2 px-1.5 py-0.5 rounded bg-cyan-500/20 text-cyan-300 font-mono font-bold text-[9px] uppercase">
+                                    Active
+                                  </span>
+                                )}
+                              </div>
+                              <div className="flex flex-wrap gap-1.5 font-mono text-[10px]">
+                                <span className="px-1.5 py-0.5 rounded bg-slate-900 border border-slate-700 text-slate-300">
+                                  Ticket: {enr.ticketStatus || 'NOT_ISSUED'}
+                                </span>
+                                <span className="px-1.5 py-0.5 rounded bg-slate-900 border border-slate-700 text-slate-300">
+                                  Sub: {enr.submissionFileName ? enr.submissionStatus || 'SUBMITTED' : 'NONE'}
+                                </span>
+                                <span className="px-1.5 py-0.5 rounded bg-slate-900 border border-slate-700 text-slate-300">
+                                  Cert: {enr.certificateStatus || 'NOT_REQUESTED'}
+                                </span>
+                              </div>
+                            </button>
+                          );
+                        })}
                       </div>
                     </div>
                   )}
