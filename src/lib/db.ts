@@ -2,14 +2,27 @@ import fs from 'fs';
 import path from 'path';
 import bcrypt from 'bcryptjs';
 import { Pool } from '@neondatabase/serverless';
-import { User, CertificateStatus, UserCategory, AwardLevel, TicketStatus, TicketTheme, TicketAttendanceMode } from './types';
+import {
+  User,
+  EventEnrollment,
+  CertificateStatus,
+  UserCategory,
+  AwardLevel,
+  TicketStatus,
+  TicketTheme,
+  TicketAttendanceMode,
+} from './types';
+import { isSameEvent, inferEventType } from './eventStatus';
 
 const DB_DIR = path.join(process.cwd(), 'data');
 const DB_FILE = path.join(DB_DIR, 'db.json');
+const ENROLLMENTS_FILE = path.join(DB_DIR, 'enrollments.json');
 
 // In-memory cache for fast reads and fallback
 let memoryUsers: User[] = [];
 let memoryInitialized = false;
+let memoryEnrollments: EventEnrollment[] = [];
+let enrollmentsMemoryInitialized = false;
 
 // Postgres connection pool
 let pool: Pool | null = null;
@@ -60,6 +73,34 @@ function saveUsersToDisk(users: User[]) {
   }
 }
 
+function loadEnrollmentsFromDisk(): EventEnrollment[] {
+  try {
+    ensureDataDirectory();
+    if (fs.existsSync(ENROLLMENTS_FILE)) {
+      const data = fs.readFileSync(ENROLLMENTS_FILE, 'utf-8');
+      return JSON.parse(data);
+    }
+  } catch (err) {
+    console.error('Error loading enrollments from disk:', err);
+  }
+  return [];
+}
+
+function saveEnrollmentsToDisk(enrollments: EventEnrollment[]) {
+  try {
+    ensureDataDirectory();
+    fs.writeFileSync(ENROLLMENTS_FILE, JSON.stringify(enrollments, null, 2), 'utf-8');
+  } catch (err) {
+    console.error('Error saving enrollments to disk:', err);
+  }
+}
+
+function initEnrollmentsMemory() {
+  if (enrollmentsMemoryInitialized) return;
+  memoryEnrollments = loadEnrollmentsFromDisk();
+  enrollmentsMemoryInitialized = true;
+}
+
 function rowToUser(row: any): User {
   return {
     id: row.id,
@@ -74,7 +115,7 @@ function rowToUser(row: any): User {
     pincode: row.pincode || undefined,
     topicTitle: row.topic_title || undefined,
     topicDomain: row.topic_domain || undefined,
-    presentedOn: row.presented_on || "AVEERANEX INNOVATE ONLINE HACKATHON  Nov'26",
+    presentedOn: row.presented_on !== null && row.presented_on !== undefined ? row.presented_on : '',
     passwordHash: row.password_hash,
     role: row.role as 'user' | 'admin' | 'super_admin',
     category: (row.category || 'PARTICIPANT') as UserCategory,
@@ -155,7 +196,63 @@ function rowToUser(row: any): User {
   };
 }
 
+function rowToEnrollment(row: any): EventEnrollment {
+  return {
+    id: row.id,
+    userId: row.user_id,
+    eventName: row.event_name,
+    eventType: row.event_type || 'Hackathon',
+    teamName: row.team_name || undefined,
+    topicTitle: row.topic_title || undefined,
+    topicDomain: row.topic_domain || undefined,
+    contact: row.contact || undefined,
+    ticketId: row.ticket_id || undefined,
+    ticketStatus: (row.ticket_status || 'NOT_ISSUED') as TicketStatus,
+    ticketIssuedAt: row.ticket_issued_at ? new Date(row.ticket_issued_at).toISOString() : undefined,
+    ticketIssuedBy: row.ticket_issued_by || undefined,
+    ticketPassType: row.ticket_pass_type || undefined,
+    ticketVenue: row.ticket_venue || undefined,
+    ticketEventDate: row.ticket_event_date || undefined,
+    ticketGate: row.ticket_gate || undefined,
+    ticketTheme: (row.ticket_theme || undefined) as TicketTheme | undefined,
+    ticketConfig: row.ticket_config || undefined,
+    ticketAttendanceMode: (row.ticket_attendance_mode || undefined) as TicketAttendanceMode | undefined,
+    ticketRemarks: row.ticket_remarks || undefined,
+    submissionFileUrl: row.submission_file_url || undefined,
+    submissionFileName: row.submission_file_name || undefined,
+    submissionFileSize: row.submission_file_size || undefined,
+    submissionFileType: row.submission_file_type || undefined,
+    submissionGithubUrl: row.submission_github_url || undefined,
+    submissionNotes: row.submission_notes || undefined,
+    submissionRound: row.submission_round || undefined,
+    submissionStatus: row.submission_status || undefined,
+    submissionFeedback: row.submission_feedback || undefined,
+    submittedAt: row.submitted_at ? new Date(row.submitted_at).toISOString() : undefined,
+    scoreInnovation: row.score_innovation != null ? Number(row.score_innovation) : undefined,
+    scoreTechnical: row.score_technical != null ? Number(row.score_technical) : undefined,
+    scorePresentation: row.score_presentation != null ? Number(row.score_presentation) : undefined,
+    scoreImpact: row.score_impact != null ? Number(row.score_impact) : undefined,
+    leaderboardScore: row.leaderboard_score != null ? Number(row.leaderboard_score) : undefined,
+    leaderboardRank: row.leaderboard_rank != null ? Number(row.leaderboard_rank) : undefined,
+    isFinalist: Boolean(row.is_finalist),
+    certificateStatus: (row.certificate_status || 'NOT_REQUESTED') as CertificateStatus,
+    certificateId: row.certificate_id || undefined,
+    participationCertificateId: row.participation_certificate_id || undefined,
+    certificateApprovedAt: row.certificate_approved_at
+      ? new Date(row.certificate_approved_at).toISOString()
+      : undefined,
+    certificateApprovedBy: row.certificate_approved_by || undefined,
+    rejectionReason: row.rejection_reason || undefined,
+    awardLevel: (row.award_level || 'PARTICIPATION') as AwardLevel,
+    awardOrientation: (row.award_orientation || undefined) as 'landscape' | 'portrait' | undefined,
+    runnerTheme: (row.runner_theme || undefined) as 'white' | 'black' | undefined,
+    createdAt: row.created_at ? new Date(row.created_at).toISOString() : new Date().toISOString(),
+    updatedAt: row.updated_at ? new Date(row.updated_at).toISOString() : undefined,
+  };
+}
+
 function initMemoryDatabase() {
+  initEnrollmentsMemory();
   if (memoryInitialized) return;
 
   let users = loadUsersFromDisk();
@@ -415,6 +512,61 @@ export async function initDatabase(): Promise<void> {
             ).catch(() => {});
           }
         }
+
+        // Create multi-event enrollments table for participants applying to multiple approved events
+        await p.query(`
+          CREATE TABLE IF NOT EXISTS event_enrollments (
+            id VARCHAR(255) PRIMARY KEY,
+            user_id VARCHAR(255) NOT NULL,
+            event_name VARCHAR(255) NOT NULL,
+            event_type VARCHAR(100) NOT NULL DEFAULT 'Hackathon',
+            team_name VARCHAR(255),
+            topic_title TEXT,
+            topic_domain VARCHAR(255),
+            contact VARCHAR(100),
+            ticket_id VARCHAR(100),
+            ticket_status VARCHAR(50) NOT NULL DEFAULT 'NOT_ISSUED',
+            ticket_issued_at TIMESTAMPTZ,
+            ticket_issued_by VARCHAR(255),
+            ticket_pass_type VARCHAR(100),
+            ticket_venue VARCHAR(255),
+            ticket_event_date VARCHAR(255),
+            ticket_gate VARCHAR(150),
+            ticket_theme VARCHAR(50),
+            ticket_config TEXT,
+            ticket_attendance_mode VARCHAR(50),
+            ticket_remarks TEXT,
+            submission_file_url TEXT,
+            submission_file_name VARCHAR(255),
+            submission_file_size VARCHAR(100),
+            submission_file_type VARCHAR(100),
+            submission_github_url TEXT,
+            submission_notes TEXT,
+            submission_round VARCHAR(100),
+            submission_status VARCHAR(100) DEFAULT 'PENDING_REVIEW',
+            submission_feedback TEXT,
+            submitted_at TIMESTAMPTZ,
+            score_innovation NUMERIC(5,2),
+            score_technical NUMERIC(5,2),
+            score_presentation NUMERIC(5,2),
+            score_impact NUMERIC(5,2),
+            leaderboard_score NUMERIC(5,2),
+            leaderboard_rank INT,
+            is_finalist BOOLEAN DEFAULT FALSE,
+            certificate_status VARCHAR(50) NOT NULL DEFAULT 'NOT_REQUESTED',
+            certificate_id VARCHAR(100),
+            participation_certificate_id VARCHAR(100),
+            certificate_approved_at TIMESTAMPTZ,
+            certificate_approved_by VARCHAR(255),
+            rejection_reason TEXT,
+            award_level VARCHAR(50) DEFAULT 'PARTICIPATION',
+            award_orientation VARCHAR(50),
+            runner_theme VARCHAR(50),
+            created_at TIMESTAMPTZ DEFAULT NOW(),
+            updated_at TIMESTAMPTZ DEFAULT NOW()
+          );
+          CREATE INDEX IF NOT EXISTS idx_event_enrollments_user_id ON event_enrollments(user_id);
+        `);
       } catch (err) {
         console.error('Postgres initDatabase error:', err);
       }
@@ -495,16 +647,37 @@ export async function getUserByCertificateId(certId: string): Promise<User | und
       if (res.rows.length > 0) {
         return rowToUser(res.rows[0]);
       }
+      const enrRes = await p.query(
+        'SELECT * FROM event_enrollments WHERE UPPER(certificate_id) = $1 OR UPPER(participation_certificate_id) = $1 LIMIT 1',
+        [normalized]
+      );
+      if (enrRes.rows.length > 0) {
+        const enr = rowToEnrollment(enrRes.rows[0]);
+        const parent = await getUserById(enr.userId);
+        if (parent) return projectUserWithEnrollment(parent, enr);
+      }
       return undefined;
     } catch (err) {
       console.error('Postgres getUserByCertificateId error, falling back to memory:', err);
     }
   }
-  return memoryUsers.find(
+  const directMem = memoryUsers.find(
     (u) =>
       u.certificateId?.toUpperCase() === normalized ||
       u.participationCertificateId?.toUpperCase() === normalized
   );
+  if (directMem) return directMem;
+
+  const memEnr = memoryEnrollments.find(
+    (e) =>
+      e.certificateId?.toUpperCase() === normalized ||
+      e.participationCertificateId?.toUpperCase() === normalized
+  );
+  if (memEnr) {
+    const parent = await getUserById(memEnr.userId);
+    if (parent) return projectUserWithEnrollment(parent, memEnr);
+  }
+  return undefined;
 }
 
 export async function getUserByTicketId(ticketId: string): Promise<User | undefined> {
@@ -521,12 +694,29 @@ export async function getUserByTicketId(ticketId: string): Promise<User | undefi
       if (res.rows.length > 0) {
         return rowToUser(res.rows[0]);
       }
+      const enrRes = await p.query(
+        'SELECT * FROM event_enrollments WHERE UPPER(ticket_id) = $1 LIMIT 1',
+        [normalized]
+      );
+      if (enrRes.rows.length > 0) {
+        const enr = rowToEnrollment(enrRes.rows[0]);
+        const parent = await getUserById(enr.userId);
+        if (parent) return projectUserWithEnrollment(parent, enr);
+      }
       return undefined;
     } catch (err) {
       console.error('Postgres getUserByTicketId error, falling back to memory:', err);
     }
   }
-  return memoryUsers.find((u) => u.ticketId?.toUpperCase() === normalized);
+  const directMem = memoryUsers.find((u) => u.ticketId?.toUpperCase() === normalized);
+  if (directMem) return directMem;
+
+  const memEnr = memoryEnrollments.find((e) => e.ticketId?.toUpperCase() === normalized);
+  if (memEnr) {
+    const parent = await getUserById(memEnr.userId);
+    if (parent) return projectUserWithEnrollment(parent, memEnr);
+  }
+  return undefined;
 }
 
 export async function createUser(
@@ -730,8 +920,12 @@ export async function updateUser(id: string, updates: Partial<User>): Promise<Us
            event_type = $75,
            ticket_config = $76,
            ticket_attendance_mode = $77,
-           ticket_remarks = $78
-         WHERE id = $79`,
+           ticket_remarks = $78,
+           email = $79,
+           country = $80,
+           pincode = $81,
+           linkedin_url = $82
+         WHERE id = $83`,
         [
           merged.name,
           merged.teamName || null,
@@ -811,6 +1005,10 @@ export async function updateUser(id: string, updates: Partial<User>): Promise<Us
           merged.ticketConfig || null,
           merged.ticketAttendanceMode || null,
           merged.ticketRemarks || null,
+          merged.email,
+          merged.country || null,
+          merged.pincode || null,
+          merged.linkedinUrl || null,
           id,
         ]
       );
@@ -917,6 +1115,46 @@ export async function rejectCertificate(userId: string, reason: string): Promise
   });
 }
 
+export function resolveRoleAwarePassType(
+  category: UserCategory | undefined,
+  effectiveMode: TicketAttendanceMode | undefined,
+  optionPassType?: string,
+  existingPassType?: string
+): string {
+  const trimmedOption = optionPassType?.trim();
+  const trimmedExisting = existingPassType?.trim();
+  const isGenericOption =
+    !trimmedOption || trimmedOption.toUpperCase() === 'PARTICIPANT PASS';
+
+  if (category === 'MENTOR_JURY') {
+    if (!isGenericOption) return trimmedOption;
+    if (effectiveMode === 'ONLINE') return 'ONLINE MENTOR / JURY PASS';
+    if (effectiveMode === 'OFFLINE') return 'OFFLINE MENTOR / JURY PASS';
+    return trimmedExisting && trimmedExisting.toUpperCase() !== 'PARTICIPANT PASS'
+      ? trimmedExisting
+      : 'MENTOR / JURY PASS';
+  }
+
+  if (category === 'TECHNICAL_COORDINATOR') {
+    if (!isGenericOption) return trimmedOption;
+    if (effectiveMode === 'ONLINE') return 'ONLINE TECH COORDINATOR PASS';
+    if (effectiveMode === 'OFFLINE') return 'OFFLINE TECH COORDINATOR PASS';
+    return trimmedExisting && trimmedExisting.toUpperCase() !== 'PARTICIPANT PASS'
+      ? trimmedExisting
+      : 'TECHNICAL COORDINATOR PASS';
+  }
+
+  if (effectiveMode === 'ONLINE') {
+    return trimmedOption && trimmedOption.toUpperCase().includes('ONLINE')
+      ? trimmedOption
+      : 'ONLINE PARTICIPANT PASS';
+  }
+  if (effectiveMode === 'OFFLINE') {
+    return trimmedOption || trimmedExisting || 'OFFLINE PARTICIPANT PASS';
+  }
+  return trimmedOption || trimmedExisting || 'PARTICIPANT PASS';
+}
+
 export async function issueEventTicket(
   userId: string,
   options: {
@@ -948,16 +1186,12 @@ export async function issueEventTicket(
       ? user.ticketEventDate
       : options.eventDate || user.ticketEventDate || 'Scheduled Event Date';
 
-  let effectivePassType = options.passType || user.ticketPassType || 'PARTICIPANT PASS';
-  if (effectiveMode === 'ONLINE') {
-    effectivePassType =
-      options.passType && options.passType.toUpperCase().includes('ONLINE')
-        ? options.passType
-        : 'ONLINE PARTICIPANT PASS';
-  } else if (effectiveMode === 'OFFLINE') {
-    effectivePassType =
-      options.passType || user.ticketPassType || 'OFFLINE PARTICIPANT PASS';
-  }
+  const effectivePassType = resolveRoleAwarePassType(
+    user.category,
+    effectiveMode,
+    options.passType,
+    user.ticketPassType
+  );
 
   let effectiveVenue = options.venue || user.ticketVenue || 'Official Event Venue';
   if (effectiveMode === 'ONLINE') {
@@ -1048,4 +1282,524 @@ export async function resetPasswordWithToken(
     resetPasswordToken: undefined,
     resetPasswordExpires: undefined,
   });
+}
+
+// =========================================================================
+// MULTI-EVENT ENROLLMENTS CRUD & PROJECTION HELPERS
+// =========================================================================
+
+export async function getAllEnrollments(): Promise<EventEnrollment[]> {
+  await initDatabase();
+  const p = getPool();
+  if (p) {
+    try {
+      const res = await p.query('SELECT * FROM event_enrollments ORDER BY created_at DESC');
+      const rows = res.rows.map(rowToEnrollment);
+      memoryEnrollments = rows;
+      return rows;
+    } catch (err) {
+      console.error('Postgres getAllEnrollments error, falling back to memory:', err);
+    }
+  }
+  return memoryEnrollments;
+}
+
+export async function getEnrollmentsByUserId(userId: string): Promise<EventEnrollment[]> {
+  if (!userId) return [];
+  await initDatabase();
+  const p = getPool();
+  if (p) {
+    try {
+      const res = await p.query(
+        'SELECT * FROM event_enrollments WHERE user_id = $1 ORDER BY created_at DESC',
+        [userId]
+      );
+      return res.rows.map(rowToEnrollment);
+    } catch (err) {
+      console.error('Postgres getEnrollmentsByUserId error, falling back to memory:', err);
+    }
+  }
+  return memoryEnrollments.filter((e) => e.userId === userId);
+}
+
+export async function getEnrollmentById(id: string): Promise<EventEnrollment | undefined> {
+  if (!id) return undefined;
+  await initDatabase();
+  const p = getPool();
+  if (p) {
+    try {
+      const res = await p.query('SELECT * FROM event_enrollments WHERE id = $1 LIMIT 1', [id]);
+      if (res.rows.length > 0) {
+        return rowToEnrollment(res.rows[0]);
+      }
+      return undefined;
+    } catch (err) {
+      console.error('Postgres getEnrollmentById error, falling back to memory:', err);
+    }
+  }
+  return memoryEnrollments.find((e) => e.id === id);
+}
+
+export async function createEventEnrollment(data: {
+  userId: string;
+  eventName: string;
+  eventType?: string;
+  teamName?: string;
+  topicTitle?: string;
+  topicDomain?: string;
+  contact?: string;
+}): Promise<EventEnrollment> {
+  await initDatabase();
+  const nowIso = new Date().toISOString();
+  const newEnrollment: EventEnrollment = {
+    id: `enr_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
+    userId: data.userId,
+    eventName: data.eventName.trim(),
+    eventType: inferEventType(data.eventType, data.eventName),
+    teamName: data.teamName?.trim() || undefined,
+    topicTitle: data.topicTitle?.trim() || undefined,
+    topicDomain: data.topicDomain?.trim() || undefined,
+    contact: data.contact?.trim() || undefined,
+    ticketStatus: 'NOT_ISSUED',
+    certificateStatus: 'NOT_REQUESTED',
+    awardLevel: 'PARTICIPATION',
+    createdAt: nowIso,
+    updatedAt: nowIso,
+  };
+
+  const p = getPool();
+  if (p) {
+    try {
+      await p.query(
+        `INSERT INTO event_enrollments (
+           id, user_id, event_name, event_type, team_name, topic_title, topic_domain, contact,
+           ticket_status, certificate_status, award_level, created_at, updated_at
+         ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+         ON CONFLICT (id) DO NOTHING`,
+        [
+          newEnrollment.id,
+          newEnrollment.userId,
+          newEnrollment.eventName,
+          newEnrollment.eventType,
+          newEnrollment.teamName || null,
+          newEnrollment.topicTitle || null,
+          newEnrollment.topicDomain || null,
+          newEnrollment.contact || null,
+          newEnrollment.ticketStatus,
+          newEnrollment.certificateStatus,
+          newEnrollment.awardLevel || 'PARTICIPATION',
+          newEnrollment.createdAt,
+          newEnrollment.updatedAt || nowIso,
+        ]
+      );
+    } catch (err: any) {
+      console.error('Postgres createEventEnrollment error:', err);
+      throw new Error('Database write error: ' + (err?.message || 'Enrollment insert failed'));
+    }
+  }
+
+  memoryEnrollments = [newEnrollment, ...memoryEnrollments.filter((e) => e.id !== newEnrollment.id)];
+  saveEnrollmentsToDisk(memoryEnrollments);
+  return newEnrollment;
+}
+
+export async function updateEventEnrollment(
+  id: string,
+  updates: Partial<EventEnrollment>
+): Promise<EventEnrollment | null> {
+  await initDatabase();
+  const existing = await getEnrollmentById(id);
+  if (!existing) return null;
+
+  const merged: EventEnrollment = {
+    ...existing,
+    ...updates,
+    updatedAt: new Date().toISOString(),
+  };
+
+  const p = getPool();
+  if (p) {
+    try {
+      await p.query(
+        `UPDATE event_enrollments SET
+           event_name = $1,
+           event_type = $2,
+           team_name = $3,
+           topic_title = $4,
+           topic_domain = $5,
+           contact = $6,
+           ticket_id = $7,
+           ticket_status = $8,
+           ticket_issued_at = $9,
+           ticket_issued_by = $10,
+           ticket_pass_type = $11,
+           ticket_venue = $12,
+           ticket_event_date = $13,
+           ticket_gate = $14,
+           ticket_theme = $15,
+           ticket_config = $16,
+           ticket_attendance_mode = $17,
+           ticket_remarks = $18,
+           submission_file_url = $19,
+           submission_file_name = $20,
+           submission_file_size = $21,
+           submission_file_type = $22,
+           submission_github_url = $23,
+           submission_notes = $24,
+           submission_round = $25,
+           submission_status = $26,
+           submission_feedback = $27,
+           submitted_at = $28,
+           score_innovation = $29,
+           score_technical = $30,
+           score_presentation = $31,
+           score_impact = $32,
+           leaderboard_score = $33,
+           leaderboard_rank = $34,
+           is_finalist = $35,
+           certificate_status = $36,
+           certificate_id = $37,
+           participation_certificate_id = $38,
+           certificate_approved_at = $39,
+           certificate_approved_by = $40,
+           rejection_reason = $41,
+           award_level = $42,
+           award_orientation = $43,
+           runner_theme = $44,
+           updated_at = $45
+         WHERE id = $46`,
+        [
+          merged.eventName,
+          merged.eventType || 'Hackathon',
+          merged.teamName || null,
+          merged.topicTitle || null,
+          merged.topicDomain || null,
+          merged.contact || null,
+          merged.ticketId || null,
+          merged.ticketStatus || 'NOT_ISSUED',
+          merged.ticketIssuedAt || null,
+          merged.ticketIssuedBy || null,
+          merged.ticketPassType || null,
+          merged.ticketVenue || null,
+          merged.ticketEventDate || null,
+          merged.ticketGate || null,
+          merged.ticketTheme || null,
+          merged.ticketConfig || null,
+          merged.ticketAttendanceMode || null,
+          merged.ticketRemarks || null,
+          merged.submissionFileUrl || null,
+          merged.submissionFileName || null,
+          merged.submissionFileSize || null,
+          merged.submissionFileType || null,
+          merged.submissionGithubUrl || null,
+          merged.submissionNotes || null,
+          merged.submissionRound || null,
+          merged.submissionStatus || 'PENDING_REVIEW',
+          merged.submissionFeedback || null,
+          merged.submittedAt || null,
+          merged.scoreInnovation !== undefined ? merged.scoreInnovation : null,
+          merged.scoreTechnical !== undefined ? merged.scoreTechnical : null,
+          merged.scorePresentation !== undefined ? merged.scorePresentation : null,
+          merged.scoreImpact !== undefined ? merged.scoreImpact : null,
+          merged.leaderboardScore !== undefined ? merged.leaderboardScore : null,
+          merged.leaderboardRank !== undefined ? merged.leaderboardRank : null,
+          Boolean(merged.isFinalist),
+          merged.certificateStatus || 'NOT_REQUESTED',
+          merged.certificateId || null,
+          merged.participationCertificateId || null,
+          merged.certificateApprovedAt || null,
+          merged.certificateApprovedBy || null,
+          merged.rejectionReason || null,
+          merged.awardLevel || 'PARTICIPATION',
+          merged.awardOrientation || null,
+          merged.runnerTheme || null,
+          merged.updatedAt,
+          id,
+        ]
+      );
+    } catch (err) {
+      console.error('Postgres updateEventEnrollment error:', err);
+      throw err;
+    }
+  }
+
+  const memIdx = memoryEnrollments.findIndex((e) => e.id === id);
+  if (memIdx !== -1) {
+    memoryEnrollments[memIdx] = merged;
+  } else {
+    memoryEnrollments.unshift(merged);
+  }
+  saveEnrollmentsToDisk(memoryEnrollments);
+  return merged;
+}
+
+export async function approveEnrollmentCertificate(
+  enrollmentId: string,
+  adminName: string,
+  awardLevel?: AwardLevel,
+  includeParticipationToo: boolean = true,
+  awardOrientation?: 'landscape' | 'portrait',
+  runnerTheme?: 'white' | 'black'
+): Promise<EventEnrollment | null> {
+  const enr = await getEnrollmentById(enrollmentId);
+  if (!enr) return null;
+
+  const user = await getUserById(enr.userId);
+  const category = user?.category || 'PARTICIPANT';
+  const finalAward = awardLevel || enr.awardLevel || 'PARTICIPATION';
+  const randomSuffix = Math.floor(1000 + Math.random() * 9000);
+  const partSuffix = Math.floor(1000 + Math.random() * 9000);
+  let certIdPrefix = 'AVX-2026-NOV';
+
+  if (category === 'PARTICIPANT') {
+    if (finalAward === 'WINNER_1ST') certIdPrefix = 'AVX-WIN1-2026';
+    else if (finalAward === 'WINNER_2ND') certIdPrefix = 'AVX-WIN2-2026';
+    else if (finalAward === 'WINNER_3RD') certIdPrefix = 'AVX-WIN3-2026';
+    else if (finalAward === 'RUNNER_4TH') certIdPrefix = 'AVX-RUN4-2026';
+    else if (finalAward === 'RUNNER_5TH') certIdPrefix = 'AVX-RUN5-2026';
+  }
+
+  const hasMatchingPrefix = enr.certificateId?.startsWith(certIdPrefix);
+  const certId =
+    hasMatchingPrefix && enr.certificateId ? enr.certificateId : `${certIdPrefix}-${randomSuffix}`;
+
+  let participationCertId = enr.participationCertificateId;
+  if (category === 'PARTICIPANT' && finalAward !== 'PARTICIPATION' && includeParticipationToo) {
+    if (!participationCertId) {
+      participationCertId =
+        enr.certificateId && enr.certificateId.startsWith('AVX-2026-NOV')
+          ? enr.certificateId
+          : `AVX-2026-NOV-${partSuffix}`;
+    }
+  } else if (!includeParticipationToo) {
+    participationCertId = undefined;
+  }
+
+  const certUpdates = {
+    certificateStatus: 'APPROVED' as CertificateStatus,
+    certificateId: certId,
+    participationCertificateId: participationCertId,
+    awardLevel: finalAward,
+    awardOrientation: awardOrientation || enr.awardOrientation || 'landscape',
+    runnerTheme: runnerTheme || enr.runnerTheme || 'white',
+    certificateApprovedAt: new Date().toISOString(),
+    certificateApprovedBy: adminName || 'Event Host Admin',
+    rejectionReason: undefined,
+  };
+
+  const updated = await updateEventEnrollment(enrollmentId, certUpdates);
+  if (updated && user && isSameEvent(user.assignedEvent || user.presentedOn, updated.eventName)) {
+    await updateUser(user.id, certUpdates).catch(() => {});
+  }
+  return updated;
+}
+
+export async function rejectEnrollmentCertificate(
+  enrollmentId: string,
+  reason: string
+): Promise<EventEnrollment | null> {
+  const enr = await getEnrollmentById(enrollmentId);
+  if (!enr) return null;
+
+  const updates = {
+    certificateStatus: 'REJECTED' as CertificateStatus,
+    rejectionReason: reason || 'Details did not match criteria.',
+  };
+  const updated = await updateEventEnrollment(enrollmentId, updates);
+  const user = await getUserById(enr.userId);
+  if (updated && user && isSameEvent(user.assignedEvent || user.presentedOn, updated.eventName)) {
+    await updateUser(user.id, updates).catch(() => {});
+  }
+  return updated;
+}
+
+export async function issueEnrollmentTicket(
+  enrollmentId: string,
+  options: {
+    issuedBy: string;
+    passType?: string;
+    venue?: string;
+    eventDate?: string;
+    gate?: string;
+    theme?: TicketTheme;
+    eventType?: string;
+    ticketConfig?: string;
+    attendanceMode?: TicketAttendanceMode;
+    remarks?: string;
+  }
+): Promise<EventEnrollment | null> {
+  const enr = await getEnrollmentById(enrollmentId);
+  if (!enr) return null;
+
+  const user = await getUserById(enr.userId);
+  const hasValidPrefix = enr.ticketId?.startsWith('AVX-TKT-');
+  const num = Math.floor(1000 + Math.random() * 9000);
+  const letter = String.fromCharCode(65 + Math.floor(Math.random() * 26));
+  const ticketId = hasValidPrefix && enr.ticketId ? enr.ticketId : `AVX-TKT-2026-${num}${letter}`;
+
+  const effectiveMode: TicketAttendanceMode | undefined =
+    options.attendanceMode || enr.ticketAttendanceMode;
+
+  const resolvedEventDate =
+    enr.ticketStatus === 'PENDING_APPROVAL' && enr.ticketEventDate?.trim()
+      ? enr.ticketEventDate
+      : options.eventDate || enr.ticketEventDate || 'Scheduled Event Date';
+
+  const effectivePassType = resolveRoleAwarePassType(
+    user?.category,
+    effectiveMode,
+    options.passType,
+    enr.ticketPassType
+  );
+
+  let effectiveVenue = options.venue || enr.ticketVenue || 'Official Event Venue';
+  if (effectiveMode === 'ONLINE') {
+    effectiveVenue =
+      options.venue && /online|virtual|zoom|meet/i.test(options.venue)
+        ? options.venue
+        : 'Online / Virtual Event Access';
+  }
+
+  const resolvedRemarks =
+    options.remarks !== undefined
+      ? options.remarks.trim() || undefined
+      : enr.ticketRemarks;
+
+  const ticketUpdates: Partial<EventEnrollment> = {
+    ticketId,
+    ticketStatus: 'ISSUED',
+    ticketIssuedAt: new Date().toISOString(),
+    ticketIssuedBy: options.issuedBy,
+    ticketPassType: effectivePassType,
+    ticketVenue: effectiveVenue,
+    ticketEventDate: resolvedEventDate,
+    ticketGate: options.gate || enr.ticketGate || 'Gate A • Main Entry',
+    ticketTheme: options.theme || enr.ticketTheme || 'riseup',
+    eventType: options.eventType || enr.eventType || 'Hackathon',
+    ticketConfig: options.ticketConfig !== undefined ? options.ticketConfig : enr.ticketConfig,
+    ticketAttendanceMode: effectiveMode,
+    ticketRemarks: resolvedRemarks,
+  };
+
+  const updated = await updateEventEnrollment(enrollmentId, ticketUpdates);
+  if (updated && user && isSameEvent(user.assignedEvent || user.presentedOn, updated.eventName)) {
+    await updateUser(user.id, ticketUpdates).catch(() => {});
+  }
+  return updated;
+}
+
+export function buildEffectiveEnrollmentsForUser(
+  user: User,
+  dbEnrollments: EventEnrollment[]
+): EventEnrollment[] {
+  const result = [...dbEnrollments];
+  const primaryEv = (user.assignedEvent || user.presentedOn || '').trim();
+  if (primaryEv && !result.some((e) => isSameEvent(e.eventName, primaryEv))) {
+    result.unshift({
+      id: `primary_${user.id}`,
+      userId: user.id,
+      eventName: primaryEv,
+      eventType: inferEventType(user.eventType, primaryEv),
+      teamName: user.teamName,
+      topicTitle: user.topicTitle,
+      topicDomain: user.topicDomain,
+      contact: user.contact,
+      ticketId: user.ticketId,
+      ticketStatus: user.ticketStatus || 'NOT_ISSUED',
+      ticketIssuedAt: user.ticketIssuedAt,
+      ticketIssuedBy: user.ticketIssuedBy,
+      ticketPassType: user.ticketPassType,
+      ticketVenue: user.ticketVenue,
+      ticketEventDate: user.ticketEventDate,
+      ticketGate: user.ticketGate,
+      ticketTheme: user.ticketTheme,
+      ticketConfig: user.ticketConfig,
+      ticketAttendanceMode: user.ticketAttendanceMode,
+      ticketRemarks: user.ticketRemarks,
+      submissionFileUrl: user.submissionFileUrl,
+      submissionFileName: user.submissionFileName,
+      submissionFileSize: user.submissionFileSize,
+      submissionFileType: user.submissionFileType,
+      submissionGithubUrl: user.submissionGithubUrl,
+      submissionNotes: user.submissionNotes,
+      submissionRound: user.submissionRound,
+      submissionStatus: user.submissionStatus,
+      submissionFeedback: user.submissionFeedback,
+      submittedAt: user.submittedAt,
+      scoreInnovation: user.scoreInnovation,
+      scoreTechnical: user.scoreTechnical,
+      scorePresentation: user.scorePresentation,
+      scoreImpact: user.scoreImpact,
+      leaderboardScore: user.leaderboardScore,
+      leaderboardRank: user.leaderboardRank,
+      isFinalist: user.isFinalist,
+      certificateStatus: user.certificateStatus,
+      certificateId: user.certificateId,
+      participationCertificateId: user.participationCertificateId,
+      certificateApprovedAt: user.certificateApprovedAt,
+      certificateApprovedBy: user.certificateApprovedBy,
+      rejectionReason: user.rejectionReason,
+      awardLevel: user.awardLevel,
+      awardOrientation: user.awardOrientation,
+      runnerTheme: user.runnerTheme,
+      createdAt: user.createdAt,
+      updatedAt: user.createdAt,
+    });
+  }
+  return result;
+}
+
+export function projectUserWithEnrollment(
+  user: User,
+  enrollment: EventEnrollment
+): User & { enrollmentId?: string } {
+  return {
+    ...user,
+    enrollmentId: enrollment.id,
+    assignedEvent: enrollment.eventName,
+    presentedOn: enrollment.eventName,
+    eventType: enrollment.eventType || user.eventType,
+    teamName: enrollment.teamName || user.teamName,
+    topicTitle: enrollment.topicTitle || user.topicTitle,
+    topicDomain: enrollment.topicDomain || user.topicDomain,
+    contact: enrollment.contact || user.contact,
+    ticketId: enrollment.ticketId,
+    ticketStatus: enrollment.ticketStatus || 'NOT_ISSUED',
+    ticketIssuedAt: enrollment.ticketIssuedAt,
+    ticketIssuedBy: enrollment.ticketIssuedBy,
+    ticketPassType: enrollment.ticketPassType,
+    ticketVenue: enrollment.ticketVenue,
+    ticketEventDate: enrollment.ticketEventDate,
+    ticketGate: enrollment.ticketGate,
+    ticketTheme: enrollment.ticketTheme,
+    ticketConfig: enrollment.ticketConfig,
+    ticketAttendanceMode: enrollment.ticketAttendanceMode,
+    ticketRemarks: enrollment.ticketRemarks,
+    submissionFileUrl: enrollment.submissionFileUrl,
+    submissionFileName: enrollment.submissionFileName,
+    submissionFileSize: enrollment.submissionFileSize,
+    submissionFileType: enrollment.submissionFileType,
+    submissionGithubUrl: enrollment.submissionGithubUrl,
+    submissionNotes: enrollment.submissionNotes,
+    submissionRound: enrollment.submissionRound,
+    submissionStatus: enrollment.submissionStatus,
+    submissionFeedback: enrollment.submissionFeedback,
+    submittedAt: enrollment.submittedAt,
+    scoreInnovation: enrollment.scoreInnovation,
+    scoreTechnical: enrollment.scoreTechnical,
+    scorePresentation: enrollment.scorePresentation,
+    scoreImpact: enrollment.scoreImpact,
+    leaderboardScore: enrollment.leaderboardScore,
+    leaderboardRank: enrollment.leaderboardRank,
+    isFinalist: enrollment.isFinalist,
+    certificateStatus: enrollment.certificateStatus || 'NOT_REQUESTED',
+    certificateId: enrollment.certificateId,
+    participationCertificateId: enrollment.participationCertificateId,
+    certificateApprovedAt: enrollment.certificateApprovedAt,
+    certificateApprovedBy: enrollment.certificateApprovedBy,
+    rejectionReason: enrollment.rejectionReason,
+    awardLevel: enrollment.awardLevel || 'PARTICIPATION',
+    awardOrientation: enrollment.awardOrientation,
+    runnerTheme: enrollment.runnerTheme,
+  };
 }

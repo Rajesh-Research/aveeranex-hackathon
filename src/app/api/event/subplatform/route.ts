@@ -3,15 +3,30 @@ import bcrypt from 'bcryptjs';
 import { getAuthUserFromRequest, toPublicUser } from '@/lib/auth';
 import {
   getAllUsers,
+  getAllEnrollments,
+  getEnrollmentsByUserId,
+  getEnrollmentById,
   createUser,
   getUserByEmail,
   getUserById,
   updateUser,
+  updateEventEnrollment,
   approveCertificate,
+  approveEnrollmentCertificate,
   rejectCertificate,
+  rejectEnrollmentCertificate,
   issueEventTicket,
+  issueEnrollmentTicket,
+  projectUserWithEnrollment,
 } from '@/lib/db';
-import { UserCategory, AwardLevel, TicketTheme, TicketAttendanceMode } from '@/lib/types';
+import {
+  User,
+  EventEnrollment,
+  UserCategory,
+  AwardLevel,
+  TicketTheme,
+  TicketAttendanceMode,
+} from '@/lib/types';
 import {
   isSuperAdminUser,
   isEventHostOrCoordinator,
@@ -38,20 +53,31 @@ export async function GET(request: NextRequest) {
     }
 
     const eventScope = (caller.assignedEvent || caller.presentedOn || '').trim();
-    const allUsers = await getAllUsers();
+    const [allUsers, allEnrollments] = await Promise.all([
+      getAllUsers(),
+      getAllEnrollments(),
+    ]);
+    const userById = new Map(allUsers.map((u) => [u.id, u]));
 
-    // Event-wise strict isolation: only return users registered under this host's event
-    const eventUsers = allUsers
-      .filter((u) => {
-        if (isSuperAdminUser(u)) return false;
-        if (u.id === caller.id) return false;
-        if (!callerIsSuperAdmin && (u.role === 'admin' || u.category === 'ADMIN')) {
-          return false;
-        }
-        if (!eventScope) return false;
-        return isSameEvent(eventScope, u.assignedEvent || u.presentedOn);
-      })
-      .map(toPublicUser);
+    // Event-wise strict isolation: combine primary records + multi-event enrollments for this host's event
+    const eventUsersMap = new Map<string, ReturnType<typeof toPublicUser>>();
+
+    for (const u of allUsers) {
+      if (isSuperAdminUser(u) || u.id === caller.id) continue;
+      if (!callerIsSuperAdmin && (u.role === 'admin' || u.category === 'ADMIN')) continue;
+      if (!eventScope || !isSameEvent(eventScope, u.assignedEvent || u.presentedOn)) continue;
+      eventUsersMap.set(u.id, toPublicUser(u));
+    }
+
+    for (const enr of allEnrollments) {
+      if (!eventScope || !isSameEvent(eventScope, enr.eventName)) continue;
+      const parentUser = userById.get(enr.userId);
+      if (!parentUser || isSuperAdminUser(parentUser) || parentUser.id === caller.id) continue;
+      if (!callerIsSuperAdmin && (parentUser.role === 'admin' || parentUser.category === 'ADMIN')) continue;
+      eventUsersMap.set(parentUser.id, toPublicUser(projectUserWithEnrollment(parentUser, enr)));
+    }
+
+    const eventUsers = Array.from(eventUsersMap.values());
 
     const participants = eventUsers.filter((u) => (u.category || 'PARTICIPANT') === 'PARTICIPANT');
     const submissions = participants.filter((p) => Boolean(p.submissionFileUrl || p.submissionGithubUrl || p.submittedAt));
@@ -148,6 +174,49 @@ export async function POST(request: NextRequest) {
       isSameEvent(eventScope, u.assignedEvent || u.presentedOn);
     const hostEventName = eventScope || "AVEERANEX INNOVATE - NOV'26";
 
+    const resolveTargetForHostEvent = async (
+      userId: string,
+      enrollmentId?: string
+    ): Promise<{
+      ok: boolean;
+      user?: User;
+      enrollment?: EventEnrollment;
+      status?: number;
+      error?: string;
+    }> => {
+      const target = await getUserById(userId);
+      if (!target) {
+        return { ok: false, status: 404, error: 'Participant not found.' };
+      }
+      if (typeof enrollmentId === 'string' && enrollmentId.startsWith('enr_')) {
+        const enr = await getEnrollmentById(enrollmentId);
+        if (!enr || enr.userId !== target.id) {
+          return { ok: false, status: 404, error: 'Enrollment record not found.' };
+        }
+        if (!isSameEvent(eventScope, enr.eventName)) {
+          return {
+            ok: false,
+            status: 403,
+            error: 'Forbidden. Enrollment belongs to another hosted event.',
+          };
+        }
+        return { ok: true, user: target, enrollment: enr };
+      }
+      if (isInHostEvent(target)) {
+        return { ok: true, user: target };
+      }
+      const userEnrs = await getEnrollmentsByUserId(target.id);
+      const matchingEnr = userEnrs.find((e) => isSameEvent(eventScope, e.eventName));
+      if (matchingEnr) {
+        return { ok: true, user: target, enrollment: matchingEnr };
+      }
+      return {
+        ok: false,
+        status: 403,
+        error: 'Forbidden. Participant belongs to another hosted event.',
+      };
+    };
+
     // 1. UPDATE EVENT CONFIGURATION
     if (action === 'UPDATE_EVENT') {
       const { name, eventType, rounds, dates, prizes, bannerUrl, description, isLeaderboardPublished } = body;
@@ -171,26 +240,39 @@ export async function POST(request: NextRequest) {
 
     // 2. REVIEW & APPROVE PPT / ADVANCE SUBMISSION ROUND
     if (action === 'REVIEW_SUBMISSION') {
-      const { userId, submissionStatus, submissionRound, submissionFeedback } = body;
-      const target = await getUserById(userId);
-      if (!target) {
-        return NextResponse.json({ error: 'Participant not found.' }, { status: 404 });
+      const { userId, enrollmentId, submissionStatus, submissionRound, submissionFeedback } = body;
+      const resolved = await resolveTargetForHostEvent(userId, enrollmentId);
+      if (!resolved.ok) {
+        return NextResponse.json({ error: resolved.error }, { status: resolved.status });
       }
-      if (!isInHostEvent(target)) {
-        return NextResponse.json(
-          { error: 'Forbidden. Participant belongs to another hosted event.' },
-          { status: 403 }
-        );
+      const { user: target, enrollment } = resolved;
+
+      const reviewUpdates = {
+        submissionStatus: submissionStatus || 'ROUND_1_APPROVED',
+        submissionRound:
+          submissionRound ||
+          enrollment?.submissionRound ||
+          target.submissionRound ||
+          'Round 2: Prototype & Code',
+        submissionFeedback: submissionFeedback || 'Submission approved by Event Coordinator.',
+      };
+
+      if (enrollment) {
+        const updatedEnr = await updateEventEnrollment(enrollment.id, reviewUpdates);
+        let syncedUser = target;
+        if (isInHostEvent(target)) {
+          syncedUser = (await updateUser(userId, reviewUpdates)) || target;
+        }
+        return NextResponse.json({
+          message: `Submission status for ${target.name} updated to "${reviewUpdates.submissionStatus}"!`,
+          user: updatedEnr ? toPublicUser(projectUserWithEnrollment(syncedUser, updatedEnr)) : toPublicUser(syncedUser),
+        });
       }
 
-      const updated = await updateUser(userId, {
-        submissionStatus: submissionStatus || 'ROUND_1_APPROVED',
-        submissionRound: submissionRound || target.submissionRound || 'Round 2: Prototype & Code',
-        submissionFeedback: submissionFeedback || 'Submission approved by Event Coordinator.',
-      });
+      const updated = await updateUser(userId, reviewUpdates);
 
       return NextResponse.json({
-        message: `Submission status for ${target.name} updated to "${submissionStatus || 'ROUND_1_APPROVED'}"!`,
+        message: `Submission status for ${target.name} updated to "${reviewUpdates.submissionStatus}"!`,
         user: updated ? toPublicUser(updated) : null,
       });
     }
@@ -199,6 +281,7 @@ export async function POST(request: NextRequest) {
     if (action === 'SCORE_PARTICIPANT') {
       const {
         userId,
+        enrollmentId,
         scoreInnovation,
         scoreTechnical,
         scorePresentation,
@@ -208,16 +291,11 @@ export async function POST(request: NextRequest) {
         isFinalist,
       } = body;
 
-      const target = await getUserById(userId);
-      if (!target) {
-        return NextResponse.json({ error: 'Participant not found.' }, { status: 404 });
+      const resolved = await resolveTargetForHostEvent(userId, enrollmentId);
+      if (!resolved.ok) {
+        return NextResponse.json({ error: resolved.error }, { status: resolved.status });
       }
-      if (!isInHostEvent(target)) {
-        return NextResponse.json(
-          { error: 'Forbidden. Participant belongs to another hosted event.' },
-          { status: 403 }
-        );
-      }
+      const { user: target, enrollment } = resolved;
 
       const calcTotal =
         leaderboardScore !== undefined
@@ -227,16 +305,31 @@ export async function POST(request: NextRequest) {
             Number(scorePresentation || 0) +
             Number(scoreImpact || 0);
 
-      const updated = await updateUser(userId, {
-        scoreInnovation: scoreInnovation !== undefined ? Number(scoreInnovation) : target.scoreInnovation,
-        scoreTechnical: scoreTechnical !== undefined ? Number(scoreTechnical) : target.scoreTechnical,
-        scorePresentation: scorePresentation !== undefined ? Number(scorePresentation) : target.scorePresentation,
-        scoreImpact: scoreImpact !== undefined ? Number(scoreImpact) : target.scoreImpact,
+      const baseSource = enrollment || target;
+      const scoreUpdates = {
+        scoreInnovation: scoreInnovation !== undefined ? Number(scoreInnovation) : baseSource.scoreInnovation,
+        scoreTechnical: scoreTechnical !== undefined ? Number(scoreTechnical) : baseSource.scoreTechnical,
+        scorePresentation: scorePresentation !== undefined ? Number(scorePresentation) : baseSource.scorePresentation,
+        scoreImpact: scoreImpact !== undefined ? Number(scoreImpact) : baseSource.scoreImpact,
         leaderboardScore: calcTotal,
-        leaderboardRank: leaderboardRank !== undefined ? Number(leaderboardRank) : target.leaderboardRank,
-        isFinalist: isFinalist !== undefined ? Boolean(isFinalist) : target.isFinalist,
-        submissionStatus: isFinalist ? 'FINALIST' : target.submissionStatus,
-      });
+        leaderboardRank: leaderboardRank !== undefined ? Number(leaderboardRank) : baseSource.leaderboardRank,
+        isFinalist: isFinalist !== undefined ? Boolean(isFinalist) : baseSource.isFinalist,
+        submissionStatus: isFinalist ? ('FINALIST' as const) : baseSource.submissionStatus,
+      };
+
+      if (enrollment) {
+        const updatedEnr = await updateEventEnrollment(enrollment.id, scoreUpdates);
+        let syncedUser = target;
+        if (isInHostEvent(target)) {
+          syncedUser = (await updateUser(userId, scoreUpdates)) || target;
+        }
+        return NextResponse.json({
+          message: `Evaluation score saved for ${target.name} (Total: ${calcTotal}/100, Rank: ${leaderboardRank || 'Unranked'})!`,
+          user: updatedEnr ? toPublicUser(projectUserWithEnrollment(syncedUser, updatedEnr)) : toPublicUser(syncedUser),
+        });
+      }
+
+      const updated = await updateUser(userId, scoreUpdates);
 
       return NextResponse.json({
         message: `Evaluation score saved for ${target.name} (Total: ${calcTotal}/100, Rank: ${leaderboardRank || 'Unranked'})!`,
@@ -376,16 +469,27 @@ export async function POST(request: NextRequest) {
 
     // 7. APPROVE INDIVIDUAL CERTIFICATE WITH AWARD LEVEL
     if (action === 'APPROVE') {
-      const { userId, awardLevel, includeParticipationToo, awardOrientation, runnerTheme } = body;
-      const target = await getUserById(userId);
-      if (!target) {
-        return NextResponse.json({ error: 'Recipient not found.' }, { status: 404 });
+      const { userId, enrollmentId, awardLevel, includeParticipationToo, awardOrientation, runnerTheme } = body;
+      const resolved = await resolveTargetForHostEvent(userId, enrollmentId);
+      if (!resolved.ok) {
+        return NextResponse.json({ error: resolved.error }, { status: resolved.status });
       }
-      if (!isInHostEvent(target)) {
-        return NextResponse.json(
-          { error: 'Forbidden. Participant belongs to another hosted event.' },
-          { status: 403 }
+      const { user: target, enrollment } = resolved;
+
+      if (enrollment) {
+        const updatedEnr = await approveEnrollmentCertificate(
+          enrollment.id,
+          caller.name,
+          (awardLevel as AwardLevel) || 'PARTICIPATION',
+          includeParticipationToo !== undefined ? Boolean(includeParticipationToo) : true,
+          awardOrientation || caller.certOrientation || 'landscape',
+          runnerTheme || caller.runnerTheme || 'white'
         );
+        const refreshedParent = (await getUserById(userId)) || target;
+        return NextResponse.json({
+          message: `Verified certificate (${awardLevel || 'PARTICIPATION'}) approved for ${target.name}!`,
+          user: updatedEnr ? toPublicUser(projectUserWithEnrollment(refreshedParent, updatedEnr)) : null,
+        });
       }
 
       const updated = await approveCertificate(
@@ -405,10 +509,46 @@ export async function POST(request: NextRequest) {
     // 8. BULK APPROVE ALL VERIFIED PARTICIPANTS
     if (action === 'BULK_APPROVE') {
       const { userIds, awardLevel } = body;
-      const allUsers = await getAllUsers();
+      const [allUsers, allEnrollments] = await Promise.all([
+        getAllUsers(),
+        getAllEnrollments(),
+      ]);
+      const userById = new Map(allUsers.map((u) => [u.id, u]));
       const idFilter = Array.isArray(userIds) ? new Set<string>(userIds) : null;
-      const targetIds: string[] = allUsers
+
+      const enrByUser = new Map<string, EventEnrollment>();
+      for (const enr of allEnrollments) {
+        if (!isSameEvent(eventScope, enr.eventName)) continue;
+        const parent = userById.get(enr.userId);
+        if (!parent || isSuperAdminUser(parent) || parent.id === caller.id) continue;
+        if ((parent.category || 'PARTICIPANT') !== 'PARTICIPANT') continue;
+        if (idFilter && !idFilter.has(parent.id)) continue;
+        enrByUser.set(parent.id, enr);
+      }
+
+      let approvedCount = 0;
+      const processedUserIds = new Set<string>();
+
+      for (const [uid, enr] of Array.from(enrByUser.entries())) {
+        try {
+          await approveEnrollmentCertificate(
+            enr.id,
+            caller.name,
+            (awardLevel as AwardLevel) || 'PARTICIPATION',
+            true,
+            caller.certOrientation || 'landscape',
+            caller.runnerTheme || 'white'
+          );
+          processedUserIds.add(uid);
+          approvedCount++;
+        } catch (e) {
+          console.error('Error approving enrollment:', enr.id, e);
+        }
+      }
+
+      const directTargetIds = allUsers
         .filter((u) => {
+          if (processedUserIds.has(u.id)) return false;
           if (isSuperAdminUser(u) || u.id === caller.id) return false;
           if ((u.category || 'PARTICIPANT') !== 'PARTICIPANT') return false;
           if (!isInHostEvent(u)) return false;
@@ -417,8 +557,7 @@ export async function POST(request: NextRequest) {
         })
         .map((u) => u.id);
 
-      let approvedCount = 0;
-      for (const uid of targetIds) {
+      for (const uid of directTargetIds) {
         try {
           await approveCertificate(
             uid,
@@ -442,17 +581,25 @@ export async function POST(request: NextRequest) {
 
     // 9. REJECT CERTIFICATE
     if (action === 'REJECT') {
-      const { userId, reason } = body;
-      const target = await getUserById(userId);
-      if (!target) {
-        return NextResponse.json({ error: 'Recipient not found.' }, { status: 404 });
+      const { userId, enrollmentId, reason } = body;
+      const resolved = await resolveTargetForHostEvent(userId, enrollmentId);
+      if (!resolved.ok) {
+        return NextResponse.json({ error: resolved.error }, { status: resolved.status });
       }
-      if (!isInHostEvent(target)) {
-        return NextResponse.json(
-          { error: 'Forbidden. Participant belongs to another hosted event.' },
-          { status: 403 }
+      const { user: target, enrollment } = resolved;
+
+      if (enrollment) {
+        const updatedEnr = await rejectEnrollmentCertificate(
+          enrollment.id,
+          reason || 'Did not meet event evaluation criteria.'
         );
+        const refreshedParent = (await getUserById(userId)) || target;
+        return NextResponse.json({
+          message: 'Certificate request declined with reviewer remarks.',
+          user: updatedEnr ? toPublicUser(projectUserWithEnrollment(refreshedParent, updatedEnr)) : null,
+        });
       }
+
       const updated = await rejectCertificate(userId, reason || 'Did not meet event evaluation criteria.');
       return NextResponse.json({
         message: 'Certificate request declined with reviewer remarks.',
@@ -564,16 +711,14 @@ export async function POST(request: NextRequest) {
       });
     }
 
-    // 11. ISSUE INDIVIDUAL EVENT ENTRY TICKET
+    // 11. ISSUE INDIVIDUAL EVENT ENTRY TICKET (Participant, Mentor/Jury, Tech Coordinator)
     if (action === 'ISSUE_TICKET') {
-      const { userId, passType, venue, eventDate, gate, theme, eventType, ticketConfig, remarks, attendanceMode } = body;
-      const target = await getUserById(userId);
-      if (!target) {
-        return NextResponse.json({ error: 'Participant not found.' }, { status: 404 });
+      const { userId, enrollmentId, passType, venue, eventDate, gate, theme, eventType, ticketConfig, remarks, attendanceMode } = body;
+      const resolved = await resolveTargetForHostEvent(userId, enrollmentId);
+      if (!resolved.ok) {
+        return NextResponse.json({ error: resolved.error }, { status: resolved.status });
       }
-      if (!isInHostEvent(target)) {
-        return NextResponse.json({ error: 'Forbidden. Participant belongs to another hosted event.' }, { status: 403 });
-      }
+      const { user: target, enrollment } = resolved;
 
       const { hostTicketConfigStr, participantTicketConfigStr } = buildTicketConfigStrings(
         ticketConfig,
@@ -589,23 +734,44 @@ export async function POST(request: NextRequest) {
         hostTicketConfigStr,
       });
 
-      const targetEventType = target.eventType || eventType?.trim() || caller.eventType;
+      const baseSource = enrollment || target;
+      const targetEventType = baseSource.eventType || eventType?.trim() || caller.eventType;
       const effectiveEventDate =
-        target.ticketEventDate?.trim() ||
+        baseSource.ticketEventDate?.trim() ||
         eventDate?.trim() ||
         caller.ticketEventDate ||
         caller.eventDates;
-      const effectiveAttendanceMode = attendanceMode || target.ticketAttendanceMode;
+      const effectiveAttendanceMode = attendanceMode || baseSource.ticketAttendanceMode;
       const effectivePassType =
-        target.ticketAttendanceMode && target.ticketPassType
-          ? target.ticketPassType
+        baseSource.ticketAttendanceMode && baseSource.ticketPassType
+          ? baseSource.ticketPassType
           : passType?.trim();
       const mergedTicketCfg = mergeParticipantTicketConfig(
         participantTicketConfigStr,
-        target.ticketConfig,
-        target.ticketAttendanceMode,
+        baseSource.ticketConfig,
+        baseSource.ticketAttendanceMode,
         targetEventType
       );
+
+      if (enrollment) {
+        const updatedEnr = await issueEnrollmentTicket(enrollment.id, {
+          issuedBy: caller.name,
+          passType: effectivePassType,
+          venue: venue?.trim(),
+          eventDate: effectiveEventDate,
+          gate: gate?.trim(),
+          theme: theme as TicketTheme,
+          eventType: targetEventType,
+          ticketConfig: mergedTicketCfg,
+          attendanceMode: effectiveAttendanceMode,
+          remarks: typeof remarks === 'string' ? remarks : undefined,
+        });
+        const refreshedParent = (await getUserById(userId)) || target;
+        return NextResponse.json({
+          message: `Event ticket (${updatedEnr?.ticketId}) approved & issued for ${target.name}!`,
+          user: updatedEnr ? toPublicUser(projectUserWithEnrollment(refreshedParent, updatedEnr)) : null,
+        });
+      }
 
       const updated = await issueEventTicket(userId, {
         issuedBy: caller.name,
@@ -626,9 +792,9 @@ export async function POST(request: NextRequest) {
       });
     }
 
-    // 12. BULK ISSUE EVENT ENTRY TICKETS FOR ALL PARTICIPANTS
+    // 12. BULK ISSUE EVENT ENTRY TICKETS (Participants, Mentors/Jury, Tech Coordinators)
     if (action === 'BULK_ISSUE_TICKETS') {
-      const { userIds, passType, venue, eventDate, gate, theme, eventType, ticketConfig, overwriteExisting, remarks } = body;
+      const { userIds, includeCategories, passType, venue, eventDate, gate, theme, eventType, ticketConfig, overwriteExisting, remarks } = body;
       const { hostTicketConfigStr, participantTicketConfigStr } = buildTicketConfigStrings(
         ticketConfig,
         eventType
@@ -643,39 +809,67 @@ export async function POST(request: NextRequest) {
         hostTicketConfigStr,
       });
 
-      const allUsers = await getAllUsers();
-      const targets = allUsers.filter((u) => {
-        if ((u.category || 'PARTICIPANT') !== 'PARTICIPANT') return false;
-        if (isSuperAdminUser(u) || u.id === caller.id) return false;
-        if (!isInHostEvent(u)) return false;
-        if (Array.isArray(userIds) && !userIds.includes(u.id)) return false;
-        if (!overwriteExisting && (u.ticketStatus === 'ISSUED' || u.ticketStatus === 'CHECKED_IN')) {
-          return false;
-        }
-        return true;
-      });
+      const allowedCategories = new Set<UserCategory>(
+        Array.isArray(includeCategories) && includeCategories.length > 0
+          ? includeCategories
+          : ['PARTICIPANT', 'MENTOR_JURY', 'TECHNICAL_COORDINATOR']
+      );
+
+      const [allUsers, allEnrollments] = await Promise.all([
+        getAllUsers(),
+        getAllEnrollments(),
+      ]);
+      const userById = new Map(allUsers.map((u) => [u.id, u]));
+      const idFilter = Array.isArray(userIds) ? new Set<string>(userIds) : null;
+
+      type BulkTarget = { user: User; enrollment?: EventEnrollment };
+      const targetsMap = new Map<string, BulkTarget>();
+
+      for (const u of allUsers) {
+        const cat = (u.category || 'PARTICIPANT') as UserCategory;
+        if (!allowedCategories.has(cat)) continue;
+        if (isSuperAdminUser(u) || u.id === caller.id) continue;
+        if (!isInHostEvent(u)) continue;
+        if (idFilter && !idFilter.has(u.id)) continue;
+        targetsMap.set(u.id, { user: u });
+      }
+
+      for (const enr of allEnrollments) {
+        if (!isSameEvent(eventScope, enr.eventName)) continue;
+        const parent = userById.get(enr.userId);
+        if (!parent || isSuperAdminUser(parent) || parent.id === caller.id) continue;
+        const cat = (parent.category || 'PARTICIPANT') as UserCategory;
+        if (!allowedCategories.has(cat)) continue;
+        if (idFilter && !idFilter.has(parent.id)) continue;
+        targetsMap.set(parent.id, { user: parent, enrollment: enr });
+      }
 
       let issuedCount = 0;
-      for (const target of targets) {
+      for (const { user: target, enrollment } of Array.from(targetsMap.values())) {
+        const currentStatus = enrollment ? enrollment.ticketStatus : target.ticketStatus;
+        if (!overwriteExisting && (currentStatus === 'ISSUED' || currentStatus === 'CHECKED_IN')) {
+          continue;
+        }
         try {
-          const targetEventType = target.eventType || eventType?.trim() || caller.eventType;
+          const baseSource = enrollment || target;
+          const targetEventType = baseSource.eventType || eventType?.trim() || caller.eventType;
           const effectiveEventDate =
-            target.ticketEventDate?.trim() ||
+            baseSource.ticketEventDate?.trim() ||
             eventDate?.trim() ||
             caller.ticketEventDate ||
             caller.eventDates;
           const effectivePassType =
-            target.ticketAttendanceMode && target.ticketPassType
-              ? target.ticketPassType
+            baseSource.ticketAttendanceMode && baseSource.ticketPassType
+              ? baseSource.ticketPassType
               : passType?.trim();
           const mergedTicketCfg = mergeParticipantTicketConfig(
             participantTicketConfigStr,
-            target.ticketConfig,
-            target.ticketAttendanceMode,
+            baseSource.ticketConfig,
+            baseSource.ticketAttendanceMode,
             targetEventType
           );
 
-          await issueEventTicket(target.id, {
+          const ticketOptions = {
             issuedBy: caller.name,
             passType: effectivePassType,
             venue: venue?.trim(),
@@ -684,9 +878,15 @@ export async function POST(request: NextRequest) {
             theme: theme as TicketTheme,
             eventType: targetEventType,
             ticketConfig: mergedTicketCfg,
-            attendanceMode: target.ticketAttendanceMode,
+            attendanceMode: baseSource.ticketAttendanceMode,
             remarks: typeof remarks === 'string' ? remarks : undefined,
-          });
+          };
+
+          if (enrollment) {
+            await issueEnrollmentTicket(enrollment.id, ticketOptions);
+          } else {
+            await issueEventTicket(target.id, ticketOptions);
+          }
           issuedCount++;
         } catch (err) {
           console.error('Error issuing ticket for user:', target.id, err);
@@ -694,28 +894,39 @@ export async function POST(request: NextRequest) {
       }
 
       return NextResponse.json({
-        message: `Successfully issued event tickets for ${issuedCount} participants!`,
+        message: `Successfully issued event tickets for ${issuedCount} attendees!`,
         issuedCount,
       });
     }
 
-    // 13. CHECK-IN / UNDO CHECK-IN PARTICIPANT TICKET AT VENUE
+    // 13. CHECK-IN / UNDO CHECK-IN ENTRY TICKET AT VENUE
     if (action === 'CHECK_IN_TICKET') {
-      const { userId, checkedIn } = body;
-      const target = await getUserById(userId);
-      if (!target) {
-        return NextResponse.json({ error: 'Participant not found.' }, { status: 404 });
+      const { userId, enrollmentId, checkedIn } = body;
+      const resolved = await resolveTargetForHostEvent(userId, enrollmentId);
+      if (!resolved.ok) {
+        return NextResponse.json({ error: resolved.error }, { status: resolved.status });
       }
-      if (!isInHostEvent(target)) {
-        return NextResponse.json({ error: 'Forbidden. Participant belongs to another hosted event.' }, { status: 403 });
-      }
-      if (!target.ticketId) {
-        return NextResponse.json({ error: 'No ticket has been issued for this participant yet.' }, { status: 400 });
+      const { user: target, enrollment } = resolved;
+      const currentTicketId = enrollment?.ticketId || target.ticketId;
+
+      if (!currentTicketId) {
+        return NextResponse.json({ error: 'No ticket has been issued for this attendee yet.' }, { status: 400 });
       }
 
-      const updated = await updateUser(userId, {
-        ticketStatus: checkedIn ? 'CHECKED_IN' : 'ISSUED',
-      });
+      const nextStatus = checkedIn ? ('CHECKED_IN' as const) : ('ISSUED' as const);
+      if (enrollment) {
+        const updatedEnr = await updateEventEnrollment(enrollment.id, { ticketStatus: nextStatus });
+        let syncedUser = target;
+        if (isInHostEvent(target)) {
+          syncedUser = (await updateUser(userId, { ticketStatus: nextStatus })) || target;
+        }
+        return NextResponse.json({
+          message: checkedIn ? `${target.name} marked as Checked In!` : `Check-in reverted for ${target.name}.`,
+          user: updatedEnr ? toPublicUser(projectUserWithEnrollment(syncedUser, updatedEnr)) : null,
+        });
+      }
+
+      const updated = await updateUser(userId, { ticketStatus: nextStatus });
 
       return NextResponse.json({
         message: checkedIn ? `${target.name} marked as Checked In!` : `Check-in reverted for ${target.name}.`,
@@ -725,22 +936,34 @@ export async function POST(request: NextRequest) {
 
     // 14. REVOKE / DECLINE EVENT TICKET
     if (action === 'REVOKE_TICKET') {
-      const { userId, remarks } = body;
-      const target = await getUserById(userId);
-      if (!target) {
-        return NextResponse.json({ error: 'Participant not found.' }, { status: 404 });
+      const { userId, enrollmentId, remarks } = body;
+      const resolved = await resolveTargetForHostEvent(userId, enrollmentId);
+      if (!resolved.ok) {
+        return NextResponse.json({ error: resolved.error }, { status: resolved.status });
       }
-      if (!isInHostEvent(target)) {
-        return NextResponse.json({ error: 'Forbidden. Participant belongs to another hosted event.' }, { status: 403 });
-      }
+      const { user: target, enrollment } = resolved;
 
-      const updated = await updateUser(userId, {
-        ticketStatus: 'REVOKED',
+      const revokeUpdates = {
+        ticketStatus: 'REVOKED' as const,
         ticketRemarks:
           typeof remarks === 'string' && remarks.trim()
             ? remarks.trim()
             : 'Ticket request was declined or revoked by the event host.',
-      });
+      };
+
+      if (enrollment) {
+        const updatedEnr = await updateEventEnrollment(enrollment.id, revokeUpdates);
+        let syncedUser = target;
+        if (isInHostEvent(target)) {
+          syncedUser = (await updateUser(userId, revokeUpdates)) || target;
+        }
+        return NextResponse.json({
+          message: `Event ticket declined/revoked for ${target.name}.`,
+          user: updatedEnr ? toPublicUser(projectUserWithEnrollment(syncedUser, updatedEnr)) : null,
+        });
+      }
+
+      const updated = await updateUser(userId, revokeUpdates);
 
       return NextResponse.json({
         message: `Event ticket declined/revoked for ${target.name}.`,

@@ -1,6 +1,13 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getAuthUserFromRequest, toPublicUser } from '@/lib/auth';
-import { rejectCertificate, getUserById } from '@/lib/db';
+import {
+  getEnrollmentById,
+  getEnrollmentsByUserId,
+  getUserById,
+  projectUserWithEnrollment,
+  rejectCertificate,
+  rejectEnrollmentCertificate,
+} from '@/lib/db';
 import {
   isSuperAdminUser,
   isEventHostOrCoordinator,
@@ -27,7 +34,7 @@ export async function POST(request: NextRequest) {
     }
 
     const body = await request.json();
-    const { userId, reason } = body;
+    const { userId, enrollmentId, reason } = body;
 
     if (!userId) {
       return NextResponse.json({ error: 'User ID is required.' }, { status: 400 });
@@ -39,6 +46,11 @@ export async function POST(request: NextRequest) {
     }
 
     const targetIsParticipant = (targetUser.category || 'PARTICIPANT') === 'PARTICIPANT';
+    const callerEvent = (caller.assignedEvent || caller.presentedOn || '').trim();
+    let targetEnr =
+      typeof enrollmentId === 'string' && enrollmentId.startsWith('enr_')
+        ? await getEnrollmentById(enrollmentId)
+        : undefined;
 
     if (targetIsParticipant) {
       if (isSuperAdmin) {
@@ -51,17 +63,29 @@ export async function POST(request: NextRequest) {
         );
       }
 
-      if (
-        !isHostOrCoord ||
-        !isSameEvent(
-          caller.assignedEvent || caller.presentedOn,
-          targetUser.assignedEvent || targetUser.presentedOn
-        )
-      ) {
-        return NextResponse.json(
-          { error: 'Forbidden. Participant belongs to another hosted event.' },
-          { status: 403 }
-        );
+      if (!isHostOrCoord) {
+        return NextResponse.json({ error: 'Forbidden.' }, { status: 403 });
+      }
+
+      if (typeof enrollmentId === 'string' && enrollmentId.startsWith('enr_')) {
+        if (!targetEnr || targetEnr.userId !== targetUser.id) {
+          return NextResponse.json({ error: 'Enrollment record not found.' }, { status: 404 });
+        }
+        if (!isSameEvent(callerEvent, targetEnr.eventName)) {
+          return NextResponse.json(
+            { error: 'Forbidden. Participant enrollment belongs to another hosted event.' },
+            { status: 403 }
+          );
+        }
+      } else if (!isSameEvent(callerEvent, targetUser.assignedEvent || targetUser.presentedOn)) {
+        const userEnrs = await getEnrollmentsByUserId(targetUser.id);
+        targetEnr = userEnrs.find((e) => isSameEvent(callerEvent, e.eventName));
+        if (!targetEnr) {
+          return NextResponse.json(
+            { error: 'Forbidden. Participant belongs to another hosted event.' },
+            { status: 403 }
+          );
+        }
       }
     } else if (!isSuperAdmin) {
       const targetIsProtectedHost =
@@ -71,16 +95,25 @@ export async function POST(request: NextRequest) {
         targetUser.category === 'EVENT_COORDINATOR';
       if (
         targetIsProtectedHost ||
-        !isSameEvent(
-          caller.assignedEvent || caller.presentedOn,
-          targetUser.assignedEvent || targetUser.presentedOn
-        )
+        !isSameEvent(callerEvent, targetUser.assignedEvent || targetUser.presentedOn)
       ) {
         return NextResponse.json(
           { error: 'Forbidden. You can only manage stakeholders within your own hosted event.' },
           { status: 403 }
         );
       }
+    }
+
+    if (targetEnr) {
+      const updatedEnr = await rejectEnrollmentCertificate(targetEnr.id, reason);
+      if (!updatedEnr) {
+        return NextResponse.json({ error: 'Failed to update certificate status.' }, { status: 500 });
+      }
+      const refreshedParent = (await getUserById(userId)) || targetUser;
+      return NextResponse.json({
+        message: `Certificate request rejected for ${targetUser.name}.`,
+        user: toPublicUser(projectUserWithEnrollment(refreshedParent, updatedEnr)),
+      });
     }
 
     const updatedUser = await rejectCertificate(userId, reason);

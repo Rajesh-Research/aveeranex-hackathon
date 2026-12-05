@@ -1,6 +1,14 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getAuthUserFromRequest, toPublicUser } from '@/lib/auth';
-import { requestCertificate } from '@/lib/db';
+import {
+  buildEffectiveEnrollmentsForUser,
+  getEnrollmentById,
+  getEnrollmentsByUserId,
+  getUserById,
+  requestCertificate,
+  updateEventEnrollment,
+} from '@/lib/db';
+import { isSameEvent } from '@/lib/eventStatus';
 
 export const dynamic = 'force-dynamic';
 
@@ -11,9 +19,64 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: 'Unauthorized. Please log in.' }, { status: 401 });
     }
 
+    let enrollmentId = '';
+    try {
+      const body = await request.json();
+      if (body && typeof body.enrollmentId === 'string') {
+        enrollmentId = body.enrollmentId.trim();
+      }
+    } catch {
+      // Optional JSON body
+    }
+
+    const isParticipant = (user.category || 'PARTICIPANT') === 'PARTICIPANT';
+    const responseMsg = isParticipant
+      ? 'Certificate generation request submitted for Event Host Admin / Event Coordinator approval.'
+      : 'Certificate generation request submitted for administrative approval.';
+
+    if (enrollmentId.startsWith('enr_')) {
+      const enr = await getEnrollmentById(enrollmentId);
+      if (!enr) {
+        return NextResponse.json({ error: 'Enrollment record not found.' }, { status: 404 });
+      }
+      if (enr.userId !== user.id) {
+        return NextResponse.json({ error: 'Forbidden.' }, { status: 403 });
+      }
+      if (enr.certificateStatus === 'APPROVED') {
+        const rows = await getEnrollmentsByUserId(user.id);
+        return NextResponse.json({
+          message: 'Certificate is already approved!',
+          user: toPublicUser(user),
+          enrollment: enr,
+          enrollments: buildEffectiveEnrollmentsForUser(user, rows),
+        });
+      }
+
+      const updatedEnr = await updateEventEnrollment(enr.id, {
+        certificateStatus: 'PENDING_APPROVAL',
+      });
+      if (isSameEvent(user.assignedEvent || user.presentedOn, enr.eventName)) {
+        await requestCertificate(user.id);
+      }
+
+      const refreshedUser = (await getUserById(user.id)) || user;
+      const rows = await getEnrollmentsByUserId(user.id);
+      return NextResponse.json({
+        message: responseMsg,
+        user: toPublicUser(refreshedUser),
+        enrollment: updatedEnr,
+        enrollments: buildEffectiveEnrollmentsForUser(refreshedUser, rows),
+      });
+    }
+
     if (user.certificateStatus === 'APPROVED') {
+      const rows = await getEnrollmentsByUserId(user.id);
       return NextResponse.json(
-        { message: 'Certificate is already approved!', user: toPublicUser(user) },
+        {
+          message: 'Certificate is already approved!',
+          user: toPublicUser(user),
+          enrollments: buildEffectiveEnrollmentsForUser(user, rows),
+        },
         { status: 200 }
       );
     }
@@ -23,13 +86,11 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: 'User not found.' }, { status: 404 });
     }
 
-    const isParticipant = (updatedUser.category || 'PARTICIPANT') === 'PARTICIPANT';
-
+    const rows = await getEnrollmentsByUserId(user.id);
     return NextResponse.json({
-      message: isParticipant
-        ? 'Certificate generation request submitted for Event Host Admin / Event Coordinator approval.'
-        : 'Certificate generation request submitted for administrative approval.',
+      message: responseMsg,
       user: toPublicUser(updatedUser),
+      enrollments: buildEffectiveEnrollmentsForUser(updatedUser, rows),
     });
   } catch (error: any) {
     console.error('Certificate request error:', error);

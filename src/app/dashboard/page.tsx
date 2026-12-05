@@ -34,6 +34,7 @@ import {
 } from 'lucide-react';
 import {
   PublicParticipantInfo,
+  EventEnrollment,
   UserCategory,
   AwardLevel,
   EVENT_TYPES,
@@ -47,11 +48,14 @@ import {
   isEventDatePassed,
   formatCalendarDateRange,
   isSuperAdminUser,
+  isSameEvent,
+  normalizeEventName,
 } from '@/lib/eventStatus';
 import CertificateCanvas, { CertificateTemplateConfig } from '@/components/CertificateCanvas';
 import SocialShareCard from '@/components/SocialShareCard';
 import EventSubplatformWorkspace from '@/components/EventSubplatformWorkspace';
 import EventTicketCanvas from '@/components/EventTicketCanvas';
+import EditProfileModal from '@/components/EditProfileModal';
 
 const ONGOING_EVENTS = [
   "AVEERANEX INNOVATE - NOV'26",
@@ -101,6 +105,19 @@ export default function DashboardPage() {
   const [savingEvent, setSavingEvent] = useState(false);
   const [eventMsg, setEventMsg] = useState<string | null>(null);
   const [hostTicketConfig, setHostTicketConfig] = useState<TicketConfigData | undefined>(undefined);
+  const [hostTicketConfigsByEvent, setHostTicketConfigsByEvent] = useState<Record<string, string>>({});
+
+  // Multi-event enrollments & self-service profile edit modal
+  const [enrollments, setEnrollments] = useState<EventEnrollment[]>([]);
+  const [activeEnrollmentId, setActiveEnrollmentId] = useState<string | null>(null);
+  const [showEditProfileModal, setShowEditProfileModal] = useState(false);
+  const [enrollingEventName, setEnrollingEventName] = useState<string | null>(null);
+  const [enrollTeamInput, setEnrollTeamInput] = useState('');
+  const [enrollTopicInput, setEnrollTopicInput] = useState('');
+  const [enrollMsg, setEnrollMsg] = useState<string | null>(null);
+  const [showManualEnrollForm, setShowManualEnrollForm] = useState(false);
+  const [manualEventType, setManualEventType] = useState<EventType>('Event');
+  const [manualEventName, setManualEventName] = useState('');
 
   // Super Admin Preview Mode
   const [previewCategory, setPreviewCategory] = useState<UserCategory | null>(null);
@@ -176,24 +193,45 @@ export default function DashboardPage() {
       const data = await meRes.json();
       setUser(data.user);
 
+      const fetchedEnrollments: EventEnrollment[] = Array.isArray(data.enrollments)
+        ? data.enrollments
+        : [];
+      setEnrollments(fetchedEnrollments);
+      const primaryEnr = fetchedEnrollments[0] || null;
+      setActiveEnrollmentId((prev) =>
+        prev && fetchedEnrollments.some((e) => e.id === prev) ? prev : primaryEnr?.id || null
+      );
+
+      if (data.hostTicketConfigsByEvent && typeof data.hostTicketConfigsByEvent === 'object') {
+        setHostTicketConfigsByEvent(data.hostTicketConfigsByEvent);
+      } else {
+        setHostTicketConfigsByEvent({});
+      }
+
       let parsedUserTicketCfg: TicketConfigData = {};
-      if (data.user.ticketConfig) {
+      const activeTicketCfgRaw = primaryEnr?.ticketConfig || data.user.ticketConfig;
+      if (activeTicketCfgRaw) {
         try {
-          const parsedU = JSON.parse(data.user.ticketConfig);
+          const parsedU = JSON.parse(activeTicketCfgRaw);
           if (parsedU && typeof parsedU === 'object') parsedUserTicketCfg = parsedU;
         } catch {}
       }
 
-      if (data.hostTicketConfig || data.user.ticketConfig) {
+      if (data.hostTicketConfig || activeTicketCfgRaw) {
         try {
-          const parsedCfg = JSON.parse(data.hostTicketConfig || data.user.ticketConfig);
+          const parsedCfg = JSON.parse(data.hostTicketConfig || activeTicketCfgRaw);
           if (parsedCfg && typeof parsedCfg === 'object') {
             setHostTicketConfig(parsedCfg);
           }
         } catch {}
       }
 
-      const participantEvent = (data.user.assignedEvent || data.user.presentedOn || '').trim();
+      const participantEvent = (
+        primaryEnr?.eventName ||
+        data.user.assignedEvent ||
+        data.user.presentedOn ||
+        ''
+      ).trim();
       if (participantEvent) {
         const existsInNames = loadedNames.some(
           (n) => n.trim().toLowerCase() === participantEvent.toLowerCase()
@@ -234,10 +272,16 @@ export default function DashboardPage() {
       setTicketEventName(defaultEventName);
       setUseCustomTicketEvent(false);
       setTicketEventType(
-        inferEventType(data.user.eventType || parsedUserTicketCfg.eventType, defaultEventName)
+        inferEventType(
+          primaryEnr?.eventType || data.user.eventType || parsedUserTicketCfg.eventType,
+          defaultEventName
+        )
       );
       setTicketAttendanceMode(
-        data.user.ticketAttendanceMode || parsedUserTicketCfg.attendanceMode || 'OFFLINE'
+        primaryEnr?.ticketAttendanceMode ||
+          data.user.ticketAttendanceMode ||
+          parsedUserTicketCfg.attendanceMode ||
+          'OFFLINE'
       );
       if (parsedUserTicketCfg.requestedStartDate) {
         setTicketStartDate(parsedUserTicketCfg.requestedStartDate);
@@ -245,8 +289,21 @@ export default function DashboardPage() {
       if (parsedUserTicketCfg.requestedEndDate) {
         setTicketEndDate(parsedUserTicketCfg.requestedEndDate);
       }
-      setTicketTeamName(data.user.teamName || '');
+      setTicketTeamName(primaryEnr?.teamName || data.user.teamName || '');
       setTicketContact(data.user.contact || '');
+
+      const eventHostCfgRaw =
+        data.hostTicketConfigsByEvent &&
+        defaultEventName &&
+        data.hostTicketConfigsByEvent[normalizeEventName(defaultEventName)];
+      if (eventHostCfgRaw) {
+        try {
+          const parsedEvtCfg = JSON.parse(eventHostCfgRaw);
+          if (parsedEvtCfg && typeof parsedEvtCfg === 'object') {
+            setHostTicketConfig(parsedEvtCfg);
+          }
+        } catch {}
+      }
 
       if (data.user.assignedEvent) {
         setEventName(data.user.assignedEvent);
@@ -276,8 +333,14 @@ export default function DashboardPage() {
     setActionMessage(null);
 
     try {
+      const targetEnrollmentId =
+        activeEnrollmentId && activeEnrollmentId.startsWith('enr_')
+          ? activeEnrollmentId
+          : undefined;
       const res = await fetch('/api/certificate/request', {
         method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(targetEnrollmentId ? { enrollmentId: targetEnrollmentId } : {}),
       });
       const data = await res.json();
 
@@ -286,6 +349,9 @@ export default function DashboardPage() {
       }
 
       setUser(data.user);
+      if (Array.isArray(data.enrollments)) {
+        setEnrollments(data.enrollments);
+      }
       setActionMessage(
         data.message ||
           (category === 'PARTICIPANT'
@@ -326,19 +392,24 @@ export default function DashboardPage() {
       return;
     }
 
-    if (isSuperAdmin && previewCategory === 'PARTICIPANT') {
+    if (isSuperAdmin && previewCategory) {
       setTicketActionSuccess(
-        'Preview mode active: in live participant sessions this submits your Entry Ticket request for Event Host Admin approval.'
+        'Preview mode active: in live sessions this submits your Entry Ticket request for Event Host Admin approval.'
       );
       return;
     }
 
     setRequestingTicket(true);
     try {
+      const targetEnrollmentId =
+        activeEnrollmentId && activeEnrollmentId.startsWith('enr_')
+          ? activeEnrollmentId
+          : undefined;
       const res = await fetch('/api/ticket/request', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
+          ...(targetEnrollmentId ? { enrollmentId: targetEnrollmentId } : {}),
           eventType: ticketEventType,
           assignedEvent: ticketEventName.trim(),
           attendanceMode: ticketAttendanceMode,
@@ -354,7 +425,13 @@ export default function DashboardPage() {
       }
 
       setUser(data.user);
-      setSelectedEvent(data.user.assignedEvent || ticketEventName.trim());
+      if (Array.isArray(data.enrollments)) {
+        setEnrollments(data.enrollments);
+      }
+      if (data.enrollment?.id) {
+        setActiveEnrollmentId(data.enrollment.id);
+      }
+      setSelectedEvent(data.enrollment?.eventName || data.user.assignedEvent || ticketEventName.trim());
       setEditingTicketRequest(false);
       setTicketActionSuccess(
         data.message || 'Entry ticket request submitted for Event Host Admin approval!'
@@ -390,7 +467,11 @@ export default function DashboardPage() {
 
   const handleProjectSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!submissionFile && !user?.submissionFileName) {
+    const currentSubmissionEnr = enrollments.find((item) => item.id === activeEnrollmentId);
+    const existingSubmissionName = currentSubmissionEnr
+      ? currentSubmissionEnr.submissionFileName
+      : user?.submissionFileName;
+    if (!submissionFile && !existingSubmissionName) {
       setUploadError('Please select a PDF or PPT presentation file (max 10 MB) to upload.');
       return;
     }
@@ -403,6 +484,9 @@ export default function DashboardPage() {
       const formData = new FormData();
       if (submissionFile) {
         formData.append('file', submissionFile);
+      }
+      if (activeEnrollmentId && activeEnrollmentId.startsWith('enr_')) {
+        formData.append('enrollmentId', activeEnrollmentId);
       }
       formData.append('assignedEvent', selectedEvent);
       formData.append('round', selectedRound);
@@ -420,6 +504,12 @@ export default function DashboardPage() {
       }
 
       setUser(data.user);
+      if (Array.isArray(data.enrollments)) {
+        setEnrollments(data.enrollments);
+      }
+      if (data.enrollment?.id) {
+        setActiveEnrollmentId(data.enrollment.id);
+      }
       setUploadSuccess('Your project presentation was submitted successfully! Event host admins have been notified for evaluation.');
       confetti({
         particleCount: 60,
@@ -467,6 +557,117 @@ export default function DashboardPage() {
     }
   };
 
+  const syncFormFieldsFromEnrollment = (
+    enr: EventEnrollment | null,
+    baseUser: PublicParticipantInfo
+  ) => {
+    const targetEvent = (
+      enr?.eventName ||
+      baseUser.assignedEvent ||
+      baseUser.presentedOn ||
+      ONGOING_EVENTS[0] ||
+      ''
+    ).trim();
+    let cfg: TicketConfigData = {};
+    const rawCfg = enr?.ticketConfig || baseUser.ticketConfig;
+    if (rawCfg) {
+      try {
+        const parsed = JSON.parse(rawCfg);
+        if (parsed && typeof parsed === 'object') cfg = parsed;
+      } catch {}
+    }
+    setSelectedEvent(targetEvent);
+    setTicketEventName(targetEvent);
+    setUseCustomTicketEvent(false);
+    setTicketEventType(
+      inferEventType(enr?.eventType || cfg.eventType || baseUser.eventType, targetEvent)
+    );
+    setTicketAttendanceMode(
+      enr?.ticketAttendanceMode || baseUser.ticketAttendanceMode || cfg.attendanceMode || 'OFFLINE'
+    );
+    setTicketStartDate(cfg.requestedStartDate || '');
+    setTicketEndDate(cfg.requestedEndDate || '');
+    setTicketTeamName(enr?.teamName ?? baseUser.teamName ?? '');
+    setTicketContact(baseUser.contact || '');
+    setUploadError(null);
+    setUploadSuccess(null);
+    setSubmissionFile(null);
+
+    const matchedHostCfg = targetEvent
+      ? hostTicketConfigsByEvent[normalizeEventName(targetEvent)]
+      : undefined;
+    if (matchedHostCfg) {
+      try {
+        const parsedHost = JSON.parse(matchedHostCfg);
+        if (parsedHost && typeof parsedHost === 'object') {
+          setHostTicketConfig(parsedHost);
+        }
+      } catch {}
+    }
+  };
+
+  const selectEnrollment = (enr: EventEnrollment) => {
+    setActiveEnrollmentId(enr.id);
+    if (user) {
+      syncFormFieldsFromEnrollment(enr, user);
+    }
+  };
+
+  const handleApplyToEvent = async (evName: string, evType?: string) => {
+    const cleanName = evName.trim();
+    if (!cleanName || !user) return;
+    if (
+      typeof window !== 'undefined' &&
+      new URLSearchParams(window.location.search).get('preview')
+    ) {
+      setEnrollMsg(
+        'Preview mode: In a live participant account, this adds the event to your Enrolled Events hub.'
+      );
+      return;
+    }
+
+    setEnrollingEventName(cleanName);
+    setEnrollMsg(null);
+    try {
+      const res = await fetch('/api/enrollments', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          eventName: cleanName,
+          eventType: evType || inferEventType(undefined, cleanName),
+          teamName: enrollTeamInput.trim() || user.teamName || '',
+          topicTitle: enrollTopicInput.trim() || '',
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.error || 'Failed to apply to event.');
+      }
+
+      const updatedUser: PublicParticipantInfo = data.user || user;
+      setUser(updatedUser);
+      const nextEnrollments: EventEnrollment[] = Array.isArray(data.enrollments)
+        ? data.enrollments
+        : enrollments;
+      setEnrollments(nextEnrollments);
+      const createdEnr: EventEnrollment | null =
+        data.enrollment ||
+        nextEnrollments.find((item) => isSameEvent(item.eventName, cleanName)) ||
+        null;
+      if (createdEnr) {
+        setActiveEnrollmentId(createdEnr.id);
+        syncFormFieldsFromEnrollment(createdEnr, updatedUser);
+      }
+      setManualEventName('');
+      setShowManualEnrollForm(false);
+      setEnrollMsg(data.message || `Successfully applied to "${cleanName}"!`);
+    } catch (err: any) {
+      setEnrollMsg(err.message || 'Unable to apply for this event.');
+    } finally {
+      setEnrollingEventName(null);
+    }
+  };
+
   if (loading) {
     return (
       <div className="min-h-[70vh] flex flex-col items-center justify-center">
@@ -496,6 +697,19 @@ export default function DashboardPage() {
         presentedOn: "AVEERANEX INNOVATE - NOV'26",
         certificateStatus: 'APPROVED',
         certificateId: 'AVX-MJ-2026-8821',
+        ticketId: 'AVX-TKT-2026-MJ01',
+        ticketStatus: 'ISSUED',
+        ticketIssuedAt: '2026-11-01T10:00:00.000Z',
+        ticketAttendanceMode: 'OFFLINE',
+        ticketConfig: JSON.stringify({
+          eventType: 'Hackathon',
+          passType: 'MENTOR / JURY PASS',
+          attendanceMode: 'OFFLINE',
+          requestedStartDate: '2026-11-14',
+          requestedEndDate: '2026-11-16',
+          venueName: 'Aveeranex Innovation Hub, Hyderabad',
+          reportingTime: '09:00 AM IST',
+        }),
         teamName: undefined,
       };
     }
@@ -510,6 +724,19 @@ export default function DashboardPage() {
         presentedOn: "AVEERANEX INNOVATE - NOV'26",
         certificateStatus: 'APPROVED',
         certificateId: 'AVX-TC-2026-4410',
+        ticketId: 'AVX-TKT-2026-TC01',
+        ticketStatus: 'ISSUED',
+        ticketIssuedAt: '2026-11-01T10:00:00.000Z',
+        ticketAttendanceMode: 'OFFLINE',
+        ticketConfig: JSON.stringify({
+          eventType: 'Hackathon',
+          passType: 'TECHNICAL COORDINATOR PASS',
+          attendanceMode: 'OFFLINE',
+          requestedStartDate: '2026-11-14',
+          requestedEndDate: '2026-11-16',
+          venueName: 'Aveeranex Innovation Hub, Hyderabad',
+          reportingTime: '08:30 AM IST',
+        }),
         teamName: undefined,
       };
     }
@@ -606,14 +833,166 @@ export default function DashboardPage() {
     ? formatCalendarDateRange(ticketStartDate, ticketEndDate || ticketStartDate)
     : null;
 
+  const previewParticipantEnrollments: EventEnrollment[] =
+    previewCategory === 'PARTICIPANT'
+      ? [
+          {
+            id: 'mock-enr-1',
+            userId: activeUser.id,
+            eventName: "AVEERANEX INNOVATE - NOV'26",
+            eventType: 'Hackathon',
+            teamName: activeUser.teamName || 'Neural Ninjas',
+            topicTitle: activeUser.topicTitle || 'Autonomous Cloud Security Mesh',
+            topicDomain: activeUser.topicDomain || 'AI & Cybersecurity',
+            ticketId: 'AVX-TKT-2026-001',
+            ticketStatus: 'ISSUED',
+            ticketIssuedAt: '2026-11-01T10:00:00.000Z',
+            ticketPassType: 'PARTICIPANT PASS',
+            ticketVenue: 'Aveeranex Innovation Hub, Hyderabad',
+            ticketEventDate: '14 Nov 2026 - 16 Nov 2026',
+            ticketGate: 'Gate A • Main Entry',
+            ticketTheme: 'riseup',
+            ticketAttendanceMode: 'OFFLINE',
+            ticketConfig: JSON.stringify({
+              eventType: 'Hackathon',
+              attendanceMode: 'OFFLINE',
+              requestedStartDate: '2026-11-14',
+              requestedEndDate: '2026-11-16',
+            }),
+            submissionFileName: 'neural_ninjas_architecture.pdf',
+            submissionFileSize: '3.4 MB',
+            submissionFileType: 'PDF',
+            submissionRound: 'Round 1: Abstract & PPT',
+            submissionGithubUrl: 'https://github.com/aveeranex/neural-ninjas-demo',
+            submissionStatus: 'FINALIST',
+            submissionFeedback:
+              'Strong architecture, clear real-time telemetry, and solid live demo.',
+            submittedAt: '2026-11-12T14:30:00.000Z',
+            scoreInnovation: 24,
+            scoreTechnical: 24,
+            scorePresentation: 23,
+            scoreImpact: 23,
+            leaderboardScore: 94,
+            leaderboardRank: 1,
+            isFinalist: true,
+            certificateId: 'AVX-2026-NOV-1001',
+            certificateStatus: 'APPROVED',
+            awardLevel: 'WINNER_1ST',
+            createdAt: '2026-10-20T09:00:00.000Z',
+            updatedAt: '2026-11-16T18:00:00.000Z',
+          },
+          {
+            id: 'mock-enr-2',
+            userId: activeUser.id,
+            eventName: "FUTURE TECH SUMMIT'26",
+            eventType: 'Summit',
+            teamName: activeUser.teamName || 'Individual Attendee',
+            topicTitle: 'AI Infrastructure Keynote Track',
+            ticketId: 'AVX-TKT-2026-002',
+            ticketStatus: 'PENDING_APPROVAL',
+            ticketPassType: 'PARTICIPANT PASS',
+            ticketEventDate: '18 Dec 2026 - 19 Dec 2026',
+            ticketAttendanceMode: 'ONLINE',
+            ticketConfig: JSON.stringify({
+              eventType: 'Summit',
+              attendanceMode: 'ONLINE',
+              requestedStartDate: '2026-12-18',
+              requestedEndDate: '2026-12-19',
+            }),
+            certificateStatus: 'NOT_REQUESTED',
+            createdAt: '2026-11-05T11:00:00.000Z',
+            updatedAt: '2026-11-05T11:00:00.000Z',
+          },
+        ]
+      : [];
+
+  const effectiveEnrollments: EventEnrollment[] =
+    category === 'PARTICIPANT'
+      ? previewCategory === 'PARTICIPANT'
+        ? previewParticipantEnrollments
+        : enrollments
+      : [];
+
+  const activeEnrollment: EventEnrollment | null =
+    category === 'PARTICIPANT'
+      ? effectiveEnrollments.find((e) => e.id === activeEnrollmentId) ||
+        effectiveEnrollments[0] ||
+        null
+      : null;
+
+  const effectiveRecord: PublicParticipantInfo = activeEnrollment
+    ? {
+        ...activeUser,
+        enrollmentId: activeEnrollment.id,
+        assignedEvent: activeEnrollment.eventName,
+        presentedOn: activeEnrollment.eventName,
+        eventType: activeEnrollment.eventType,
+        teamName: activeEnrollment.teamName || activeUser.teamName,
+        topicTitle: activeEnrollment.topicTitle || activeUser.topicTitle,
+        topicDomain: activeEnrollment.topicDomain || activeUser.topicDomain,
+        contact: activeEnrollment.contact || activeUser.contact,
+        ticketId: activeEnrollment.ticketId,
+        ticketStatus: activeEnrollment.ticketStatus || 'NOT_ISSUED',
+        ticketIssuedAt: activeEnrollment.ticketIssuedAt,
+        ticketIssuedBy: activeEnrollment.ticketIssuedBy,
+        ticketPassType: activeEnrollment.ticketPassType,
+        ticketVenue: activeEnrollment.ticketVenue,
+        ticketEventDate: activeEnrollment.ticketEventDate,
+        ticketGate: activeEnrollment.ticketGate,
+        ticketTheme: activeEnrollment.ticketTheme,
+        ticketConfig: activeEnrollment.ticketConfig,
+        ticketAttendanceMode: activeEnrollment.ticketAttendanceMode,
+        ticketRemarks: activeEnrollment.ticketRemarks,
+        submissionFileUrl: activeEnrollment.submissionFileUrl,
+        submissionFileName: activeEnrollment.submissionFileName,
+        submissionFileSize: activeEnrollment.submissionFileSize,
+        submissionFileType: activeEnrollment.submissionFileType,
+        submissionGithubUrl: activeEnrollment.submissionGithubUrl,
+        submissionNotes: activeEnrollment.submissionNotes,
+        submissionRound: activeEnrollment.submissionRound,
+        submissionStatus: activeEnrollment.submissionStatus,
+        submissionFeedback: activeEnrollment.submissionFeedback,
+        submittedAt: activeEnrollment.submittedAt,
+        scoreInnovation: activeEnrollment.scoreInnovation,
+        scoreTechnical: activeEnrollment.scoreTechnical,
+        scorePresentation: activeEnrollment.scorePresentation,
+        scoreImpact: activeEnrollment.scoreImpact,
+        leaderboardScore: activeEnrollment.leaderboardScore,
+        leaderboardRank: activeEnrollment.leaderboardRank,
+        isFinalist: activeEnrollment.isFinalist,
+        certificateId: activeEnrollment.certificateId,
+        participationCertificateId: activeEnrollment.participationCertificateId,
+        certificateStatus: activeEnrollment.certificateStatus || 'NOT_REQUESTED',
+        certificateApprovedAt: activeEnrollment.certificateApprovedAt,
+        awardLevel: activeEnrollment.awardLevel,
+        awardOrientation: activeEnrollment.awardOrientation,
+        runnerTheme: activeEnrollment.runnerTheme,
+        rejectionReason: activeEnrollment.rejectionReason,
+      }
+    : activeUser;
+
+  const resolvedHostTicketConfig: TicketConfigData | undefined = (() => {
+    const targetEv = (effectiveRecord.assignedEvent || effectiveRecord.presentedOn || '').trim();
+    const rawFromMap = targetEv ? hostTicketConfigsByEvent[normalizeEventName(targetEv)] : undefined;
+    if (rawFromMap) {
+      try {
+        const parsed = JSON.parse(rawFromMap);
+        if (parsed && typeof parsed === 'object') return parsed;
+      } catch {}
+    }
+    return hostTicketConfig;
+  })();
+
   const isTicketApproved = Boolean(
-    activeUser.ticketId &&
-      (activeUser.ticketStatus === 'ISSUED' || activeUser.ticketStatus === 'CHECKED_IN')
+    effectiveRecord.ticketId &&
+      (effectiveRecord.ticketStatus === 'ISSUED' || effectiveRecord.ticketStatus === 'CHECKED_IN')
   );
-  const isTicketPending = activeUser.ticketStatus === 'PENDING_APPROVAL';
-  const isTicketRevoked = activeUser.ticketStatus === 'REVOKED';
+  const isTicketPending = effectiveRecord.ticketStatus === 'PENDING_APPROVAL';
+  const isTicketRevoked = effectiveRecord.ticketStatus === 'REVOKED';
   const hasSubmission = Boolean(
-    activeUser.submissionFileName || activeUser.submissionGithubUrl || activeUser.submittedAt
+    effectiveRecord.submissionFileName ||
+      effectiveRecord.submissionGithubUrl ||
+      effectiveRecord.submittedAt
   );
 
   return (
@@ -718,7 +1097,9 @@ export default function DashboardPage() {
         <div className="space-y-2 relative z-10">
           <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-aveeranex-teal/20 border border-aveeranex-teal/40 text-aveeranex-cyan text-xs font-semibold uppercase tracking-wider">
             <Sparkles className="w-3.5 h-3.5" />
-            {category === 'MENTOR_JURY'
+            {isSuperAdmin && !previewCategory
+              ? 'SUPER ADMIN GOVERNANCE ACCOUNT'
+              : category === 'MENTOR_JURY'
               ? 'DISTINGUISHED MENTOR / JURY PORTAL'
               : category === 'TECHNICAL_COORDINATOR'
               ? 'TECHNICAL COORDINATOR PORTAL'
@@ -734,32 +1115,50 @@ export default function DashboardPage() {
           <p className="text-slate-400 text-sm max-w-xl">
             {category === 'PARTICIPANT' ? (
               <>
-                {activeUser.teamName ? (
+                {effectiveRecord.teamName ? (
                   <>
-                    Team <span className="text-white font-semibold">{activeUser.teamName}</span> &bull;{' '}
+                    Team <span className="text-white font-semibold">{effectiveRecord.teamName}</span> &bull;{' '}
                   </>
                 ) : null}
-                {activeUser.college || activeUser.organization}
+                {activeUser.college || activeUser.organization || 'Registered Participant'}
               </>
             ) : (
               <>
-                <span className="text-white font-semibold">{activeUser.designation || activeUser.technicalResponsibility || activeUser.committeeRole || 'Stakeholder'}</span> &bull; {activeUser.organization || activeUser.college}
+                <span className="text-white font-semibold">
+                  {activeUser.designation || activeUser.technicalResponsibility || activeUser.committeeRole || 'Stakeholder'}
+                </span>{' '}
+                &bull; {activeUser.organization || activeUser.college}
               </>
             )}
           </p>
         </div>
 
-        {/* Certificate Status Badge */}
-        <div className="flex flex-col items-start md:items-end gap-2 relative z-10">
-          <div className="text-xs text-slate-400 font-mono">CERTIFICATE STATUS</div>
-          {activeUser.certificateStatus === 'APPROVED' && (
+        {/* Certificate Status Badge & Edit Details Action */}
+        <div className="flex flex-col items-start md:items-end gap-2.5 relative z-10">
+          {!previewCategory && (
+            <button
+              type="button"
+              onClick={() => setShowEditProfileModal(true)}
+              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-slate-800/90 hover:bg-slate-700 border border-slate-600/80 text-slate-200 hover:text-white text-xs font-semibold transition-all shadow"
+            >
+              <Edit3 className="w-3.5 h-3.5 text-aveeranex-cyan" />
+              <span>Edit My Details</span>
+            </button>
+          )}
+
+          <div className="text-xs text-slate-400 font-mono">
+            {category === 'PARTICIPANT' && activeEnrollment
+              ? `CERTIFICATE STATUS • ${activeEnrollment.eventName}`
+              : 'CERTIFICATE STATUS'}
+          </div>
+          {effectiveRecord.certificateStatus === 'APPROVED' && (
             <div className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-emerald-500/10 border border-emerald-500/40 text-emerald-400 font-bold text-sm">
               <CheckCircle2 className="w-4 h-4" />
               <span>Approved &amp; Issued</span>
             </div>
           )}
 
-          {activeUser.certificateStatus === 'PENDING_APPROVAL' && (
+          {effectiveRecord.certificateStatus === 'PENDING_APPROVAL' && (
             <div className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-amber-500/10 border border-amber-500/40 text-amber-400 font-bold text-sm animate-pulse">
               <Clock className="w-4 h-4" />
               <span>
@@ -770,14 +1169,14 @@ export default function DashboardPage() {
             </div>
           )}
 
-          {activeUser.certificateStatus === 'NOT_REQUESTED' && (
+          {effectiveRecord.certificateStatus === 'NOT_REQUESTED' && (
             <div className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-slate-800 border border-slate-700 text-slate-300 font-bold text-sm">
               <Send className="w-4 h-4 text-cyan-400" />
               <span>Ready to Generate</span>
             </div>
           )}
 
-          {activeUser.certificateStatus === 'REJECTED' && (
+          {effectiveRecord.certificateStatus === 'REJECTED' && (
             <div className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-rose-500/10 border border-rose-500/40 text-rose-400 font-bold text-sm">
               <AlertCircle className="w-4 h-4" />
               <span>Verification Unsuccessful</span>
@@ -786,8 +1185,276 @@ export default function DashboardPage() {
         </div>
       </div>
 
-      {/* PARTICIPANT 3-BLOCK QUICK NAVIGATION STRIP */}
+      {/* PARTICIPANT APPROVED EVENTS HUB & MULTI-EVENT APPLICATION SWITCHER */}
       {category === 'PARTICIPANT' && (
+        <section className="bg-gradient-to-b from-slate-900/95 to-slate-950 border border-cyan-500/35 rounded-3xl p-6 sm:p-8 shadow-2xl space-y-6">
+          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 border-b border-slate-800 pb-5">
+            <div className="space-y-1">
+              <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-cyan-950/70 border border-cyan-500/40 text-cyan-300 text-xs font-mono font-semibold uppercase">
+                <Sparkles className="w-3.5 h-3.5 text-aveeranex-cyan" />
+                MULTI-EVENT REGISTRATION HUB
+              </div>
+              <h2 className="text-xl sm:text-2xl font-bold text-white">
+                Approved Events &mdash; Apply to One or Multiple Events
+              </h2>
+              <p className="text-slate-400 text-xs sm:text-sm">
+                Apply to any approved Hackathon, Summit, Conference, or Workshop below. Each enrolled event unlocks its own Entry Ticket request, Project Evaluation submission, and Certificate Generation workflow.
+              </p>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setShowManualEnrollForm((prev) => !prev)}
+              className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-cyan-300 text-xs font-bold transition-all shrink-0 self-start lg:self-auto"
+            >
+              {showManualEnrollForm ? 'Close Unlisted Event Form' : '+ Apply to Another / Unlisted Event'}
+            </button>
+          </div>
+
+          {enrollMsg && (
+            <div className="p-3.5 rounded-xl bg-cyan-950/50 border border-cyan-500/40 text-cyan-200 text-xs flex items-center justify-between gap-3">
+              <span>{enrollMsg}</span>
+              <button
+                type="button"
+                onClick={() => setEnrollMsg(null)}
+                className="text-slate-400 hover:text-white font-bold shrink-0"
+              >
+                Dismiss
+              </button>
+            </div>
+          )}
+
+          {/* Optional Team Name & Topic before applying */}
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3 p-4 rounded-2xl bg-slate-950/70 border border-slate-800">
+            <div>
+              <label className="block text-[11px] font-semibold text-slate-300 mb-1">
+                Team Name for Next Application <span className="text-slate-500">(Optional)</span>
+              </label>
+              <input
+                type="text"
+                value={enrollTeamInput}
+                onChange={(e) => setEnrollTeamInput(e.target.value)}
+                placeholder={user?.teamName || 'e.g. Individual Attendee or Team Alpha'}
+                className="w-full px-3.5 py-2 rounded-xl bg-slate-900 border border-slate-700 text-white text-xs outline-none focus:border-aveeranex-cyan"
+              />
+            </div>
+            <div>
+              <label className="block text-[11px] font-semibold text-slate-300 mb-1">
+                Project / Track Title <span className="text-slate-500">(Optional)</span>
+              </label>
+              <input
+                type="text"
+                value={enrollTopicInput}
+                onChange={(e) => setEnrollTopicInput(e.target.value)}
+                placeholder="e.g. AI Agents for Cloud Resilience"
+                className="w-full px-3.5 py-2 rounded-xl bg-slate-900 border border-slate-700 text-white text-xs outline-none focus:border-aveeranex-cyan"
+              />
+            </div>
+          </div>
+
+          {showManualEnrollForm && (
+            <div className="p-4 rounded-2xl bg-slate-900/90 border border-orange-500/40 space-y-3">
+              <div className="text-xs font-bold text-orange-300 uppercase font-mono">
+                Apply to Unlisted / Custom Event
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <select
+                  value={manualEventType}
+                  onChange={(e) => setManualEventType(e.target.value as EventType)}
+                  className="px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-white text-xs outline-none focus:border-orange-400"
+                >
+                  {EVENT_TYPES.map((et) => (
+                    <option key={et} value={et}>
+                      {et}
+                    </option>
+                  ))}
+                </select>
+                <input
+                  type="text"
+                  value={manualEventName}
+                  onChange={(e) => setManualEventName(e.target.value)}
+                  placeholder="Enter exact Event / Summit / Conference name..."
+                  className="sm:col-span-2 px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-white text-xs outline-none focus:border-orange-400"
+                />
+              </div>
+              <div className="flex justify-end">
+                <button
+                  type="button"
+                  disabled={!manualEventName.trim() || enrollingEventName === manualEventName.trim()}
+                  onClick={() => handleApplyToEvent(manualEventName, manualEventType)}
+                  className="px-5 py-2 rounded-xl bg-gradient-to-r from-[#FF5722] to-amber-500 text-white font-bold text-xs hover:brightness-110 disabled:opacity-50"
+                >
+                  {enrollingEventName === manualEventName.trim()
+                    ? 'Applying...'
+                    : 'Apply & Unlock Event Workspace'}
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* Approved Live Events Grid */}
+          {livePublicEvents.length > 0 ? (
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+              {livePublicEvents.map((ev) => {
+                const existingEnr = effectiveEnrollments.find((item) =>
+                  isSameEvent(item.eventName, ev.name)
+                );
+                const isSelected = existingEnr && activeEnrollment?.id === existingEnr.id;
+                const isApplying = enrollingEventName === ev.name;
+
+                return (
+                  <div
+                    key={ev.name}
+                    className={`p-4 rounded-2xl border transition-all flex flex-col justify-between gap-3 ${
+                      isSelected
+                        ? 'bg-cyan-950/35 border-aveeranex-cyan shadow-lg shadow-cyan-950/30'
+                        : existingEnr
+                        ? 'bg-emerald-950/20 border-emerald-500/40'
+                        : 'bg-slate-900/80 border-slate-800 hover:border-slate-700'
+                    }`}
+                  >
+                    <div className="space-y-1.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="px-2 py-0.5 rounded bg-cyan-500/15 border border-cyan-500/30 text-cyan-300 font-mono font-bold text-[10px] uppercase">
+                          {ev.eventType}
+                        </span>
+                        {ev.dates && (
+                          <span className="text-[10px] font-mono text-slate-400 truncate">
+                            {ev.dates}
+                          </span>
+                        )}
+                      </div>
+                      <h3 className="text-sm font-extrabold text-white leading-snug">
+                        {ev.name}
+                      </h3>
+                      {ev.organization && (
+                        <p className="text-[11px] text-slate-400 truncate">
+                          Hosted by {ev.organization}
+                        </p>
+                      )}
+                    </div>
+
+                    {existingEnr ? (
+                      <button
+                        type="button"
+                        onClick={() => selectEnrollment(existingEnr)}
+                        className={`w-full py-2 px-3 rounded-xl text-xs font-bold border transition-all ${
+                          isSelected
+                            ? 'bg-aveeranex-cyan text-slate-950 border-aveeranex-cyan'
+                            : 'bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border-emerald-500/40'
+                        }`}
+                      >
+                        {isSelected ? '✓ Active Workspace' : '✓ Enrolled — Open'}
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={isApplying}
+                        onClick={() => handleApplyToEvent(ev.name, ev.eventType)}
+                        className="w-full py-2 px-3 rounded-xl bg-gradient-to-r from-aveeranex-teal to-aveeranex-cyan hover:brightness-110 text-slate-950 font-extrabold text-xs transition-all disabled:opacity-50"
+                      >
+                        {isApplying ? 'Applying...' : '+ Apply for Event'}
+                      </button>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          ) : (
+            <div className="p-4 rounded-2xl bg-slate-950/60 border border-slate-800 text-xs text-slate-400">
+              No scheduled live events listed right now. Use &ldquo;+ Apply to Another / Unlisted Event&rdquo; above to apply directly.
+            </div>
+          )}
+
+          {/* My Enrolled Events Switcher Strip */}
+          {effectiveEnrollments.length > 0 && (
+            <div className="pt-4 border-t border-slate-800 space-y-2.5">
+              <div className="text-xs font-mono font-bold uppercase text-slate-400">
+                My Enrolled Events ({effectiveEnrollments.length}) &mdash; Select an Event to Manage Ticket, Submission &amp; Certificate
+              </div>
+              <div className="flex flex-wrap gap-2.5">
+                {effectiveEnrollments.map((enr) => {
+                  const isActive = activeEnrollment?.id === enr.id;
+                  return (
+                    <button
+                      key={enr.id}
+                      type="button"
+                      onClick={() => selectEnrollment(enr)}
+                      className={`p-3 rounded-2xl border text-left transition-all min-w-[230px] max-w-sm ${
+                        isActive
+                          ? 'bg-gradient-to-r from-cyan-950/80 to-slate-900 border-aveeranex-cyan shadow-lg'
+                          : 'bg-slate-900/70 border-slate-800 hover:border-slate-600'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[10px] font-mono font-bold text-cyan-300 uppercase">
+                          [{enr.eventType || 'Event'}]
+                        </span>
+                        {isActive && (
+                          <span className="px-2 py-0.5 rounded-full bg-aveeranex-cyan text-slate-950 font-extrabold text-[9px] uppercase">
+                            Selected
+                          </span>
+                        )}
+                      </div>
+                      <div className="text-xs font-bold text-white truncate mt-0.5">
+                        {enr.eventName}
+                      </div>
+                      <div className="flex flex-wrap gap-1.5 mt-2 text-[10px] font-mono">
+                        <span
+                          className={`px-1.5 py-0.5 rounded border ${
+                            enr.ticketStatus === 'ISSUED' || enr.ticketStatus === 'CHECKED_IN'
+                              ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
+                              : enr.ticketStatus === 'PENDING_APPROVAL'
+                              ? 'bg-amber-500/15 text-amber-300 border-amber-500/30'
+                              : 'bg-slate-800 text-slate-400 border-slate-700'
+                          }`}
+                        >
+                          Ticket: {enr.ticketStatus === 'ISSUED' || enr.ticketStatus === 'CHECKED_IN' ? 'Approved' : enr.ticketStatus === 'PENDING_APPROVAL' ? 'Pending' : 'Ready'}
+                        </span>
+                        <span
+                          className={`px-1.5 py-0.5 rounded border ${
+                            enr.submissionFileName || enr.submittedAt
+                              ? 'bg-cyan-500/15 text-cyan-300 border-cyan-500/30'
+                              : 'bg-slate-800 text-slate-400 border-slate-700'
+                          }`}
+                        >
+                          Submission: {enr.submissionFileName || enr.submittedAt ? 'Uploaded' : 'Open'}
+                        </span>
+                        <span
+                          className={`px-1.5 py-0.5 rounded border ${
+                            enr.certificateStatus === 'APPROVED'
+                              ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
+                              : enr.certificateStatus === 'PENDING_APPROVAL'
+                              ? 'bg-amber-500/15 text-amber-300 border-amber-500/30'
+                              : 'bg-slate-800 text-slate-400 border-slate-700'
+                          }`}
+                        >
+                          Cert: {enr.certificateStatus === 'APPROVED' ? 'Issued' : enr.certificateStatus === 'PENDING_APPROVAL' ? 'Pending' : 'Ready'}
+                        </span>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+        </section>
+      )}
+
+      {/* GUIDED PROMPT WHEN PARTICIPANT HAS NOT APPLIED TO ANY EVENT YET */}
+      {category === 'PARTICIPANT' && !activeEnrollment && (
+        <div className="p-8 rounded-3xl bg-slate-900/80 border-2 border-dashed border-cyan-500/40 text-center space-y-3">
+          <div className="text-lg font-extrabold text-white">
+            Select or Apply to an Approved Event Above to Get Started
+          </div>
+          <p className="text-xs sm:text-sm text-slate-400 max-w-2xl mx-auto">
+            Your basic participant profile is registered! Click <strong className="text-cyan-300">&ldquo;+ Apply for Event&rdquo;</strong> on any Hackathon, Summit, Conference, or Workshop above to unlock your <strong className="text-white">Entry Ticket Generation</strong>, <strong className="text-white">Project Presentation Submission</strong>, and <strong className="text-white">Certificate Generation</strong> blocks.
+          </p>
+        </div>
+      )}
+
+      {/* PARTICIPANT 3-BLOCK QUICK NAVIGATION STRIP */}
+      {category === 'PARTICIPANT' && activeEnrollment && (
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
           <a
             href="#block-entry-ticket"
@@ -818,7 +1485,7 @@ export default function DashboardPage() {
               }`}
             >
               {isTicketApproved
-                ? activeUser.ticketStatus === 'CHECKED_IN'
+                ? effectiveRecord.ticketStatus === 'CHECKED_IN'
                   ? 'Checked In'
                   : 'Issued'
                 : isTicketPending
@@ -848,10 +1515,10 @@ export default function DashboardPage() {
             </div>
             <span
               className={`px-2.5 py-1 rounded-full text-[10px] font-mono font-bold shrink-0 border ${
-                activeUser.isFinalist || activeUser.submissionStatus === 'FINALIST'
+                effectiveRecord.isFinalist || effectiveRecord.submissionStatus === 'FINALIST'
                   ? 'bg-amber-500/15 text-amber-300 border-amber-500/30'
-                  : activeUser.submissionStatus === 'ROUND_1_APPROVED' ||
-                    activeUser.submissionStatus === 'ROUND_2_APPROVED'
+                  : effectiveRecord.submissionStatus === 'ROUND_1_APPROVED' ||
+                    effectiveRecord.submissionStatus === 'ROUND_2_APPROVED'
                   ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
                   : hasSubmission
                   ? 'bg-cyan-500/15 text-cyan-300 border-cyan-500/30'
@@ -859,7 +1526,7 @@ export default function DashboardPage() {
               }`}
             >
               {hasSubmission
-                ? activeUser.submissionStatus?.replace(/_/g, ' ') || 'Submitted'
+                ? effectiveRecord.submissionStatus?.replace(/_/g, ' ') || 'Submitted'
                 : 'Open'}
             </span>
           </a>
@@ -883,20 +1550,20 @@ export default function DashboardPage() {
             </div>
             <span
               className={`px-2.5 py-1 rounded-full text-[10px] font-mono font-bold shrink-0 border ${
-                activeUser.certificateStatus === 'APPROVED'
+                effectiveRecord.certificateStatus === 'APPROVED'
                   ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
-                  : activeUser.certificateStatus === 'PENDING_APPROVAL'
+                  : effectiveRecord.certificateStatus === 'PENDING_APPROVAL'
                   ? 'bg-amber-500/15 text-amber-300 border-amber-500/30'
-                  : activeUser.certificateStatus === 'REJECTED'
+                  : effectiveRecord.certificateStatus === 'REJECTED'
                   ? 'bg-rose-500/15 text-rose-300 border-rose-500/30'
                   : 'bg-slate-800 text-slate-300 border-slate-700'
               }`}
             >
-              {activeUser.certificateStatus === 'APPROVED'
+              {effectiveRecord.certificateStatus === 'APPROVED'
                 ? 'Issued'
-                : activeUser.certificateStatus === 'PENDING_APPROVAL'
+                : effectiveRecord.certificateStatus === 'PENDING_APPROVAL'
                 ? 'Pending'
-                : activeUser.certificateStatus === 'REJECTED'
+                : effectiveRecord.certificateStatus === 'REJECTED'
                 ? 'Declined'
                 : 'Ready'}
             </span>
@@ -1099,6 +1766,301 @@ export default function DashboardPage() {
         </div>
       )}
 
+      {/* OFFICIAL EVENT ENTRY PASS BLOCK (For Mentors/Jury & Technical Coordinators) */}
+      {(category === 'MENTOR_JURY' || category === 'TECHNICAL_COORDINATOR') &&
+        (!isSuperAdmin || Boolean(previewCategory)) && (
+          <section className="bg-gradient-to-b from-slate-900/95 to-slate-950 border border-orange-500/40 rounded-3xl p-6 sm:p-8 shadow-2xl space-y-6">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-800 pb-5">
+              <div className="space-y-1">
+                <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-orange-950/70 border border-orange-500/40 text-orange-300 text-xs font-mono font-semibold uppercase">
+                  <Ticket className="w-3.5 h-3.5 text-[#FF5722]" />
+                  <span>OFFICIAL EVENT ENTRY PASS &bull; HOST ADMIN APPROVED</span>
+                </div>
+                <h2 className="text-xl sm:text-2xl font-bold text-white">
+                  {category === 'MENTOR_JURY'
+                    ? 'Mentor / Jury Official Entry Pass'
+                    : 'Technical Coordinator Official Entry Pass'}
+                </h2>
+                <p className="text-slate-400 text-xs sm:text-sm">
+                  Passes approved and issued by your Event Host Admin or Event Coordinator appear automatically below with QR check-in verification.
+                </p>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                {isTicketApproved && effectiveRecord.ticketId ? (
+                  <>
+                    <span
+                      className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold border ${
+                        effectiveRecord.ticketStatus === 'CHECKED_IN'
+                          ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/40'
+                          : 'bg-cyan-500/15 text-cyan-300 border-cyan-500/40'
+                      }`}
+                    >
+                      <CheckCircle2 className="w-3.5 h-3.5" />
+                      <span>
+                        {effectiveRecord.ticketStatus === 'CHECKED_IN'
+                          ? 'Checked In'
+                          : 'Approved & Issued'}
+                      </span>
+                    </span>
+                    <Link
+                      href={`/verify/${effectiveRecord.ticketId}`}
+                      target="_blank"
+                      className="inline-flex items-center gap-1.5 text-xs font-medium text-emerald-400 hover:text-emerald-300 bg-emerald-950/40 px-3 py-1.5 rounded-xl border border-emerald-800/80"
+                    >
+                      <ShieldCheck className="w-4 h-4" />
+                      <span>Verify Pass</span>
+                      <ExternalLink className="w-3.5 h-3.5" />
+                    </Link>
+                  </>
+                ) : isTicketPending ? (
+                  <span className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-amber-500/15 border border-amber-500/40 text-amber-300 font-bold text-xs animate-pulse">
+                    <Clock className="w-4 h-4" />
+                    <span>Pending Host Approval</span>
+                  </span>
+                ) : isTicketRevoked ? (
+                  <span className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-rose-500/15 border border-rose-500/40 text-rose-300 font-bold text-xs">
+                    <AlertCircle className="w-4 h-4" />
+                    <span>Declined</span>
+                  </span>
+                ) : (
+                  <span className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-slate-800 border border-slate-700 text-slate-300 font-bold text-xs">
+                    <Ticket className="w-3.5 h-3.5 text-[#FF5722]" />
+                    <span>Not Issued Yet</span>
+                  </span>
+                )}
+              </div>
+            </div>
+
+            {ticketActionSuccess && (
+              <div className="p-4 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-300 text-xs flex items-center gap-2">
+                <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+                <span>{ticketActionSuccess}</span>
+              </div>
+            )}
+
+            {ticketActionError && (
+              <div className="p-4 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-300 text-xs flex items-center gap-2">
+                <AlertCircle className="w-4 h-4 text-rose-400 shrink-0" />
+                <span>{ticketActionError}</span>
+              </div>
+            )}
+
+            {isTicketApproved && effectiveRecord.ticketId ? (
+              <div className="space-y-4">
+                <div className="flex flex-wrap items-center gap-2.5 text-xs">
+                  {effectiveRecord.ticketAttendanceMode && (
+                    <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-slate-900 border border-orange-500/40 text-orange-300 font-mono font-bold">
+                      {effectiveRecord.ticketAttendanceMode === 'ONLINE' ? (
+                        <Globe className="w-3.5 h-3.5" />
+                      ) : (
+                        <MapPin className="w-3.5 h-3.5" />
+                      )}
+                      <span>Mode: {effectiveRecord.ticketAttendanceMode}</span>
+                    </span>
+                  )}
+                  <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-slate-900 border border-slate-700 text-slate-200">
+                    <Calendar className="w-3.5 h-3.5 text-orange-400" />
+                    <span>
+                      {effectiveRecord.ticketEventDate || effectiveRecord.eventDates || 'Scheduled Event Date'}
+                    </span>
+                  </span>
+                </div>
+
+                {effectiveRecord.ticketRemarks && (
+                  <div className="p-4 rounded-2xl bg-emerald-950/40 border border-emerald-500/40 text-emerald-200 text-xs flex items-start gap-3">
+                    <Sparkles className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
+                    <div className="space-y-1">
+                      <div className="font-mono font-bold uppercase text-emerald-300">
+                        Host Admin Approval Remarks:
+                      </div>
+                      <p className="text-slate-200">{effectiveRecord.ticketRemarks}</p>
+                    </div>
+                  </div>
+                )}
+
+                <EventTicketCanvas
+                  participantName={effectiveRecord.name}
+                  organizationName={
+                    effectiveRecord.organization || effectiveRecord.college || 'Event Stakeholder'
+                  }
+                  eventName={effectiveRecord.assignedEvent || effectiveRecord.presentedOn}
+                  ticketId={effectiveRecord.ticketId}
+                  ticketStatus={effectiveRecord.ticketStatus}
+                  passType={
+                    effectiveRecord.ticketPassType ||
+                    (category === 'MENTOR_JURY'
+                      ? 'MENTOR / JURY PASS'
+                      : 'TECHNICAL COORDINATOR PASS')
+                  }
+                  eventDate={
+                    effectiveRecord.ticketEventDate ||
+                    effectiveRecord.eventDates ||
+                    'Scheduled Event Date'
+                  }
+                  venue={effectiveRecord.ticketVenue || 'Official Event Venue'}
+                  gate={effectiveRecord.ticketGate || 'VIP / Organizing Gate'}
+                  eventType={effectiveRecord.eventType}
+                  email={effectiveRecord.email}
+                  contact={effectiveRecord.contact}
+                  attendanceMode={effectiveRecord.ticketAttendanceMode}
+                  theme={effectiveRecord.ticketTheme || 'riseup'}
+                  ticketConfig={previewCategory ? undefined : resolvedHostTicketConfig}
+                  onDownloadSuccess={() => {
+                    confetti({ particleCount: 60, spread: 70, origin: { y: 0.6 } });
+                  }}
+                />
+              </div>
+            ) : isTicketPending && !editingTicketRequest ? (
+              <div className="p-6 rounded-2xl bg-amber-950/20 border border-amber-500/40 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                <div className="space-y-1">
+                  <span className="px-2.5 py-0.5 rounded-full bg-amber-500/20 text-amber-300 text-[10px] font-mono font-bold uppercase">
+                    Pending Host Admin / Coordinator Approval
+                  </span>
+                  <h3 className="text-base font-bold text-white">
+                    Your Entry Pass Request Is Under Review
+                  </h3>
+                  <p className="text-xs text-slate-300">
+                    Event: <strong className="text-white">{effectiveRecord.assignedEvent || ticketEventName}</strong> &bull; Requested Dates: {effectiveRecord.ticketEventDate || 'Scheduled Date'}
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={fetchUserData}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 font-semibold text-xs border border-slate-700"
+                  >
+                    <RefreshCw className="w-3.5 h-3.5" />
+                    <span>Check Approval Status</span>
+                  </button>
+                  {!previewCategory && (
+                    <button
+                      type="button"
+                      onClick={() => setEditingTicketRequest(true)}
+                      className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 font-semibold text-xs border border-amber-500/40"
+                    >
+                      <Edit3 className="w-3.5 h-3.5" />
+                      <span>Edit Request</span>
+                    </button>
+                  )}
+                </div>
+              </div>
+            ) : (
+              <form onSubmit={handleRequestTicket} className="space-y-4">
+                <div className="p-4 rounded-2xl bg-slate-950/80 border border-slate-800 text-xs text-slate-300">
+                  Your Host Admin or Event Coordinator can issue your{' '}
+                  <strong className="text-white">
+                    {category === 'MENTOR_JURY'
+                      ? 'Mentor / Jury Entry Pass'
+                      : 'Technical Coordinator Entry Pass'}
+                  </strong>{' '}
+                  directly, or you can request one below with your attendance schedule.
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-3.5">
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-300 mb-1">
+                      Assigned Event
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      value={ticketEventName}
+                      onChange={(e) => setTicketEventName(e.target.value)}
+                      className="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-white text-xs outline-none focus:border-orange-400"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-300 mb-1">
+                      Attendance Mode
+                    </label>
+                    <div className="grid grid-cols-2 gap-2">
+                      {(['OFFLINE', 'ONLINE'] as const).map((mode) => (
+                        <button
+                          key={mode}
+                          type="button"
+                          onClick={() => setTicketAttendanceMode(mode)}
+                          className={`py-2 rounded-xl text-xs font-bold border ${
+                            ticketAttendanceMode === mode
+                              ? 'bg-orange-500/20 border-orange-400 text-white'
+                              : 'bg-slate-950 border-slate-800 text-slate-400'
+                          }`}
+                        >
+                          {mode}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-300 mb-1">
+                      Start Date <span className="text-rose-400">*</span>
+                    </label>
+                    <input
+                      type="date"
+                      required
+                      value={ticketStartDate}
+                      onChange={(e) => {
+                        setTicketStartDate(e.target.value);
+                        if (ticketEndDate && e.target.value && ticketEndDate < e.target.value) {
+                          setTicketEndDate(e.target.value);
+                        }
+                      }}
+                      className="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-white text-xs outline-none focus:border-orange-400 [color-scheme:dark]"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-300 mb-1">
+                      End Date
+                    </label>
+                    <input
+                      type="date"
+                      min={ticketStartDate || undefined}
+                      value={ticketEndDate}
+                      onChange={(e) => setTicketEndDate(e.target.value)}
+                      className="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-white text-xs outline-none focus:border-orange-400 [color-scheme:dark]"
+                    />
+                  </div>
+                </div>
+
+                <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
+                  <div className="w-full sm:max-w-xs">
+                    <label className="block text-[11px] font-semibold text-slate-300 mb-1">
+                      Contact Number <span className="text-rose-400">*</span>
+                    </label>
+                    <input
+                      type="tel"
+                      required
+                      value={ticketContact}
+                      onChange={(e) => setTicketContact(e.target.value)}
+                      placeholder="+91 9876543210"
+                      className="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-white text-xs outline-none focus:border-orange-400"
+                    />
+                  </div>
+                  <div className="flex items-center gap-2">
+                    {editingTicketRequest && (
+                      <button
+                        type="button"
+                        onClick={() => setEditingTicketRequest(false)}
+                        className="px-4 py-2.5 rounded-xl bg-slate-800 text-slate-300 text-xs font-semibold"
+                      >
+                        Cancel
+                      </button>
+                    )}
+                    <button
+                      type="submit"
+                      disabled={requestingTicket}
+                      className="inline-flex items-center gap-2 px-6 py-2.5 rounded-xl bg-gradient-to-r from-[#FF5722] to-amber-500 text-white font-bold text-xs hover:brightness-110 disabled:opacity-50"
+                    >
+                      <Ticket className="w-4 h-4" />
+                      <span>{requestingTicket ? 'Submitting...' : 'Request Official Entry Pass'}</span>
+                    </button>
+                  </div>
+                </div>
+              </form>
+            )}
+          </section>
+        )}
+
       {/* EVENT SUB-PLATFORM WORKSPACE (Certificate Designer, Onboarding, Submissions & Jury Evaluations) */}
       {(category === 'EVENT_COORDINATOR' ||
         category === 'ADMIN' ||
@@ -1114,16 +2076,21 @@ export default function DashboardPage() {
       {/* ===================================================================== */}
       {/* BLOCK 1: ENTRY TICKET GENERATION (For Participants)                   */}
       {/* ===================================================================== */}
-      {category === 'PARTICIPANT' && (
+      {category === 'PARTICIPANT' && activeEnrollment && (
         <section
           id="block-entry-ticket"
           className="bg-gradient-to-b from-slate-900/95 to-slate-950 border border-orange-500/40 rounded-3xl p-6 sm:p-8 shadow-2xl space-y-6 scroll-mt-24"
         >
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-800 pb-5">
             <div className="space-y-1">
-              <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-orange-950/70 border border-orange-500/40 text-orange-300 text-xs font-mono font-semibold uppercase">
-                <Ticket className="w-3.5 h-3.5 text-[#FF5722]" />
-                BLOCK 1 &bull; ENTRY TICKET GENERATION
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-orange-950/70 border border-orange-500/40 text-orange-300 text-xs font-mono font-semibold uppercase">
+                  <Ticket className="w-3.5 h-3.5 text-[#FF5722]" />
+                  BLOCK 1 &bull; ENTRY TICKET GENERATION
+                </div>
+                <span className="px-2.5 py-1 rounded-full bg-cyan-950/60 border border-cyan-500/30 text-cyan-300 text-[11px] font-mono font-bold">
+                  Active Event: {effectiveRecord.assignedEvent || effectiveRecord.presentedOn}
+                </span>
               </div>
               <h2 className="text-xl sm:text-2xl font-bold text-white">
                 {isTicketApproved
@@ -1140,21 +2107,21 @@ export default function DashboardPage() {
                 <>
                   <span
                     className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold border ${
-                      activeUser.ticketStatus === 'CHECKED_IN'
+                      effectiveRecord.ticketStatus === 'CHECKED_IN'
                         ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/40'
                         : 'bg-cyan-500/15 text-cyan-300 border-cyan-500/40'
                     }`}
                   >
                     <CheckCircle2 className="w-3.5 h-3.5" />
                     <span>
-                      {activeUser.ticketStatus === 'CHECKED_IN'
+                      {effectiveRecord.ticketStatus === 'CHECKED_IN'
                         ? 'Checked In at Venue'
                         : 'Approved & Issued'}
                     </span>
                   </span>
 
                   <Link
-                    href={`/verify/${activeUser.ticketId}`}
+                    href={`/verify/${effectiveRecord.ticketId}`}
                     target="_blank"
                     className="inline-flex items-center gap-1.5 text-xs font-medium text-emerald-400 hover:text-emerald-300 bg-emerald-950/40 px-3 py-1.5 rounded-xl border border-emerald-800/80"
                   >
@@ -1197,63 +2164,63 @@ export default function DashboardPage() {
           )}
 
           {/* STATE A: APPROVED & ISSUED ENTRY TICKET */}
-          {isTicketApproved && activeUser.ticketId ? (
+          {isTicketApproved && effectiveRecord.ticketId ? (
             <div className="space-y-4">
               <div className="flex flex-wrap items-center gap-2.5 text-xs">
                 <span className="px-3 py-1 rounded-lg bg-slate-900 border border-slate-700 text-cyan-300 font-mono font-bold">
-                  Format: {activeUser.eventType || 'Hackathon'}
+                  Format: {effectiveRecord.eventType || 'Hackathon'}
                 </span>
-                {activeUser.ticketAttendanceMode && (
+                {effectiveRecord.ticketAttendanceMode && (
                   <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-slate-900 border border-orange-500/40 text-orange-300 font-mono font-bold">
-                    {activeUser.ticketAttendanceMode === 'ONLINE' ? (
+                    {effectiveRecord.ticketAttendanceMode === 'ONLINE' ? (
                       <Globe className="w-3.5 h-3.5" />
                     ) : (
                       <MapPin className="w-3.5 h-3.5" />
                     )}
-                    <span>Mode: {activeUser.ticketAttendanceMode}</span>
+                    <span>Mode: {effectiveRecord.ticketAttendanceMode}</span>
                   </span>
                 )}
                 <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-slate-900 border border-slate-700 text-slate-200">
                   <Calendar className="w-3.5 h-3.5 text-orange-400" />
-                  <span>{activeUser.ticketEventDate || activeUser.eventDates || 'Scheduled Date'}</span>
+                  <span>{effectiveRecord.ticketEventDate || effectiveRecord.eventDates || 'Scheduled Date'}</span>
                 </span>
               </div>
 
-              {activeUser.ticketRemarks && (
+              {effectiveRecord.ticketRemarks && (
                 <div className="p-4 rounded-2xl bg-emerald-950/40 border border-emerald-500/40 text-emerald-200 text-xs flex items-start gap-3">
                   <Sparkles className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
                   <div className="space-y-1">
                     <div className="font-mono font-bold uppercase text-emerald-300">
                       Host Admin Approval Remarks:
                     </div>
-                    <p className="text-slate-200">{activeUser.ticketRemarks}</p>
+                    <p className="text-slate-200">{effectiveRecord.ticketRemarks}</p>
                   </div>
                 </div>
               )}
 
               <EventTicketCanvas
-                participantName={activeUser.name}
-                organizationName={activeUser.college || activeUser.organization || 'Registered Institution'}
-                eventName={activeUser.assignedEvent || activeUser.presentedOn}
-                ticketId={activeUser.ticketId}
-                ticketStatus={activeUser.ticketStatus}
-                passType={activeUser.ticketPassType || 'PARTICIPANT PASS'}
-                eventDate={activeUser.ticketEventDate || activeUser.eventDates || 'Scheduled Event Date'}
-                venue={activeUser.ticketVenue || 'Official Event Venue'}
-                gate={activeUser.ticketGate || 'Gate A • Main Entry'}
-                teamName={activeUser.teamName}
-                eventType={activeUser.eventType}
-                email={activeUser.email}
-                contact={activeUser.contact}
-                topicTitle={activeUser.topicTitle}
-                topicDomain={activeUser.topicDomain}
+                participantName={effectiveRecord.name}
+                organizationName={effectiveRecord.college || effectiveRecord.organization || 'Registered Institution'}
+                eventName={effectiveRecord.assignedEvent || effectiveRecord.presentedOn}
+                ticketId={effectiveRecord.ticketId}
+                ticketStatus={effectiveRecord.ticketStatus}
+                passType={effectiveRecord.ticketPassType || 'PARTICIPANT PASS'}
+                eventDate={effectiveRecord.ticketEventDate || effectiveRecord.eventDates || 'Scheduled Event Date'}
+                venue={effectiveRecord.ticketVenue || 'Official Event Venue'}
+                gate={effectiveRecord.ticketGate || 'Gate A • Main Entry'}
+                teamName={effectiveRecord.teamName}
+                eventType={effectiveRecord.eventType}
+                email={effectiveRecord.email}
+                contact={effectiveRecord.contact}
+                topicTitle={effectiveRecord.topicTitle}
+                topicDomain={effectiveRecord.topicDomain}
                 location={
-                  [activeUser.location, activeUser.state].filter(Boolean).join(', ') || undefined
+                  [effectiveRecord.location, effectiveRecord.state].filter(Boolean).join(', ') || undefined
                 }
-                attendanceMode={activeUser.ticketAttendanceMode}
-                theme={activeUser.ticketTheme || 'riseup'}
+                attendanceMode={effectiveRecord.ticketAttendanceMode}
+                theme={effectiveRecord.ticketTheme || 'riseup'}
                 ticketConfig={
-                  previewCategory === 'PARTICIPANT' ? undefined : hostTicketConfig
+                  previewCategory === 'PARTICIPANT' ? undefined : resolvedHostTicketConfig
                 }
                 onDownloadSuccess={() => {
                   confetti({
@@ -1311,35 +2278,35 @@ export default function DashboardPage() {
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 text-xs pt-2 border-t border-amber-500/20">
                 <div className="p-3 rounded-xl bg-slate-950/70 border border-slate-800 space-y-0.5">
                   <span className="text-[10px] font-mono text-slate-400 uppercase">Event Type</span>
-                  <div className="font-bold text-orange-300">{activeUser.eventType || 'Hackathon'}</div>
+                  <div className="font-bold text-orange-300">{effectiveRecord.eventType || 'Hackathon'}</div>
                 </div>
                 <div className="p-3 rounded-xl bg-slate-950/70 border border-slate-800 space-y-0.5 sm:col-span-2">
                   <span className="text-[10px] font-mono text-slate-400 uppercase">Event Name</span>
-                  <div className="font-bold text-white">{activeUser.assignedEvent || activeUser.presentedOn}</div>
+                  <div className="font-bold text-white">{effectiveRecord.assignedEvent || effectiveRecord.presentedOn}</div>
                 </div>
                 <div className="p-3 rounded-xl bg-slate-950/70 border border-slate-800 space-y-0.5">
                   <span className="text-[10px] font-mono text-slate-400 uppercase">Attendance Mode</span>
                   <div className="font-bold text-cyan-300">
-                    {activeUser.ticketAttendanceMode === 'ONLINE'
+                    {effectiveRecord.ticketAttendanceMode === 'ONLINE'
                       ? 'Online (Virtual Access)'
                       : 'Offline (In-Person Venue)'}
                   </div>
                 </div>
                 <div className="p-3 rounded-xl bg-slate-950/70 border border-slate-800 space-y-0.5">
                   <span className="text-[10px] font-mono text-slate-400 uppercase">Selected Calendar Date(s)</span>
-                  <div className="font-bold text-white">{activeUser.ticketEventDate || 'Scheduled Date'}</div>
+                  <div className="font-bold text-white">{effectiveRecord.ticketEventDate || 'Scheduled Date'}</div>
                 </div>
                 <div className="p-3 rounded-xl bg-slate-950/70 border border-slate-800 space-y-0.5">
                   <span className="text-[10px] font-mono text-slate-400 uppercase">Team Name</span>
-                  <div className="font-semibold text-white">{activeUser.teamName || 'Individual'}</div>
+                  <div className="font-semibold text-white">{effectiveRecord.teamName || 'Individual'}</div>
                 </div>
                 <div className="p-3 rounded-xl bg-slate-950/70 border border-slate-800 space-y-0.5">
                   <span className="text-[10px] font-mono text-slate-400 uppercase">Email ID</span>
-                  <div className="font-mono text-slate-200 truncate">{activeUser.email}</div>
+                  <div className="font-mono text-slate-200 truncate">{effectiveRecord.email}</div>
                 </div>
                 <div className="p-3 rounded-xl bg-slate-950/70 border border-slate-800 space-y-0.5">
                   <span className="text-[10px] font-mono text-slate-400 uppercase">Contact Number</span>
-                  <div className="font-mono text-slate-200">{activeUser.contact}</div>
+                  <div className="font-mono text-slate-200">{effectiveRecord.contact}</div>
                 </div>
               </div>
             </div>
@@ -1354,7 +2321,7 @@ export default function DashboardPage() {
                       Previous Entry Ticket Request Declined &bull; Host Remarks:
                     </div>
                     <p className="text-slate-200">
-                      {activeUser.ticketRemarks ||
+                      {effectiveRecord.ticketRemarks ||
                         'Your previous entry ticket request was declined or revoked. Please update your details below and re-submit.'}
                     </p>
                   </div>
@@ -1669,7 +2636,7 @@ export default function DashboardPage() {
                     <input
                       type="email"
                       readOnly
-                      value={activeUser.email}
+                      value={effectiveRecord.email}
                       className="w-full pl-10 pr-4 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-slate-300 text-xs outline-none cursor-not-allowed"
                     />
                   </div>
@@ -1738,16 +2705,21 @@ export default function DashboardPage() {
       {/* ===================================================================== */}
       {/* BLOCK 2: PROJECT PRESENTATION FOR EVALUATION (For Participants)       */}
       {/* ===================================================================== */}
-      {category === 'PARTICIPANT' && (
+      {category === 'PARTICIPANT' && activeEnrollment && (
         <section
           id="block-project-submission"
           className="bg-gradient-to-b from-aveeranex-card/80 to-slate-900 border border-aveeranex-cyan/30 rounded-3xl p-6 sm:p-8 shadow-2xl space-y-6 scroll-mt-24"
         >
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-800 pb-5">
             <div className="space-y-1">
-              <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-cyan-950/80 border border-cyan-700 text-cyan-300 text-xs font-mono font-semibold uppercase">
-                <Upload className="w-3.5 h-3.5 text-cyan-400" />
-                BLOCK 2 &bull; PROJECT PRESENTATION FOR EVALUATION
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-cyan-950/80 border border-cyan-700 text-cyan-300 text-xs font-mono font-semibold uppercase">
+                  <Upload className="w-3.5 h-3.5 text-cyan-400" />
+                  BLOCK 2 &bull; PROJECT PRESENTATION FOR EVALUATION
+                </div>
+                <span className="px-2.5 py-1 rounded-full bg-cyan-950/60 border border-cyan-500/30 text-cyan-300 text-[11px] font-mono font-bold">
+                  Active Event: {effectiveRecord.assignedEvent || effectiveRecord.presentedOn}
+                </span>
               </div>
               <h2 className="text-xl sm:text-2xl font-bold text-white">
                 Project Presentation for Evaluation
@@ -1763,20 +2735,20 @@ export default function DashboardPage() {
                   <div className="text-[11px] font-mono text-emerald-400 font-bold flex items-center gap-1.5 justify-end">
                     <CheckCircle2 className="w-4 h-4" />
                     <span>
-                      {activeUser.submissionStatus
-                        ? activeUser.submissionStatus.replace(/_/g, ' ')
+                      {effectiveRecord.submissionStatus
+                        ? effectiveRecord.submissionStatus.replace(/_/g, ' ')
                         : 'Submitted for Review'}
                     </span>
                   </div>
-                  {activeUser.submissionFileName && (
+                  {effectiveRecord.submissionFileName && (
                     <div className="text-xs text-slate-300 font-semibold truncate max-w-[200px]">
-                      {activeUser.submissionFileName}
+                      {effectiveRecord.submissionFileName}
                     </div>
                   )}
                   <div className="text-[10px] text-slate-400 font-mono">
-                    {activeUser.submissionFileSize || 'Uploaded'} &bull;{' '}
-                    {activeUser.submittedAt
-                      ? new Date(activeUser.submittedAt).toLocaleDateString()
+                    {effectiveRecord.submissionFileSize || 'Uploaded'} &bull;{' '}
+                    {effectiveRecord.submittedAt
+                      ? new Date(effectiveRecord.submittedAt).toLocaleDateString()
                       : 'Active'}
                   </div>
                 </div>
@@ -1804,17 +2776,17 @@ export default function DashboardPage() {
           )}
 
           {/* JURY & EVALUATOR FEEDBACK BANNER */}
-          {activeUser.submissionFeedback && (
+          {effectiveRecord.submissionFeedback && (
             <div className="p-4 rounded-2xl bg-cyan-950/60 border border-cyan-700/80 text-cyan-200 text-xs flex items-start gap-3 shadow-lg">
               <Sparkles className="w-5 h-5 text-cyan-400 shrink-0 mt-0.5" />
               <div className="space-y-1.5">
                 <span className="font-bold text-white uppercase tracking-wider font-mono">
                   Event Host &amp; Jury Review Remarks:
                 </span>
-                <p className="text-slate-200">{activeUser.submissionFeedback}</p>
-                {activeUser.submissionStatus && (
+                <p className="text-slate-200">{effectiveRecord.submissionFeedback}</p>
+                {effectiveRecord.submissionStatus && (
                   <span className="inline-block px-2.5 py-0.5 rounded-full bg-cyan-900 border border-cyan-700 text-cyan-300 text-[10px] font-bold">
-                    Evaluation Status: {activeUser.submissionStatus.replace(/_/g, ' ')}
+                    Evaluation Status: {effectiveRecord.submissionStatus.replace(/_/g, ' ')}
                   </span>
                 )}
               </div>
@@ -1822,9 +2794,9 @@ export default function DashboardPage() {
           )}
 
           {/* LIVE EVENT STANDINGS & SCORE BREAKDOWN */}
-          {(activeUser.leaderboardScore !== undefined ||
-            activeUser.leaderboardRank !== undefined ||
-            activeUser.scoreInnovation !== undefined) && (
+          {(effectiveRecord.leaderboardScore !== undefined ||
+            effectiveRecord.leaderboardRank !== undefined ||
+            effectiveRecord.scoreInnovation !== undefined) && (
             <div className="p-5 rounded-2xl bg-gradient-to-r from-amber-950/30 via-slate-900 to-slate-950 border border-amber-500/40 flex flex-col sm:flex-row sm:items-center justify-between gap-4 shadow-xl">
               <div className="flex items-center gap-3.5">
                 <div className="w-12 h-12 rounded-2xl bg-amber-500/20 border border-amber-500/50 flex items-center justify-center text-amber-400 text-xl font-bold shadow-lg">
@@ -1835,23 +2807,23 @@ export default function DashboardPage() {
                     Live Event Standings &amp; Evaluation Score
                   </div>
                   <div className="text-base font-extrabold text-white">
-                    {activeUser.leaderboardRank ? `Rank #${activeUser.leaderboardRank}` : 'Evaluated'} &bull; Total Score: {activeUser.leaderboardScore ?? 0}/100
+                    {effectiveRecord.leaderboardRank ? `Rank #${effectiveRecord.leaderboardRank}` : 'Evaluated'} &bull; Total Score: {effectiveRecord.leaderboardScore ?? 0}/100
                   </div>
                   <div className="text-xs text-slate-400">
-                    Current Phase: {activeUser.submissionRound || 'Round 1: Abstract & PPT'}
+                    Current Phase: {effectiveRecord.submissionRound || 'Round 1: Abstract & PPT'}
                   </div>
-                  {activeUser.scoreInnovation !== undefined && (
+                  {effectiveRecord.scoreInnovation !== undefined && (
                     <div className="flex flex-wrap gap-2 text-[10px] font-mono text-amber-200/90 pt-0.5">
-                      <span>Innovation: {activeUser.scoreInnovation}/25</span>
-                      <span>&bull; Tech: {activeUser.scoreTechnical ?? 0}/25</span>
-                      <span>&bull; Pitch: {activeUser.scorePresentation ?? 0}/25</span>
-                      <span>&bull; Impact: {activeUser.scoreImpact ?? 0}/25</span>
+                      <span>Innovation: {effectiveRecord.scoreInnovation}/25</span>
+                      <span>&bull; Tech: {effectiveRecord.scoreTechnical ?? 0}/25</span>
+                      <span>&bull; Pitch: {effectiveRecord.scorePresentation ?? 0}/25</span>
+                      <span>&bull; Impact: {effectiveRecord.scoreImpact ?? 0}/25</span>
                     </div>
                   )}
                 </div>
               </div>
 
-              {activeUser.isFinalist && (
+              {effectiveRecord.isFinalist && (
                 <span className="px-3.5 py-1.5 rounded-xl bg-amber-500/20 border border-amber-500 text-amber-300 font-extrabold text-xs shadow-md">
                   ⭐ Grand Finalist
                 </span>
@@ -1864,14 +2836,24 @@ export default function DashboardPage() {
               {/* Event Selector Dropdown */}
               <div>
                 <label className="block text-xs font-semibold text-slate-300 mb-1.5">
-                  Select Hackathon Event <span className="text-rose-400">*</span>
+                  Select Event <span className="text-rose-400">*</span>
                 </label>
                 <select
                   value={selectedEvent}
                   onChange={(e) => setSelectedEvent(e.target.value)}
                   className="w-full px-4 py-2.5 rounded-xl bg-slate-900 border border-slate-700 text-white text-xs outline-none focus:border-aveeranex-cyan"
                 >
-                  {ongoingEvents.map((ev) => (
+                  {Array.from(
+                    new Map(
+                      [
+                        ...effectiveEnrollments.map((item) => item.eventName),
+                        ...ongoingEvents,
+                        effectiveRecord.assignedEvent || '',
+                      ]
+                        .filter((ev) => Boolean(ev && ev.trim()))
+                        .map((ev) => [normalizeEventName(ev), ev.trim()] as const)
+                    ).values()
+                  ).map((ev) => (
                     <option key={ev} value={ev}>
                       {ev}
                     </option>
@@ -1889,8 +2871,8 @@ export default function DashboardPage() {
                   onChange={(e) => setSelectedRound(e.target.value)}
                   className="w-full px-4 py-2.5 rounded-xl bg-slate-900 border border-slate-700 text-white text-xs outline-none focus:border-aveeranex-cyan"
                 >
-                  <option value="Round 1: Abstract &amp; PPT">Round 1: Abstract &amp; PPT</option>
-                  <option value="Round 2: Prototype &amp; Code">Round 2: Prototype &amp; Code</option>
+                  <option value="Round 1: Abstract & PPT">Round 1: Abstract &amp; PPT</option>
+                  <option value="Round 2: Prototype & Code">Round 2: Prototype &amp; Code</option>
                   <option value="Round 3: Grand Finale Pitch">Round 3: Grand Finale Pitch</option>
                 </select>
               </div>
@@ -1944,7 +2926,7 @@ export default function DashboardPage() {
             {/* Synopsis / Solution Highlights */}
             <div>
               <label className="block text-xs font-semibold text-slate-300 mb-1.5">
-                Executive Synopsis & Key Features <span className="text-slate-500">(Optional notes for jury)</span>
+                Executive Synopsis &amp; Key Features <span className="text-slate-500">(Optional notes for jury)</span>
               </label>
               <textarea
                 value={submissionNotes}
@@ -1969,7 +2951,7 @@ export default function DashboardPage() {
                 ) : (
                   <>
                     <Upload className="w-4 h-4" />
-                    <span>{user.submissionFileName ? 'Re-Submit Presentation' : 'Submit Project for Evaluation'}</span>
+                    <span>{effectiveRecord.submissionFileName ? 'Re-Submit Presentation' : 'Submit Project for Evaluation'}</span>
                   </>
                 )}
               </button>
@@ -1981,6 +2963,7 @@ export default function DashboardPage() {
       {/* ===================================================================== */}
       {/* BLOCK 3: CERTIFICATE GENERATION & VERIFIED CREDENTIALS                */}
       {/* ===================================================================== */}
+      {(category !== 'PARTICIPANT' || Boolean(activeEnrollment)) && (
       <section
         id="block-certificate-generation"
         className={`scroll-mt-24 ${
@@ -1992,9 +2975,14 @@ export default function DashboardPage() {
         {category === 'PARTICIPANT' && (
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-800 pb-5">
             <div className="space-y-1">
-              <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-950/70 border border-emerald-500/40 text-emerald-300 text-xs font-mono font-semibold uppercase">
-                <Award className="w-3.5 h-3.5 text-emerald-400" />
-                BLOCK 3 &bull; CERTIFICATE GENERATION
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-950/70 border border-emerald-500/40 text-emerald-300 text-xs font-mono font-semibold uppercase">
+                  <Award className="w-3.5 h-3.5 text-emerald-400" />
+                  BLOCK 3 &bull; CERTIFICATE GENERATION
+                </div>
+                <span className="px-2.5 py-1 rounded-full bg-emerald-950/50 border border-emerald-500/30 text-emerald-300 text-[11px] font-mono font-bold">
+                  Active Event: {effectiveRecord.assignedEvent || effectiveRecord.presentedOn}
+                </span>
               </div>
               <h2 className="text-xl sm:text-2xl font-bold text-white">
                 Certificate Generation &amp; Verified Credentials
@@ -2005,25 +2993,25 @@ export default function DashboardPage() {
             </div>
 
             <div className="shrink-0">
-              {activeUser.certificateStatus === 'APPROVED' && (
+              {effectiveRecord.certificateStatus === 'APPROVED' && (
                 <span className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-emerald-500/15 border border-emerald-500/40 text-emerald-300 font-bold text-xs">
                   <CheckCircle2 className="w-4 h-4" />
                   <span>Approved &amp; Issued</span>
                 </span>
               )}
-              {activeUser.certificateStatus === 'PENDING_APPROVAL' && (
+              {effectiveRecord.certificateStatus === 'PENDING_APPROVAL' && (
                 <span className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-amber-500/15 border border-amber-500/40 text-amber-300 font-bold text-xs animate-pulse">
                   <Clock className="w-4 h-4" />
                   <span>Pending Host / Coordinator Approval</span>
                 </span>
               )}
-              {activeUser.certificateStatus === 'NOT_REQUESTED' && (
+              {effectiveRecord.certificateStatus === 'NOT_REQUESTED' && (
                 <span className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-slate-800 border border-slate-700 text-slate-300 font-bold text-xs">
                   <Send className="w-3.5 h-3.5 text-emerald-400" />
                   <span>Ready to Generate</span>
                 </span>
               )}
-              {activeUser.certificateStatus === 'REJECTED' && (
+              {effectiveRecord.certificateStatus === 'REJECTED' && (
                 <span className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-rose-500/15 border border-rose-500/40 text-rose-300 font-bold text-xs">
                   <AlertCircle className="w-4 h-4" />
                   <span>Declined &bull; Remarks Attached</span>
@@ -2033,7 +3021,7 @@ export default function DashboardPage() {
           </div>
         )}
         {/* CASE 1: NOT_REQUESTED - Generate Certificate Card */}
-        {activeUser.certificateStatus === 'NOT_REQUESTED' && (
+        {effectiveRecord.certificateStatus === 'NOT_REQUESTED' && (
           <div className="p-8 sm:p-12 rounded-3xl bg-gradient-to-b from-aveeranex-card to-slate-900 border-2 border-dashed border-aveeranex-cyan/40 text-center space-y-6 max-w-3xl mx-auto shadow-2xl">
             <div className="w-16 h-16 rounded-2xl bg-gradient-to-tr from-aveeranex-teal to-cyan-400 flex items-center justify-center mx-auto text-white shadow-lg shadow-cyan-950">
               <Award className="w-8 h-8" />
@@ -2054,7 +3042,7 @@ export default function DashboardPage() {
                   <>
                     Ready to receive your official credentials for{' '}
                     <span className="text-aveeranex-cyan font-semibold">
-                      {activeUser.assignedEvent || activeUser.presentedOn}
+                      {effectiveRecord.assignedEvent || effectiveRecord.presentedOn}
                     </span>
                     ? Clicking below will submit your certificate request to your Event Host Admin / Event Coordinator for verification and issuance.
                   </>
@@ -2062,7 +3050,7 @@ export default function DashboardPage() {
                   <>
                     Ready to receive your official credentials for{' '}
                     <span className="text-aveeranex-cyan font-semibold">
-                      {activeUser.assignedEvent || activeUser.presentedOn}
+                      {effectiveRecord.assignedEvent || effectiveRecord.presentedOn}
                     </span>
                     ? Clicking below will submit your profile to the central administration for official signature and issuance.
                   </>
@@ -2093,7 +3081,7 @@ export default function DashboardPage() {
         )}
 
         {/* CASE 2: PENDING_APPROVAL - Review Notice */}
-        {activeUser.certificateStatus === 'PENDING_APPROVAL' && (
+        {effectiveRecord.certificateStatus === 'PENDING_APPROVAL' && (
           <div className="p-8 sm:p-10 rounded-3xl bg-amber-950/20 border border-amber-500/40 text-center space-y-6 max-w-3xl mx-auto shadow-2xl">
             <div className="w-16 h-16 rounded-2xl bg-amber-500/20 text-amber-400 border border-amber-500/40 flex items-center justify-center mx-auto animate-pulse">
               <Clock className="w-8 h-8" />
@@ -2111,10 +3099,10 @@ export default function DashboardPage() {
               <p className="text-slate-300 text-sm max-w-lg mx-auto">
                 {category === 'PARTICIPANT'
                   ? `Your credential request is currently being reviewed by your Event Host Admin / Event Coordinator for ${
-                      activeUser.assignedEvent || activeUser.presentedOn
+                      effectiveRecord.assignedEvent || effectiveRecord.presentedOn
                     }. Once approved, your verified certificate will appear here ready for high-resolution download.`
                   : `Your credential request is currently being processed by the administration for ${
-                      activeUser.assignedEvent || activeUser.presentedOn
+                      effectiveRecord.assignedEvent || effectiveRecord.presentedOn
                     }. Once approved, your verified certificate will appear here ready for high-resolution download.`}
               </p>
             </div>
@@ -2132,7 +3120,7 @@ export default function DashboardPage() {
         )}
 
         {/* CASE 3: APPROVED - Live Dynamic Certificate Canvas & Verification */}
-        {activeUser.certificateStatus === 'APPROVED' && activeUser.certificateId && (
+        {effectiveRecord.certificateStatus === 'APPROVED' && effectiveRecord.certificateId && (
           <div className="space-y-10">
             <div className="space-y-4">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
@@ -2147,7 +3135,7 @@ export default function DashboardPage() {
                 </div>
 
                 <Link
-                  href={`/verify/${activeUser.certificateId}`}
+                  href={`/verify/${effectiveRecord.certificateId}`}
                   target="_blank"
                   className="inline-flex items-center gap-1.5 text-xs font-medium text-emerald-400 hover:text-emerald-300 bg-emerald-950/40 px-3 py-1.5 rounded-lg border border-emerald-800/80"
                 >
@@ -2158,7 +3146,7 @@ export default function DashboardPage() {
               </div>
 
               {/* Dual Certificate Switcher if recipient has BOTH Winner/Runner + Participation */}
-              {activeUser.participationCertificateId && activeUser.awardLevel !== 'PARTICIPATION' && (
+              {effectiveRecord.participationCertificateId && effectiveRecord.awardLevel !== 'PARTICIPATION' && (
                 <div className="flex flex-wrap items-center gap-2 p-2 rounded-2xl bg-slate-900/90 border border-slate-800 w-fit">
                   <button
                     type="button"
@@ -2169,7 +3157,7 @@ export default function DashboardPage() {
                         : 'text-slate-300 hover:text-white'
                     }`}
                   >
-                    🏆 {activeUser.awardLevel?.replace(/_/g, ' ')} Certificate
+                    🏆 {effectiveRecord.awardLevel?.replace(/_/g, ' ')} Certificate
                   </button>
                   <button
                     type="button"
@@ -2187,30 +3175,30 @@ export default function DashboardPage() {
 
               {/* Dynamic Certificate Renderer supporting all categories & award levels */}
               <CertificateCanvas
-                participantName={activeUser.name}
-                teamName={activeUser.teamName}
+                participantName={effectiveRecord.name}
+                teamName={effectiveRecord.teamName}
                 certificateId={
-                  certTab === 'PARTICIPATION' && activeUser.participationCertificateId
-                    ? activeUser.participationCertificateId
-                    : activeUser.certificateId
+                  certTab === 'PARTICIPATION' && effectiveRecord.participationCertificateId
+                    ? effectiveRecord.participationCertificateId
+                    : effectiveRecord.certificateId
                 }
-                topicTitle={activeUser.topicTitle}
-                college={activeUser.college}
-                category={activeUser.category}
+                topicTitle={effectiveRecord.topicTitle}
+                college={effectiveRecord.college}
+                category={effectiveRecord.category}
                 awardLevel={
-                  certTab === 'PARTICIPATION' && activeUser.participationCertificateId
+                  certTab === 'PARTICIPATION' && effectiveRecord.participationCertificateId
                     ? 'PARTICIPATION'
-                    : activeUser.awardLevel
+                    : effectiveRecord.awardLevel
                 }
                 awardOrientation={
-                  certTab === 'PARTICIPATION' && activeUser.participationCertificateId
+                  certTab === 'PARTICIPATION' && effectiveRecord.participationCertificateId
                     ? 'landscape'
-                    : activeUser.awardOrientation
+                    : effectiveRecord.awardOrientation
                 }
-                runnerTheme={activeUser.runnerTheme}
-                organization={activeUser.organization}
-                specialization={activeUser.specialization}
-                presentedOn={activeUser.assignedEvent || activeUser.presentedOn}
+                runnerTheme={effectiveRecord.runnerTheme}
+                organization={effectiveRecord.organization}
+                specialization={effectiveRecord.specialization}
+                presentedOn={effectiveRecord.assignedEvent || effectiveRecord.presentedOn}
                 onDownloadSuccess={() => {
                   confetti({
                     particleCount: 70,
@@ -2223,16 +3211,16 @@ export default function DashboardPage() {
 
             {/* Social Share & Tagging Card */}
             <SocialShareCard
-              participantName={activeUser.name}
-              teamName={activeUser.teamName}
-              topicTitle={activeUser.topicTitle || activeUser.assignedEvent}
-              certificateId={activeUser.certificateId}
+              participantName={effectiveRecord.name}
+              teamName={effectiveRecord.teamName}
+              topicTitle={effectiveRecord.topicTitle || effectiveRecord.assignedEvent}
+              certificateId={effectiveRecord.certificateId}
             />
           </div>
         )}
 
         {/* CASE 4: REJECTED */}
-        {activeUser.certificateStatus === 'REJECTED' && (
+        {effectiveRecord.certificateStatus === 'REJECTED' && (
           <div className="p-8 rounded-3xl bg-rose-950/20 border border-rose-500/40 text-center space-y-4 max-w-2xl mx-auto">
             <div className="w-14 h-14 rounded-2xl bg-rose-500/20 text-rose-400 flex items-center justify-center mx-auto">
               <AlertCircle className="w-7 h-7" />
@@ -2240,7 +3228,7 @@ export default function DashboardPage() {
             <h2 className="text-xl font-bold text-white">Certificate Request Not Approved</h2>
             <p className="text-slate-300 text-sm">
               Event Host / Coordinator Remarks:{' '}
-              {activeUser.rejectionReason || 'Details did not match event evaluation criteria.'}
+              {effectiveRecord.rejectionReason || 'Details did not match event evaluation criteria.'}
             </p>
             <button
               onClick={handleRequestCertificate}
@@ -2251,17 +3239,30 @@ export default function DashboardPage() {
           </div>
         )}
       </section>
+      )}
 
       {/* Profile Summary Card */}
       <div className="bg-aveeranex-card/50 border border-aveeranex-border/60 rounded-2xl p-6 sm:p-8 space-y-6">
-          <div className="flex items-center justify-between pb-4 border-b border-aveeranex-border/40">
+          <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-aveeranex-border/40">
             <h3 className="text-base font-bold text-white flex items-center gap-2">
               <User className="w-5 h-5 text-aveeranex-cyan" />
-              <span>Registered Profile & Stakeholder Record</span>
+              <span>Registered Profile &amp; Stakeholder Record</span>
             </h3>
-            <span className="text-xs font-mono text-slate-400">
-              Role: {activeUser.category || 'PARTICIPANT'}
-            </span>
+            <div className="flex items-center gap-3">
+              <span className="text-xs font-mono text-slate-400">
+                Role: {activeUser.category || 'PARTICIPANT'}
+              </span>
+              {!previewCategory && (
+                <button
+                  type="button"
+                  onClick={() => setShowEditProfileModal(true)}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-600/80 text-slate-200 hover:text-white text-xs font-semibold transition-all"
+                >
+                  <Edit3 className="w-3.5 h-3.5 text-aveeranex-cyan" />
+                  <span>Edit Profile &amp; Details</span>
+                </button>
+              )}
+            </div>
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-3 gap-6 text-sm">
@@ -2270,10 +3271,10 @@ export default function DashboardPage() {
               <div className="font-semibold text-white">{activeUser.name}</div>
             </div>
 
-            {activeUser.teamName && (
+            {(effectiveRecord.teamName || activeUser.teamName) && (
               <div className="space-y-1">
                 <span className="text-xs text-slate-400 uppercase font-mono">Team Name</span>
-                <div className="font-semibold text-white">{activeUser.teamName}</div>
+                <div className="font-semibold text-white">{effectiveRecord.teamName || activeUser.teamName}</div>
               </div>
             )}
 
@@ -2292,19 +3293,56 @@ export default function DashboardPage() {
               <div className="font-medium text-white">{activeUser.college || activeUser.organization || 'Aveeranex Partner'}</div>
             </div>
 
-            {activeUser.topicTitle && (
+            {(effectiveRecord.topicTitle || activeUser.topicTitle) && (
               <div className="space-y-1 md:col-span-2">
                 <span className="text-xs text-slate-400 uppercase font-mono">Project Topic</span>
-                <div className="font-medium text-aveeranex-cyan">{activeUser.topicTitle}</div>
+                <div className="font-medium text-aveeranex-cyan">{effectiveRecord.topicTitle || activeUser.topicTitle}</div>
               </div>
             )}
 
-            <div className="space-y-1">
-              <span className="text-xs text-slate-400 uppercase font-mono">Event Enrolled</span>
-              <div className="font-medium text-emerald-400">{activeUser.assignedEvent || activeUser.presentedOn || 'Aveeranex Innovate'}</div>
+            <div className="space-y-1 md:col-span-3">
+              <span className="text-xs text-slate-400 uppercase font-mono">
+                {effectiveEnrollments.length > 1 ? `Events Enrolled (${effectiveEnrollments.length})` : 'Event Enrolled'}
+              </span>
+              {effectiveEnrollments.length > 1 ? (
+                <div className="flex flex-wrap gap-2 pt-1">
+                  {effectiveEnrollments.map((enr) => (
+                    <span
+                      key={enr.id}
+                      className="px-2.5 py-1 rounded-lg bg-emerald-500/10 border border-emerald-500/30 text-emerald-300 text-xs font-medium"
+                    >
+                      [{enr.eventType}] {enr.eventName}
+                    </span>
+                  ))}
+                </div>
+              ) : (
+                <div className="font-medium text-emerald-400">
+                  {effectiveRecord.assignedEvent ||
+                    activeUser.assignedEvent ||
+                    activeUser.presentedOn ||
+                    'Not Applied Yet (Apply to an Approved Event Above)'}
+                </div>
+              )}
             </div>
           </div>
         </div>
+
+      {showEditProfileModal && user && !previewCategory && (
+        <EditProfileModal
+          user={user}
+          activeEnrollmentId={
+            activeEnrollmentId && activeEnrollmentId.startsWith('enr_')
+              ? activeEnrollmentId
+              : undefined
+          }
+          onClose={() => setShowEditProfileModal(false)}
+          onSaved={(updatedUser) => {
+            setUser(updatedUser);
+            setShowEditProfileModal(false);
+            fetchUserData();
+          }}
+        />
+      )}
     </div>
   );
 }

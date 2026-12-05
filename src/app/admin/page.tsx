@@ -34,6 +34,7 @@ import {
   ChevronDown,
   ArrowRight,
   Ticket,
+  Edit3,
 } from 'lucide-react';
 import { PublicParticipantInfo, AwardLevel } from '@/lib/types';
 import {
@@ -42,6 +43,7 @@ import {
   normalizeEventName,
   inferEventType,
 } from '@/lib/eventStatus';
+import EditProfileModal from '@/components/EditProfileModal';
 
 export default function AdminPage() {
   const router = useRouter();
@@ -79,6 +81,7 @@ export default function AdminPage() {
   const [submissionReviewStatus, setSubmissionReviewStatus] = useState('PENDING_REVIEW');
   const [submissionReviewFeedback, setSubmissionReviewFeedback] = useState('');
   const [savingReviewFeedback, setSavingReviewFeedback] = useState(false);
+  const [showEditProfileModal, setShowEditProfileModal] = useState(false);
 
   // Award modal / dropdown state
   const [awardModalUser, setAwardModalUser] = useState<PublicParticipantInfo | null>(null);
@@ -184,7 +187,8 @@ export default function AdminPage() {
     level: AwardLevel,
     alsoParticipation = true,
     orientation: 'landscape' | 'portrait' = 'landscape',
-    rTheme: 'white' | 'black' = 'white'
+    rTheme: 'white' | 'black' = 'white',
+    enrollmentId?: string
   ) => {
     setActionInProgress(userId);
     try {
@@ -193,6 +197,7 @@ export default function AdminPage() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           userId,
+          ...(enrollmentId?.startsWith('enr_') ? { enrollmentId } : {}),
           awardLevel: level,
           includeParticipationToo: alsoParticipation,
           awardOrientation: orientation,
@@ -219,13 +224,17 @@ export default function AdminPage() {
     }
   };
 
-  const handleReject = async (userId: string) => {
+  const handleReject = async (userId: string, enrollmentId?: string) => {
     setActionInProgress(userId);
     try {
       const res = await fetch('/api/admin/reject', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ userId, reason: rejectReason }),
+        body: JSON.stringify({
+          userId,
+          ...(enrollmentId?.startsWith('enr_') ? { enrollmentId } : {}),
+          reason: rejectReason,
+        }),
       });
       if (res.ok) {
         setRejectModalUser(null);
@@ -293,7 +302,8 @@ export default function AdminPage() {
   const handleAdminTicketAction = async (
     userId: string,
     action: 'APPROVE_TICKET' | 'DECLINE_TICKET',
-    remarks?: string
+    remarks?: string,
+    enrollmentId?: string
   ) => {
     setActionInProgress(userId);
     try {
@@ -303,6 +313,7 @@ export default function AdminPage() {
         body: JSON.stringify({
           action,
           userId,
+          ...(enrollmentId?.startsWith('enr_') ? { enrollmentId } : {}),
           remarks,
         }),
       });
@@ -311,7 +322,11 @@ export default function AdminPage() {
         alert(data.error || 'Failed to update ticket status.');
         return;
       }
-      if (data.user && selectedUser?.id === userId) {
+      if (
+        data.user &&
+        selectedUser?.id === userId &&
+        (!enrollmentId || selectedUser?.enrollmentId === enrollmentId)
+      ) {
         setSelectedUser(data.user);
       }
       if (action === 'APPROVE_TICKET') {
@@ -326,7 +341,10 @@ export default function AdminPage() {
     }
   };
 
-  const handleAdminSaveSubmissionReview = async (userId: string) => {
+  const handleAdminSaveSubmissionReview = async (
+    userId: string,
+    enrollmentId?: string
+  ) => {
     setSavingReviewFeedback(true);
     try {
       const res = await fetch('/api/admin/ticket-action', {
@@ -335,6 +353,7 @@ export default function AdminPage() {
         body: JSON.stringify({
           action: 'REVIEW_SUBMISSION',
           userId,
+          ...(enrollmentId?.startsWith('enr_') ? { enrollmentId } : {}),
           submissionStatus: submissionReviewStatus,
           submissionRound: selectedUser?.submissionRound,
           submissionFeedback: submissionReviewFeedback,
@@ -345,7 +364,11 @@ export default function AdminPage() {
         alert(data.error || 'Failed to save submission remarks.');
         return;
       }
-      if (data.user && selectedUser?.id === userId) {
+      if (
+        data.user &&
+        selectedUser?.id === userId &&
+        (!enrollmentId || selectedUser?.enrollmentId === enrollmentId)
+      ) {
         setSelectedUser(data.user);
       }
       await fetchUsers();
@@ -376,7 +399,11 @@ export default function AdminPage() {
       await fetch('/api/admin/approve', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ userId: u.id, awardLevel: u.awardLevel || 'PARTICIPATION' }),
+        body: JSON.stringify({
+          userId: u.id,
+          ...(u.enrollmentId?.startsWith('enr_') ? { enrollmentId: u.enrollmentId } : {}),
+          awardLevel: u.awardLevel || 'PARTICIPATION',
+        }),
       });
     }
 
@@ -473,14 +500,22 @@ export default function AdminPage() {
   const participantUsers = allUsers.filter((u) => (u.category || 'PARTICIPANT') === 'PARTICIPANT');
   const eventOptionMap = new Map<string, { key: string; label: string; count: number }>();
   for (const p of participantUsers) {
-    const rawEv = (p.assignedEvent || p.presentedOn || '').trim();
-    const key = normalizeEventName(rawEv);
-    if (!key) continue;
-    const existing = eventOptionMap.get(key);
-    if (existing) {
-      existing.count += 1;
-    } else {
-      eventOptionMap.set(key, { key, label: rawEv, count: 1 });
+    const rawEvents =
+      p.enrollments && p.enrollments.length > 0
+        ? p.enrollments.map((enr) => enr.eventName)
+        : [p.assignedEvent || p.presentedOn || ''];
+    const seenForUser = new Set<string>();
+    for (const rawEvItem of rawEvents) {
+      const rawEv = (rawEvItem || '').trim();
+      const key = normalizeEventName(rawEv);
+      if (!key || seenForUser.has(key)) continue;
+      seenForUser.add(key);
+      const existing = eventOptionMap.get(key);
+      if (existing) {
+        existing.count += 1;
+      } else {
+        eventOptionMap.set(key, { key, label: rawEv, count: 1 });
+      }
     }
   }
   const registeredEventOptions = Array.from(eventOptionMap.values()).sort(
@@ -510,7 +545,18 @@ export default function AdminPage() {
       (u.topicTitle || '').toLowerCase().includes(q) ||
       (u.assignedEvent || u.presentedOn || '').toLowerCase().includes(q) ||
       (u.eventType || '').toLowerCase().includes(q) ||
-      (u.certificateId && u.certificateId.toLowerCase().includes(q));
+      (u.certificateId && u.certificateId.toLowerCase().includes(q)) ||
+      Boolean(
+        u.enrollments?.some(
+          (enr) =>
+            (enr.eventName || '').toLowerCase().includes(q) ||
+            (enr.eventType || '').toLowerCase().includes(q) ||
+            (enr.teamName || '').toLowerCase().includes(q) ||
+            (enr.topicTitle || '').toLowerCase().includes(q) ||
+            (enr.ticketId || '').toLowerCase().includes(q) ||
+            (enr.certificateId || '').toLowerCase().includes(q)
+        )
+      );
 
     const matchesStatus =
       statusFilter === 'ALL'
@@ -522,7 +568,10 @@ export default function AdminPage() {
     const matchesEvent =
       activeTab !== 'PARTICIPANTS' ||
       eventFilter === 'ALL' ||
-      normalizeEventName(u.assignedEvent || u.presentedOn) === eventFilter;
+      normalizeEventName(u.assignedEvent || u.presentedOn) === eventFilter ||
+      Boolean(
+        u.enrollments?.some((enr) => normalizeEventName(enr.eventName) === eventFilter)
+      );
 
     return matchesSearch && matchesStatus && matchesEvent;
   });
@@ -656,6 +705,16 @@ export default function AdminPage() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">
+          <button
+            type="button"
+            onClick={() => setShowEditProfileModal(true)}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 hover:text-white text-xs font-semibold border border-slate-700 transition-all"
+            title="Edit your account details"
+          >
+            <Edit3 className="w-3.5 h-3.5 text-aveeranex-cyan" />
+            <span>Edit My Details</span>
+          </button>
+
           <button
             onClick={fetchUsers}
             className="p-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 transition-colors"
@@ -1013,7 +1072,7 @@ export default function AdminPage() {
                 </tr>
               ) : (
                 filteredList.map((user) => (
-                  <tr key={user.id} className="hover:bg-slate-900/60 transition-colors">
+                  <tr key={user.enrollmentId || user.id} className="hover:bg-slate-900/60 transition-colors">
                     {/* Column 1: Identity */}
                     <td className="px-6 py-4">
                       <div className="font-bold text-white text-sm">{user.name}</div>
@@ -1027,17 +1086,42 @@ export default function AdminPage() {
 
                     {/* Column 1b (Participants only): Registered Event */}
                     {activeTab === 'PARTICIPANTS' && (
-                      <td className="px-6 py-4 max-w-[230px]">
-                        <div className="inline-block px-2 py-0.5 rounded bg-cyan-950/70 border border-cyan-700/60 text-cyan-300 font-mono font-bold text-[10px] mb-1">
-                          {inferEventType(user.eventType, user.assignedEvent || user.presentedOn)}
-                        </div>
-                        <div className="font-semibold text-white text-xs leading-snug">
-                          {user.assignedEvent || user.presentedOn || 'Unspecified Event'}
-                        </div>
-                        {(user.ticketAttendanceMode || user.ticketEventDate) && (
-                          <div className="text-[10px] text-slate-400 font-mono mt-0.5">
-                            {[user.ticketAttendanceMode, user.ticketEventDate].filter(Boolean).join(' • ')}
+                      <td className="px-6 py-4 max-w-[260px]">
+                        {user.enrollments && user.enrollments.length > 1 ? (
+                          <div className="space-y-1.5">
+                            {user.enrollments.map((enr) => (
+                              <div
+                                key={enr.id}
+                                className="p-1.5 rounded-lg bg-slate-900/80 border border-slate-800 space-y-0.5"
+                              >
+                                <div className="flex flex-wrap items-center gap-1">
+                                  <span className="px-1.5 py-0.5 rounded bg-cyan-950/80 border border-cyan-700/60 text-cyan-300 font-mono font-bold text-[9px]">
+                                    {enr.eventType || inferEventType(undefined, enr.eventName)}
+                                  </span>
+                                  <span className="text-[9px] font-mono text-slate-400">
+                                    T:{enr.ticketStatus === 'ISSUED' || enr.ticketStatus === 'CHECKED_IN' ? '✓' : enr.ticketStatus === 'PENDING_APPROVAL' ? '⏳' : '-'} &bull; C:{enr.certificateStatus === 'APPROVED' ? '✓' : enr.certificateStatus === 'PENDING_APPROVAL' ? '⏳' : '-'}
+                                  </span>
+                                </div>
+                                <div className="font-semibold text-white text-[11px] leading-snug truncate">
+                                  {enr.eventName}
+                                </div>
+                              </div>
+                            ))}
                           </div>
+                        ) : (
+                          <>
+                            <div className="inline-block px-2 py-0.5 rounded bg-cyan-950/70 border border-cyan-700/60 text-cyan-300 font-mono font-bold text-[10px] mb-1">
+                              {inferEventType(user.eventType, user.assignedEvent || user.presentedOn)}
+                            </div>
+                            <div className="font-semibold text-white text-xs leading-snug">
+                              {user.assignedEvent || user.presentedOn || 'Pending Event Selection'}
+                            </div>
+                            {(user.ticketAttendanceMode || user.ticketEventDate) && (
+                              <div className="text-[10px] text-slate-400 font-mono mt-0.5">
+                                {[user.ticketAttendanceMode, user.ticketEventDate].filter(Boolean).join(' • ')}
+                              </div>
+                            )}
+                          </>
                         )}
                       </td>
                     )}
@@ -1224,7 +1308,9 @@ export default function AdminPage() {
                             </span>
                           )}
 
-                          {activeTab === 'PARTICIPANTS' &&
+                          {(activeTab === 'PARTICIPANTS' ||
+                            activeTab === 'MENTORS' ||
+                            activeTab === 'TECH_COORDINATORS') &&
                             (user.ticketStatus === 'PENDING_APPROVAL' ||
                               user.ticketStatus === 'ISSUED' ||
                               user.ticketStatus === 'CHECKED_IN' ||
@@ -1276,12 +1362,44 @@ export default function AdminPage() {
                           canManageParticipants &&
                           user.ticketStatus === 'PENDING_APPROVAL' && (
                             <button
-                              onClick={() => handleAdminTicketAction(user.id, 'APPROVE_TICKET')}
+                              onClick={() =>
+                                handleAdminTicketAction(
+                                  user.id,
+                                  'APPROVE_TICKET',
+                                  undefined,
+                                  user.enrollmentId
+                                )
+                              }
                               disabled={actionInProgress === user.id}
                               className="px-2.5 py-1.5 rounded-lg bg-gradient-to-r from-[#FF5722] to-amber-500 hover:brightness-110 text-white font-bold text-xs flex items-center gap-1 shadow transition-all disabled:opacity-50"
                             >
                               <Ticket className="w-3.5 h-3.5" />
                               <span>Approve Ticket</span>
+                            </button>
+                          )}
+
+                        {(activeTab === 'MENTORS' || activeTab === 'TECH_COORDINATORS') &&
+                          canManageParticipants &&
+                          user.ticketStatus !== 'ISSUED' &&
+                          user.ticketStatus !== 'CHECKED_IN' && (
+                            <button
+                              onClick={() =>
+                                handleAdminTicketAction(
+                                  user.id,
+                                  'APPROVE_TICKET',
+                                  undefined,
+                                  user.enrollmentId
+                                )
+                              }
+                              disabled={actionInProgress === user.id}
+                              className="px-2.5 py-1.5 rounded-lg bg-gradient-to-r from-[#FF5722] to-amber-500 hover:brightness-110 text-white font-bold text-xs flex items-center gap-1 shadow transition-all disabled:opacity-50"
+                            >
+                              <Ticket className="w-3.5 h-3.5" />
+                              <span>
+                                {user.ticketStatus === 'PENDING_APPROVAL'
+                                  ? 'Approve Ticket'
+                                  : 'Issue Pass'}
+                              </span>
                             </button>
                           )}
 
@@ -1573,7 +1691,8 @@ export default function AdminPage() {
                       selectedAwardLevel,
                       includeParticipationToo,
                       awardOrientation,
-                      runnerTheme
+                      runnerTheme,
+                      awardModalUser.enrollmentId
                     )
                   }
                   disabled={actionInProgress === awardModalUser.id}
@@ -1609,7 +1728,7 @@ export default function AdminPage() {
                 Cancel
               </button>
               <button
-                onClick={() => handleReject(rejectModalUser.id)}
+                onClick={() => handleReject(rejectModalUser.id, rejectModalUser.enrollmentId)}
                 disabled={actionInProgress === rejectModalUser.id}
                 className="px-5 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-white font-bold text-xs shadow-md transition-all"
               >
@@ -1659,12 +1778,53 @@ export default function AdminPage() {
                   <span className="text-slate-400 font-mono">Designation / Role</span>
                   <div className="text-white font-semibold">{selectedUser.designation || selectedUser.technicalResponsibility || selectedUser.committeeRole || 'Participant'}</div>
                 </div>
-                <div className="p-3.5 rounded-xl bg-slate-900/60 border border-slate-800 space-y-1 sm:col-span-2">
-                  <span className="text-slate-400 font-mono">Registered Event</span>
+                <div className="p-3.5 rounded-xl bg-slate-900/60 border border-slate-800 space-y-2 sm:col-span-2">
+                  <span className="text-slate-400 font-mono">
+                    {selectedUser.enrollments && selectedUser.enrollments.length > 1
+                      ? `Registered Events (${selectedUser.enrollments.length})`
+                      : 'Registered Event'}
+                  </span>
                   <div className="text-cyan-300 font-semibold">
                     [{inferEventType(selectedUser.eventType, selectedUser.assignedEvent || selectedUser.presentedOn)}]{' '}
-                    {selectedUser.assignedEvent || selectedUser.presentedOn || 'Not Specified'}
+                    {selectedUser.assignedEvent || selectedUser.presentedOn || 'Pending Event Selection'}
                   </div>
+
+                  {selectedUser.enrollments && selectedUser.enrollments.length > 0 && (
+                    <div className="pt-2 border-t border-slate-800 space-y-1.5">
+                      <span className="text-[10px] font-mono uppercase text-slate-400 block">
+                        Multi-Event Applications Registry
+                      </span>
+                      <div className="space-y-1.5">
+                        {selectedUser.enrollments.map((enr) => (
+                          <div
+                            key={enr.id}
+                            className="p-2.5 rounded-xl bg-slate-950/80 border border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-[11px]"
+                          >
+                            <div>
+                              <span className="px-1.5 py-0.5 rounded bg-cyan-950 text-cyan-300 font-mono font-bold text-[10px] mr-1.5">
+                                {enr.eventType}
+                              </span>
+                              <span className="font-bold text-white">{enr.eventName}</span>
+                              {enr.teamName && (
+                                <span className="text-slate-400 ml-1.5">({enr.teamName})</span>
+                              )}
+                            </div>
+                            <div className="flex flex-wrap gap-1.5 font-mono text-[10px]">
+                              <span className="px-1.5 py-0.5 rounded bg-slate-900 border border-slate-700 text-slate-300">
+                                Ticket: {enr.ticketStatus || 'NOT_ISSUED'}
+                              </span>
+                              <span className="px-1.5 py-0.5 rounded bg-slate-900 border border-slate-700 text-slate-300">
+                                Sub: {enr.submissionFileName ? enr.submissionStatus || 'SUBMITTED' : 'NONE'}
+                              </span>
+                              <span className="px-1.5 py-0.5 rounded bg-slate-900 border border-slate-700 text-slate-300">
+                                Cert: {enr.certificateStatus || 'NOT_REQUESTED'}
+                              </span>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
                 </div>
               </div>
 
@@ -1711,8 +1871,10 @@ export default function AdminPage() {
                 </div>
               )}
 
-              {/* Entry Ticket Request & Approval Box (Participants) */}
-              {(selectedUser.category || 'PARTICIPANT') === 'PARTICIPANT' && (
+              {/* Entry Ticket Request & Approval Box (Participants, Mentors/Jury & Tech Coordinators) */}
+              {['PARTICIPANT', 'MENTOR_JURY', 'TECHNICAL_COORDINATOR'].includes(
+                selectedUser.category || 'PARTICIPANT'
+              ) && (
                 <div className="p-4 rounded-2xl bg-orange-950/20 border border-orange-500/35 space-y-3 text-xs">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <span className="font-bold text-orange-300 uppercase tracking-wider font-mono flex items-center gap-1.5">
@@ -1761,7 +1923,7 @@ export default function AdminPage() {
                   {canManageParticipants ? (
                     <div className="space-y-2 pt-1">
                       <label className="block text-[11px] font-semibold text-slate-300">
-                        Host Ticket Remarks (shown to participant on pass / decline notice)
+                        Host Ticket Remarks (shown on pass / decline notice)
                       </label>
                       <input
                         type="text"
@@ -1775,7 +1937,12 @@ export default function AdminPage() {
                           type="button"
                           disabled={actionInProgress === selectedUser.id}
                           onClick={() =>
-                            handleAdminTicketAction(selectedUser.id, 'APPROVE_TICKET', ticketRemarksInput)
+                            handleAdminTicketAction(
+                              selectedUser.id,
+                              'APPROVE_TICKET',
+                              ticketRemarksInput,
+                              selectedUser.enrollmentId
+                            )
                           }
                           className="px-4 py-2 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:brightness-110 text-white font-bold text-xs flex items-center gap-1.5 disabled:opacity-50"
                         >
@@ -1792,7 +1959,12 @@ export default function AdminPage() {
                           type="button"
                           disabled={actionInProgress === selectedUser.id}
                           onClick={() =>
-                            handleAdminTicketAction(selectedUser.id, 'DECLINE_TICKET', ticketRemarksInput)
+                            handleAdminTicketAction(
+                              selectedUser.id,
+                              'DECLINE_TICKET',
+                              ticketRemarksInput,
+                              selectedUser.enrollmentId
+                            )
                           }
                           className="px-4 py-2 rounded-xl bg-rose-950/70 hover:bg-rose-900 text-rose-300 border border-rose-700/60 font-bold text-xs flex items-center gap-1.5 disabled:opacity-50"
                         >
@@ -1812,7 +1984,7 @@ export default function AdminPage() {
                       <div className="p-3 rounded-xl bg-slate-900/90 border border-slate-700 text-slate-300 flex items-start gap-2">
                         <Lock className="w-4 h-4 text-cyan-400 shrink-0 mt-0.5" />
                         <span>
-                          <strong className="text-white">Read-Only Super Admin View</strong> — Entry ticket approval and remarks for this participant are managed by the Event Host Admin / Event Coordinator of &ldquo;{selectedUser.assignedEvent || selectedUser.presentedOn || 'this event'}&rdquo;.
+                          <strong className="text-white">Read-Only Super Admin View</strong> — Entry ticket approval and remarks are managed by the Event Host Admin / Event Coordinator of &ldquo;{selectedUser.assignedEvent || selectedUser.presentedOn || 'this event'}&rdquo;.
                         </span>
                       </div>
                     </div>
@@ -1902,7 +2074,12 @@ export default function AdminPage() {
                       <button
                         type="button"
                         disabled={savingReviewFeedback}
-                        onClick={() => handleAdminSaveSubmissionReview(selectedUser.id)}
+                        onClick={() =>
+                          handleAdminSaveSubmissionReview(
+                            selectedUser.id,
+                            selectedUser.enrollmentId
+                          )
+                        }
                         className="px-4 py-2 rounded-xl bg-cyan-600 hover:bg-cyan-500 text-white font-bold text-xs transition-all disabled:opacity-50"
                       >
                         {savingReviewFeedback ? 'Saving Remarks...' : 'Save Review Remarks'}
@@ -1935,6 +2112,18 @@ export default function AdminPage() {
             </div>
           </div>
         </div>
+      )}
+
+      {showEditProfileModal && currentUser && (
+        <EditProfileModal
+          user={currentUser}
+          onClose={() => setShowEditProfileModal(false)}
+          onSaved={(updatedUser) => {
+            setCurrentUser(updatedUser);
+            setShowEditProfileModal(false);
+            fetchUsers();
+          }}
+        />
       )}
     </div>
   );

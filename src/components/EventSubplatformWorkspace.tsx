@@ -298,6 +298,7 @@ export default function EventSubplatformWorkspace({
   const [selectedTicketUserId, setSelectedTicketUserId] = useState<string | null>(null);
   const [ticketSearch, setTicketSearch] = useState('');
   const [ticketFilter, setTicketFilter] = useState<'ALL' | 'REQUESTED' | 'ISSUED' | 'PENDING' | 'CHECKED_IN'>('ALL');
+  const [ticketRoleFilter, setTicketRoleFilter] = useState<'ALL' | 'PARTICIPANT' | 'MENTOR_JURY' | 'TECHNICAL_COORDINATOR'>('ALL');
   const [ticketApprovalRemarks, setTicketApprovalRemarks] = useState('');
   const [ticketActionId, setTicketActionId] = useState<string | null>(null);
   const [savingTicketConfig, setSavingTicketConfig] = useState(false);
@@ -446,6 +447,9 @@ export default function EventSubplatformWorkspace({
         body: JSON.stringify({
           action: 'SCORE_PARTICIPANT',
           userId: scoringUser.id,
+          ...(scoringUser.enrollmentId?.startsWith('enr_')
+            ? { enrollmentId: scoringUser.enrollmentId }
+            : {}),
           scoreInnovation,
           scoreTechnical,
           scorePresentation,
@@ -486,6 +490,9 @@ export default function EventSubplatformWorkspace({
         body: JSON.stringify({
           action: 'REVIEW_SUBMISSION',
           userId: reviewUser.id,
+          ...(reviewUser.enrollmentId?.startsWith('enr_')
+            ? { enrollmentId: reviewUser.enrollmentId }
+            : {}),
           submissionRound: reviewRound,
           submissionStatus: reviewStatus,
           submissionFeedback: reviewFeedback,
@@ -572,7 +579,8 @@ export default function EventSubplatformWorkspace({
   const handleApproveParticipant = async (
     userId: string,
     award: AwardLevel,
-    includeParticipationToo: boolean = true
+    includeParticipationToo: boolean = true,
+    enrollmentId?: string
   ) => {
     setAwardingId(userId);
     setStatusMsg(null);
@@ -583,6 +591,7 @@ export default function EventSubplatformWorkspace({
         body: JSON.stringify({
           action: 'APPROVE',
           userId,
+          ...(enrollmentId?.startsWith('enr_') ? { enrollmentId } : {}),
           awardLevel: award,
           includeParticipationToo,
           awardOrientation: orientation,
@@ -602,7 +611,11 @@ export default function EventSubplatformWorkspace({
   };
 
   // Decline Certificate Request with Host Remarks
-  const handleRejectCertificate = async (userId: string, reason: string) => {
+  const handleRejectCertificate = async (
+    userId: string,
+    reason: string,
+    enrollmentId?: string
+  ) => {
     setAwardingId(userId);
     setStatusMsg(null);
     try {
@@ -612,6 +625,7 @@ export default function EventSubplatformWorkspace({
         body: JSON.stringify({
           action: 'REJECT',
           userId,
+          ...(enrollmentId?.startsWith('enr_') ? { enrollmentId } : {}),
           reason: reason.trim() || 'Did not meet event evaluation criteria.',
         }),
       });
@@ -714,21 +728,34 @@ export default function EventSubplatformWorkspace({
     }
   };
 
-  const handleIssueTicket = async (userId: string) => {
+  const getDefaultPassTypeForCategory = (cat?: string) => {
+    if (cat === 'MENTOR_JURY') return 'MENTOR / JURY PASS';
+    if (cat === 'TECHNICAL_COORDINATOR') return 'TECHNICAL COORDINATOR PASS';
+    return ticketPassType;
+  };
+
+  const handleIssueTicket = async (userId: string, enrollmentId?: string) => {
     setTicketActionId(userId);
     setStatusMsg(null);
     try {
-      const target = allParticipants.find((p) => p.id === userId);
+      const target = eventUsers.find(
+        (u) =>
+          ['PARTICIPANT', 'MENTOR_JURY', 'TECHNICAL_COORDINATOR'].includes(
+            u.category || 'PARTICIPANT'
+          ) &&
+          u.id === userId &&
+          (!enrollmentId || u.enrollmentId === enrollmentId)
+      );
+      const resolvedPassType =
+        target?.ticketPassType || getDefaultPassTypeForCategory(target?.category);
       const res = await fetch('/api/event/subplatform', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           action: 'ISSUE_TICKET',
           userId,
-          passType:
-            target?.ticketAttendanceMode && target?.ticketPassType
-              ? target.ticketPassType
-              : ticketPassType,
+          ...(enrollmentId?.startsWith('enr_') ? { enrollmentId } : {}),
+          passType: resolvedPassType,
           venue: ticketVenue,
           eventDate: target?.ticketEventDate || ticketEventDate,
           gate: ticketGate,
@@ -741,7 +768,7 @@ export default function EventSubplatformWorkspace({
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'Ticket creation failed.');
-      setSelectedTicketUserId(userId);
+      setSelectedTicketUserId(enrollmentId || userId);
       setUseCustomGuestTicket(false);
       setStatusMsg(data.message);
       confetti({ particleCount: 45, spread: 60, origin: { y: 0.6 } });
@@ -755,8 +782,8 @@ export default function EventSubplatformWorkspace({
 
   const handleBulkIssueTickets = async (overwriteExisting: boolean) => {
     const confirmText = overwriteExisting
-      ? 'Re-issue & update Event Tickets for all registered participants using the current settings?'
-      : 'Create Event Entry Tickets for all participants who do not have a ticket yet?';
+      ? 'Re-issue & update Event Tickets for matching Attendees (Participants / Jury / Tech Coordinators) using current settings?'
+      : 'Create Event Entry Tickets for all matching Attendees (Participants / Jury / Tech Coordinators) who do not have a ticket yet?';
     if (!confirm(confirmText)) return;
     setTicketActionId('bulk');
     setStatusMsg(null);
@@ -766,6 +793,10 @@ export default function EventSubplatformWorkspace({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           action: 'BULK_ISSUE_TICKETS',
+          includeCategories:
+            ticketRoleFilter === 'ALL'
+              ? ['PARTICIPANT', 'MENTOR_JURY', 'TECHNICAL_COORDINATOR']
+              : [ticketRoleFilter],
           passType: ticketPassType,
           venue: ticketVenue,
           eventDate: ticketEventDate,
@@ -789,7 +820,11 @@ export default function EventSubplatformWorkspace({
     }
   };
 
-  const handleCheckInTicket = async (userId: string, checkedIn: boolean) => {
+  const handleCheckInTicket = async (
+    userId: string,
+    checkedIn: boolean,
+    enrollmentId?: string
+  ) => {
     setTicketActionId(userId);
     setStatusMsg(null);
     try {
@@ -799,6 +834,7 @@ export default function EventSubplatformWorkspace({
         body: JSON.stringify({
           action: 'CHECK_IN_TICKET',
           userId,
+          ...(enrollmentId?.startsWith('enr_') ? { enrollmentId } : {}),
           checkedIn,
         }),
       });
@@ -813,9 +849,9 @@ export default function EventSubplatformWorkspace({
     }
   };
 
-  const handleRevokeTicket = async (userId: string) => {
+  const handleRevokeTicket = async (userId: string, enrollmentId?: string) => {
     const promptRemarks = window.prompt(
-      'Enter host remarks for declining / revoking this ticket (visible to participant):',
+      'Enter host remarks for declining / revoking this ticket (visible to attendee):',
       ticketApprovalRemarks.trim() || 'Entry ticket request declined by event host.'
     );
     if (promptRemarks === null) return;
@@ -828,6 +864,7 @@ export default function EventSubplatformWorkspace({
         body: JSON.stringify({
           action: 'REVOKE_TICKET',
           userId,
+          ...(enrollmentId?.startsWith('enr_') ? { enrollmentId } : {}),
           remarks: promptRemarks.trim() || undefined,
         }),
       });
@@ -1019,19 +1056,22 @@ export default function EventSubplatformWorkspace({
     isCleanDraft: true,
   };
 
-  // Filtered participants & submissions
+  // Filtered participants, stakeholders & submissions
   const allParticipants = eventUsers.filter((u) => (u.category || 'PARTICIPANT') === 'PARTICIPANT');
   const allTeamStaff = eventUsers.filter((u) => u.category && u.category !== 'PARTICIPANT');
+  const ticketEligibleUsers = eventUsers.filter((u) =>
+    ['PARTICIPANT', 'MENTOR_JURY', 'TECHNICAL_COORDINATOR'].includes(u.category || 'PARTICIPANT')
+  );
 
-  // Event Ticket Metrics & Filtered List
-  const issuedTicketsCount = allParticipants.filter(
+  // Event Ticket Metrics & Filtered List (Participants, Mentors/Jury & Tech Coordinators)
+  const issuedTicketsCount = ticketEligibleUsers.filter(
     (p) => p.ticketStatus === 'ISSUED' || p.ticketStatus === 'CHECKED_IN'
   ).length;
-  const requestedTicketsCount = allParticipants.filter(
+  const requestedTicketsCount = ticketEligibleUsers.filter(
     (p) => p.ticketStatus === 'PENDING_APPROVAL'
   ).length;
-  const checkedInCount = allParticipants.filter((p) => p.ticketStatus === 'CHECKED_IN').length;
-  const pendingTicketsCount = allParticipants.length - issuedTicketsCount;
+  const checkedInCount = ticketEligibleUsers.filter((p) => p.ticketStatus === 'CHECKED_IN').length;
+  const pendingTicketsCount = ticketEligibleUsers.length - issuedTicketsCount;
   const pendingSubmissionsCount = allParticipants.filter(
     (p) =>
       Boolean(p.submissionFileUrl || p.submissionGithubUrl || p.submittedAt) &&
@@ -1041,10 +1081,19 @@ export default function EventSubplatformWorkspace({
     (p) => p.certificateStatus === 'PENDING_APPROVAL'
   ).length;
   const activeTicketUser =
-    allParticipants.find((p) => p.id === selectedTicketUserId) || allParticipants[0] || null;
+    ticketEligibleUsers.find(
+      (p) => (p.enrollmentId || p.id) === selectedTicketUserId || p.id === selectedTicketUserId
+    ) ||
+    ticketEligibleUsers[0] ||
+    null;
 
-  const ticketParticipants = allParticipants
+  const ticketParticipants = ticketEligibleUsers
     .filter((p) => {
+      const cat = p.category || 'PARTICIPANT';
+      if (ticketRoleFilter !== 'ALL' && cat !== ticketRoleFilter) {
+        return false;
+      }
+
       const q = ticketSearch.trim().toLowerCase();
       const matchQ =
         !q ||
@@ -1180,7 +1229,7 @@ export default function EventSubplatformWorkspace({
                 }`}
               >
                 <Ticket className="w-4 h-4" />
-                <span>Event Tickets ({issuedTicketsCount}/{allParticipants.length})</span>
+                <span>Event Tickets ({issuedTicketsCount}/{ticketEligibleUsers.length})</span>
                 {requestedTicketsCount > 0 && (
                   <span className="px-1.5 py-0.5 rounded-full bg-amber-500 text-slate-950 text-[10px] font-mono font-extrabold">
                     {requestedTicketsCount} Req
@@ -1408,7 +1457,14 @@ export default function EventSubplatformWorkspace({
               </div>
               {!isEvaluator && podiumSecond && (
                 <button
-                  onClick={() => handleApproveParticipant(podiumSecond.id, 'WINNER_2ND')}
+                  onClick={() =>
+                    handleApproveParticipant(
+                      podiumSecond.id,
+                      'WINNER_2ND',
+                      true,
+                      podiumSecond.enrollmentId
+                    )
+                  }
                   className="w-full mt-2 py-1.5 px-3 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-[11px] font-bold border border-slate-600"
                 >
                   Issue Silver Winner Certificate
@@ -1435,7 +1491,14 @@ export default function EventSubplatformWorkspace({
               </div>
               {!isEvaluator && podiumFirst && (
                 <button
-                  onClick={() => handleApproveParticipant(podiumFirst.id, 'WINNER_1ST')}
+                  onClick={() =>
+                    handleApproveParticipant(
+                      podiumFirst.id,
+                      'WINNER_1ST',
+                      true,
+                      podiumFirst.enrollmentId
+                    )
+                  }
                   className="w-full mt-2 py-2 px-3 rounded-xl bg-gradient-to-r from-amber-500 to-yellow-500 hover:from-amber-400 hover:to-yellow-400 text-slate-950 text-xs font-extrabold shadow-lg"
                 >
                   Issue Champion Gold Certificate
@@ -1462,7 +1525,14 @@ export default function EventSubplatformWorkspace({
               </div>
               {!isEvaluator && podiumThird && (
                 <button
-                  onClick={() => handleApproveParticipant(podiumThird.id, 'WINNER_3RD')}
+                  onClick={() =>
+                    handleApproveParticipant(
+                      podiumThird.id,
+                      'WINNER_3RD',
+                      true,
+                      podiumThird.enrollmentId
+                    )
+                  }
                   className="w-full mt-2 py-1.5 px-3 rounded-lg bg-slate-800 hover:bg-slate-700 text-amber-300 text-[11px] font-bold border border-amber-800/80"
                 >
                   Issue Bronze Winner Certificate
@@ -1523,7 +1593,9 @@ export default function EventSubplatformWorkspace({
                     </tr>
                   ) : (
                     filteredLeaderboardUsers.map((p) => {
-                      const idx = leaderboardUsers.findIndex((u) => u.id === p.id);
+                      const idx = leaderboardUsers.findIndex(
+                        (u) => (u.enrollmentId || u.id) === (p.enrollmentId || p.id)
+                      );
                       const rankNum = p.leaderboardRank || (idx >= 0 ? idx + 1 : 1);
                       const suggestedAward: AwardLevel =
                         p.awardLevel && p.awardLevel !== 'PARTICIPATION'
@@ -1536,7 +1608,7 @@ export default function EventSubplatformWorkspace({
                           ? 'WINNER_3RD'
                           : 'PARTICIPATION';
                       return (
-                        <tr key={p.id} className="hover:bg-slate-800/40 transition-colors">
+                        <tr key={p.enrollmentId || p.id} className="hover:bg-slate-800/40 transition-colors">
                           <td className="p-3.5 font-bold font-mono">
                             {rankNum === 1 ? (
                               <span className="inline-flex items-center gap-1 text-amber-400 font-extrabold">
@@ -1558,6 +1630,28 @@ export default function EventSubplatformWorkspace({
                           <td className="p-3.5">
                             <div className="font-bold text-white">{p.teamName || p.name}</div>
                             <div className="text-[11px] text-slate-400">{p.name} &bull; {p.college || 'Institution'}</div>
+                            {(p.ticketStatus === 'CHECKED_IN' ||
+                              p.ticketStatus === 'ISSUED' ||
+                              p.ticketStatus === 'PENDING_APPROVAL') && (
+                              <div className="mt-1">
+                                <span
+                                  className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[9px] font-mono font-bold border ${
+                                    p.ticketStatus === 'CHECKED_IN'
+                                      ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
+                                      : p.ticketStatus === 'ISSUED'
+                                      ? 'bg-cyan-500/15 text-cyan-300 border-cyan-500/30'
+                                      : 'bg-amber-500/15 text-amber-300 border-amber-500/30'
+                                  }`}
+                                >
+                                  <Ticket className="w-2.5 h-2.5" />
+                                  {p.ticketStatus === 'CHECKED_IN'
+                                    ? 'Checked In'
+                                    : p.ticketStatus === 'ISSUED'
+                                    ? 'Ticket Approved'
+                                    : 'Ticket Pending'}
+                                </span>
+                              </div>
+                            )}
                           </td>
 
                           <td className="p-3.5 max-w-xs truncate text-slate-300">
@@ -1694,7 +1788,7 @@ export default function EventSubplatformWorkspace({
 
               return (
                 <div
-                  key={p.id}
+                  key={p.enrollmentId || p.id}
                   className="p-5 rounded-2xl bg-slate-900/70 border border-slate-800 hover:border-slate-700 transition-all space-y-4"
                 >
                   <div className="flex items-start justify-between gap-3">
@@ -1706,19 +1800,43 @@ export default function EventSubplatformWorkspace({
                       <p className="text-xs text-slate-400">{p.name} &bull; {p.college || 'Institution'}</p>
                     </div>
 
-                    <div className="shrink-0 text-right">
-                      {p.submissionStatus === 'ROUND_1_APPROVED' ? (
-                        <span className="px-2.5 py-1 rounded-full bg-emerald-500/10 border border-emerald-500/40 text-emerald-400 text-[10px] font-bold">
-                          ✓ PPT Approved
-                        </span>
-                      ) : p.submissionStatus === 'FINALIST' ? (
-                        <span className="px-2.5 py-1 rounded-full bg-amber-500/20 border border-amber-500/40 text-amber-300 text-[10px] font-bold">
-                          🏆 Grand Finalist
-                        </span>
-                      ) : (
-                        <span className="px-2.5 py-1 rounded-full bg-slate-800 border border-slate-700 text-slate-400 text-[10px] font-bold">
-                          Under Evaluation
-                        </span>
+                    <div className="shrink-0 text-right space-y-1">
+                      <div>
+                        {p.submissionStatus === 'ROUND_1_APPROVED' ? (
+                          <span className="px-2.5 py-1 rounded-full bg-emerald-500/10 border border-emerald-500/40 text-emerald-400 text-[10px] font-bold">
+                            ✓ PPT Approved
+                          </span>
+                        ) : p.submissionStatus === 'FINALIST' ? (
+                          <span className="px-2.5 py-1 rounded-full bg-amber-500/20 border border-amber-500/40 text-amber-300 text-[10px] font-bold">
+                            🏆 Grand Finalist
+                          </span>
+                        ) : (
+                          <span className="px-2.5 py-1 rounded-full bg-slate-800 border border-slate-700 text-slate-400 text-[10px] font-bold">
+                            Under Evaluation
+                          </span>
+                        )}
+                      </div>
+                      {(p.ticketStatus === 'CHECKED_IN' ||
+                        p.ticketStatus === 'ISSUED' ||
+                        p.ticketStatus === 'PENDING_APPROVAL') && (
+                        <div>
+                          <span
+                            className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[9px] font-mono font-bold border ${
+                              p.ticketStatus === 'CHECKED_IN'
+                                ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
+                                : p.ticketStatus === 'ISSUED'
+                                ? 'bg-cyan-500/15 text-cyan-300 border-cyan-500/30'
+                                : 'bg-amber-500/15 text-amber-300 border-amber-500/30'
+                            }`}
+                          >
+                            <Ticket className="w-2.5 h-2.5" />
+                            {p.ticketStatus === 'CHECKED_IN'
+                              ? 'Checked In'
+                              : p.ticketStatus === 'ISSUED'
+                              ? 'Ticket Approved'
+                              : 'Ticket Pending'}
+                          </span>
+                        </div>
                       )}
                     </div>
                   </div>
@@ -2757,7 +2875,9 @@ export default function EventSubplatformWorkspace({
                     <button
                       type="button"
                       disabled={ticketActionId === activeTicketUser.id}
-                      onClick={() => handleIssueTicket(activeTicketUser.id)}
+                      onClick={() =>
+                        handleIssueTicket(activeTicketUser.id, activeTicketUser.enrollmentId)
+                      }
                       className="px-4 py-2 rounded-xl bg-gradient-to-r from-[#FF5722] to-amber-500 hover:brightness-110 text-white text-xs font-bold shadow flex items-center gap-1.5 shrink-0 disabled:opacity-50"
                     >
                       <Ticket className="w-3.5 h-3.5" />
@@ -2799,7 +2919,8 @@ export default function EventSubplatformWorkspace({
                 passType={
                   useCustomGuestTicket
                     ? ticketPassType
-                    : activeTicketUser?.ticketPassType || ticketPassType
+                    : activeTicketUser?.ticketPassType ||
+                      getDefaultPassTypeForCategory(activeTicketUser?.category)
                 }
                 eventDate={
                   useCustomGuestTicket
@@ -2855,9 +2976,9 @@ export default function EventSubplatformWorkspace({
             </div>
           </div>
 
-          {/* Registered Participants Ticket Registry Table */}
+          {/* Registered Attendees Ticket Registry Table */}
           <div className="space-y-4">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
               <div className="relative flex-1 max-w-md">
                 <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-3" />
                 <input
@@ -2869,31 +2990,57 @@ export default function EventSubplatformWorkspace({
                 />
               </div>
 
-              <div className="flex flex-wrap gap-1.5">
-                {(['ALL', 'REQUESTED', 'PENDING', 'ISSUED', 'CHECKED_IN'] as const).map((f) => (
-                  <button
-                    key={f}
-                    type="button"
-                    onClick={() => setTicketFilter(f)}
-                    className={`px-3 py-1.5 rounded-lg text-[11px] font-bold transition-all ${
-                      ticketFilter === f
-                        ? f === 'REQUESTED'
-                          ? 'bg-amber-500 text-slate-950'
-                          : 'bg-orange-500 text-white'
-                        : 'bg-slate-900 text-slate-400 border border-slate-800 hover:text-white'
-                    }`}
-                  >
-                    {f === 'ALL'
-                      ? 'All'
-                      : f === 'REQUESTED'
-                      ? `Requested (${requestedTicketsCount})`
-                      : f === 'PENDING'
-                      ? 'Pending Ticket'
-                      : f === 'ISSUED'
-                      ? 'Issued'
-                      : 'Checked In'}
-                  </button>
-                ))}
+              <div className="flex flex-col sm:flex-row sm:items-center gap-2">
+                <div className="flex flex-wrap gap-1.5">
+                  {(
+                    [
+                      { id: 'ALL' as const, label: 'All Roles' },
+                      { id: 'PARTICIPANT' as const, label: 'Participants' },
+                      { id: 'MENTOR_JURY' as const, label: 'Mentors / Jury' },
+                      { id: 'TECHNICAL_COORDINATOR' as const, label: 'Tech Coordinators' },
+                    ] as const
+                  ).map((rf) => (
+                    <button
+                      key={rf.id}
+                      type="button"
+                      onClick={() => setTicketRoleFilter(rf.id)}
+                      className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold transition-all ${
+                        ticketRoleFilter === rf.id
+                          ? 'bg-cyan-600 text-white shadow'
+                          : 'bg-slate-900 text-slate-400 border border-slate-800 hover:text-white'
+                      }`}
+                    >
+                      {rf.label}
+                    </button>
+                  ))}
+                </div>
+
+                <div className="flex flex-wrap gap-1.5">
+                  {(['ALL', 'REQUESTED', 'PENDING', 'ISSUED', 'CHECKED_IN'] as const).map((f) => (
+                    <button
+                      key={f}
+                      type="button"
+                      onClick={() => setTicketFilter(f)}
+                      className={`px-3 py-1.5 rounded-lg text-[11px] font-bold transition-all ${
+                        ticketFilter === f
+                          ? f === 'REQUESTED'
+                            ? 'bg-amber-500 text-slate-950'
+                            : 'bg-orange-500 text-white'
+                          : 'bg-slate-900 text-slate-400 border border-slate-800 hover:text-white'
+                      }`}
+                    >
+                      {f === 'ALL'
+                        ? 'All'
+                        : f === 'REQUESTED'
+                        ? `Requested (${requestedTicketsCount})`
+                        : f === 'PENDING'
+                        ? 'Pending Ticket'
+                        : f === 'ISSUED'
+                        ? 'Issued'
+                        : 'Checked In'}
+                    </button>
+                  ))}
+                </div>
               </div>
             </div>
 
@@ -2902,7 +3049,7 @@ export default function EventSubplatformWorkspace({
                 <table className="w-full text-left text-xs">
                   <thead className="bg-slate-950 border-b border-slate-800 text-[11px] font-mono uppercase text-slate-400">
                     <tr>
-                      <th className="p-3.5">Registered Participant</th>
+                      <th className="p-3.5">Attendee &amp; Role</th>
                       <th className="p-3.5">Organization / Institution</th>
                       <th className="p-3.5 text-center">Ticket Status &amp; ID</th>
                       <th className="p-3.5 text-right">Actions</th>
@@ -2912,7 +3059,7 @@ export default function EventSubplatformWorkspace({
                     {ticketParticipants.length === 0 ? (
                       <tr>
                         <td colSpan={4} className="p-8 text-center text-slate-500">
-                          No registered participants match your filter. Use the Onboard tab to add participants.
+                          No registered attendees match your filter. Use the Onboard tab to add participants or staff.
                         </td>
                       </tr>
                     ) : (
@@ -2920,11 +3067,14 @@ export default function EventSubplatformWorkspace({
                         const isIssued = p.ticketStatus === 'ISSUED' || p.ticketStatus === 'CHECKED_IN';
                         const isRequested = p.ticketStatus === 'PENDING_APPROVAL';
                         const isCheckedIn = p.ticketStatus === 'CHECKED_IN';
-                        const isSelected = activeTicketUser?.id === p.id && !useCustomGuestTicket;
+                        const isSelected =
+                          (activeTicketUser?.enrollmentId || activeTicketUser?.id) ===
+                            (p.enrollmentId || p.id) && !useCustomGuestTicket;
+                        const roleCat = p.category || 'PARTICIPANT';
 
                         return (
                           <tr
-                            key={p.id}
+                            key={p.enrollmentId || p.id}
                             className={`hover:bg-slate-800/40 ${
                               isRequested ? 'bg-amber-950/15' : isSelected ? 'bg-orange-950/20' : ''
                             }`}
@@ -2932,6 +3082,21 @@ export default function EventSubplatformWorkspace({
                             <td className="p-3.5">
                               <div className="flex flex-wrap items-center gap-1.5">
                                 <span className="font-bold text-white">{p.name}</span>
+                                <span
+                                  className={`px-1.5 py-0.5 rounded font-mono text-[10px] font-bold border ${
+                                    roleCat === 'MENTOR_JURY'
+                                      ? 'bg-amber-500/15 text-amber-300 border-amber-500/35'
+                                      : roleCat === 'TECHNICAL_COORDINATOR'
+                                      ? 'bg-indigo-500/15 text-indigo-300 border-indigo-500/35'
+                                      : 'bg-emerald-500/10 text-emerald-300 border-emerald-500/30'
+                                  }`}
+                                >
+                                  {roleCat === 'MENTOR_JURY'
+                                    ? 'Mentor / Jury'
+                                    : roleCat === 'TECHNICAL_COORDINATOR'
+                                    ? 'Tech Coord'
+                                    : 'Participant'}
+                                </span>
                                 <span className="px-1.5 py-0.5 rounded bg-slate-800 text-cyan-300 font-mono text-[10px] border border-slate-700">
                                   {p.eventType || eventType}
                                 </span>
@@ -2984,7 +3149,7 @@ export default function EventSubplatformWorkspace({
                                 type="button"
                                 onClick={() => {
                                   setUseCustomGuestTicket(false);
-                                  setSelectedTicketUserId(p.id);
+                                  setSelectedTicketUserId(p.enrollmentId || p.id);
                                   document.getElementById('ticket-preview-anchor')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
                                 }}
                                 className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 text-[11px] font-semibold"
@@ -2997,7 +3162,7 @@ export default function EventSubplatformWorkspace({
                                   <button
                                     type="button"
                                     disabled={ticketActionId === p.id}
-                                    onClick={() => handleIssueTicket(p.id)}
+                                    onClick={() => handleIssueTicket(p.id, p.enrollmentId)}
                                     className="px-2.5 py-1 rounded-lg bg-gradient-to-r from-emerald-600 to-teal-600 hover:brightness-110 text-white text-[11px] font-bold disabled:opacity-50"
                                   >
                                     {ticketActionId === p.id ? 'Approving...' : 'Approve Ticket'}
@@ -3005,7 +3170,7 @@ export default function EventSubplatformWorkspace({
                                   <button
                                     type="button"
                                     disabled={ticketActionId === p.id}
-                                    onClick={() => handleRevokeTicket(p.id)}
+                                    onClick={() => handleRevokeTicket(p.id, p.enrollmentId)}
                                     className="px-2.5 py-1 rounded-lg bg-rose-950/60 hover:bg-rose-900 text-rose-300 border border-rose-700/60 text-[11px] font-bold disabled:opacity-50"
                                   >
                                     Decline
@@ -3015,7 +3180,7 @@ export default function EventSubplatformWorkspace({
                                 <button
                                   type="button"
                                   disabled={ticketActionId === p.id}
-                                  onClick={() => handleIssueTicket(p.id)}
+                                  onClick={() => handleIssueTicket(p.id, p.enrollmentId)}
                                   className="px-2.5 py-1 rounded-lg bg-gradient-to-r from-[#FF5722] to-amber-500 hover:brightness-110 text-white text-[11px] font-bold disabled:opacity-50"
                                 >
                                   {ticketActionId === p.id ? 'Creating...' : 'Create Ticket'}
@@ -3025,7 +3190,9 @@ export default function EventSubplatformWorkspace({
                                   <button
                                     type="button"
                                     disabled={ticketActionId === p.id}
-                                    onClick={() => handleCheckInTicket(p.id, !isCheckedIn)}
+                                    onClick={() =>
+                                      handleCheckInTicket(p.id, !isCheckedIn, p.enrollmentId)
+                                    }
                                     className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border disabled:opacity-50 ${
                                       isCheckedIn
                                         ? 'bg-slate-800 text-amber-300 border-slate-700 hover:bg-slate-700'
@@ -3038,7 +3205,7 @@ export default function EventSubplatformWorkspace({
                                   <button
                                     type="button"
                                     disabled={ticketActionId === p.id}
-                                    onClick={() => handleRevokeTicket(p.id)}
+                                    onClick={() => handleRevokeTicket(p.id, p.enrollmentId)}
                                     title="Revoke Ticket"
                                     className="p-1.5 rounded-lg bg-slate-900 hover:bg-rose-950/60 text-slate-400 hover:text-rose-400 border border-slate-800 hover:border-rose-700/50 inline-flex items-center align-middle disabled:opacity-50"
                                   >
@@ -4139,7 +4306,8 @@ export default function EventSubplatformWorkspace({
                   handleApproveParticipant(
                     certModalUser.id,
                     certModalAward,
-                    certModalIncludeParticipation
+                    certModalIncludeParticipation,
+                    certModalUser.enrollmentId
                   )
                 }
                 className="px-5 py-2 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:brightness-110 text-white font-bold text-xs shadow disabled:opacity-50"
@@ -4196,7 +4364,13 @@ export default function EventSubplatformWorkspace({
               <button
                 type="button"
                 disabled={awardingId === certRejectUser.id}
-                onClick={() => handleRejectCertificate(certRejectUser.id, certRejectReason)}
+                onClick={() =>
+                  handleRejectCertificate(
+                    certRejectUser.id,
+                    certRejectReason,
+                    certRejectUser.enrollmentId
+                  )
+                }
                 className="px-5 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-white font-bold text-xs shadow disabled:opacity-50"
               >
                 {awardingId === certRejectUser.id ? 'Updating...' : 'Confirm Decline'}

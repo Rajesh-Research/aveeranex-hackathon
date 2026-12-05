@@ -1,9 +1,17 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getAuthUserFromRequest, toPublicUser } from '@/lib/auth';
-import { updateUser } from '@/lib/db';
+import {
+  buildEffectiveEnrollmentsForUser,
+  getEnrollmentById,
+  getEnrollmentsByUserId,
+  getUserById,
+  updateEventEnrollment,
+  updateUser,
+} from '@/lib/db';
 import {
   formatCalendarDateRange,
   inferEventType,
+  isSameEvent,
   isValidIsoCalendarDate,
 } from '@/lib/eventStatus';
 import { TicketAttendanceMode } from '@/lib/types';
@@ -17,18 +25,9 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: 'Unauthorized. Please log in.' }, { status: 401 });
     }
 
-    if (user.ticketStatus === 'ISSUED' || user.ticketStatus === 'CHECKED_IN') {
-      return NextResponse.json(
-        {
-          message: 'Your entry ticket is already approved and issued!',
-          user: toPublicUser(user),
-        },
-        { status: 200 }
-      );
-    }
-
     const body = await request.json();
     const {
+      enrollmentId,
       eventType,
       assignedEvent,
       attendanceMode,
@@ -38,7 +37,48 @@ export async function POST(request: NextRequest) {
       contact,
     } = body;
 
-    const cleanEvent = (assignedEvent || user.assignedEvent || user.presentedOn || '').trim();
+    const isMultiEnrollment =
+      typeof enrollmentId === 'string' && enrollmentId.startsWith('enr_');
+    const targetEnr = isMultiEnrollment ? await getEnrollmentById(enrollmentId) : undefined;
+
+    if (isMultiEnrollment) {
+      if (!targetEnr) {
+        return NextResponse.json({ error: 'Enrollment record not found.' }, { status: 404 });
+      }
+      if (targetEnr.userId !== user.id) {
+        return NextResponse.json({ error: 'Forbidden.' }, { status: 403 });
+      }
+      if (targetEnr.ticketStatus === 'ISSUED' || targetEnr.ticketStatus === 'CHECKED_IN') {
+        const rows = await getEnrollmentsByUserId(user.id);
+        return NextResponse.json(
+          {
+            message: 'Your entry ticket for this event is already approved and issued!',
+            user: toPublicUser(user),
+            enrollment: targetEnr,
+            enrollments: buildEffectiveEnrollmentsForUser(user, rows),
+          },
+          { status: 200 }
+        );
+      }
+    } else if (user.ticketStatus === 'ISSUED' || user.ticketStatus === 'CHECKED_IN') {
+      const rows = await getEnrollmentsByUserId(user.id);
+      return NextResponse.json(
+        {
+          message: 'Your entry ticket is already approved and issued!',
+          user: toPublicUser(user),
+          enrollments: buildEffectiveEnrollmentsForUser(user, rows),
+        },
+        { status: 200 }
+      );
+    }
+
+    const cleanEvent = (
+      assignedEvent ||
+      targetEnr?.eventName ||
+      user.assignedEvent ||
+      user.presentedOn ||
+      ''
+    ).trim();
     if (!cleanEvent) {
       return NextResponse.json(
         { error: 'Please select an Event Name or enter it manually.' },
@@ -70,7 +110,7 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const cleanContact = typeof contact === 'string' ? contact.trim() : '';
+    const cleanContact = typeof contact === 'string' ? contact.trim() : user.contact?.trim() || '';
     if (!cleanContact) {
       return NextResponse.json(
         { error: 'Contact / WhatsApp number is required.' },
@@ -86,13 +126,35 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const resolvedEventType = inferEventType(eventType, cleanEvent);
+    const resolvedEventType = inferEventType(eventType || targetEnr?.eventType, cleanEvent);
     const mode: TicketAttendanceMode = attendanceMode;
 
+    const passTypePrefix =
+      user.category === 'MENTOR_JURY'
+        ? mode === 'ONLINE'
+          ? 'ONLINE MENTOR / JURY PASS'
+          : 'OFFLINE MENTOR / JURY PASS'
+        : user.category === 'TECHNICAL_COORDINATOR'
+        ? mode === 'ONLINE'
+          ? 'ONLINE TECH COORDINATOR PASS'
+          : 'OFFLINE TECH COORDINATOR PASS'
+        : mode === 'ONLINE'
+        ? 'ONLINE PARTICIPANT PASS'
+        : 'OFFLINE PARTICIPANT PASS';
+
+    const venueSource = targetEnr?.ticketVenue || user.ticketVenue;
+    const computedVenue =
+      mode === 'ONLINE'
+        ? 'Online / Virtual Event Access'
+        : venueSource && !/online|virtual/i.test(venueSource)
+        ? venueSource
+        : 'Official Event Venue';
+
+    const existingConfigSource = targetEnr?.ticketConfig || user.ticketConfig;
     let existingCfg: Record<string, unknown> = {};
-    if (user.ticketConfig && typeof user.ticketConfig === 'string') {
+    if (existingConfigSource && typeof existingConfigSource === 'string') {
       try {
-        const parsed = JSON.parse(user.ticketConfig);
+        const parsed = JSON.parse(existingConfigSource);
         if (parsed && typeof parsed === 'object') {
           existingCfg = parsed;
         }
@@ -109,21 +171,62 @@ export async function POST(request: NextRequest) {
       eventType: resolvedEventType,
     };
 
+    const cleanTeamName =
+      typeof teamName === 'string' && teamName.trim()
+        ? teamName.trim()
+        : targetEnr?.teamName || user.teamName;
+
+    if (targetEnr) {
+      const updatedEnr = await updateEventEnrollment(targetEnr.id, {
+        ticketStatus: 'PENDING_APPROVAL',
+        eventName: cleanEvent,
+        eventType: resolvedEventType,
+        ticketAttendanceMode: mode,
+        ticketEventDate: formattedDateRange,
+        ticketPassType: passTypePrefix,
+        ticketVenue: computedVenue,
+        ticketRemarks: undefined,
+        teamName: cleanTeamName,
+        contact: cleanContact,
+        ticketConfig: JSON.stringify(mergedCfg),
+      });
+
+      if (isSameEvent(user.assignedEvent || user.presentedOn, cleanEvent)) {
+        await updateUser(user.id, {
+          ticketStatus: 'PENDING_APPROVAL',
+          eventType: resolvedEventType,
+          ticketAttendanceMode: mode,
+          ticketEventDate: formattedDateRange,
+          ticketPassType: passTypePrefix,
+          ticketVenue: computedVenue,
+          ticketRemarks: undefined,
+          teamName: cleanTeamName,
+          contact: cleanContact,
+          assignedEvent: cleanEvent,
+          presentedOn: cleanEvent,
+          ticketConfig: JSON.stringify(mergedCfg),
+        });
+      }
+
+      const refreshedUser = (await getUserById(user.id)) || user;
+      const rows = await getEnrollmentsByUserId(user.id);
+      return NextResponse.json({
+        message: 'Entry ticket request submitted for Event Host Admin / Event Coordinator approval!',
+        user: toPublicUser(refreshedUser),
+        enrollment: updatedEnr,
+        enrollments: buildEffectiveEnrollmentsForUser(refreshedUser, rows),
+      });
+    }
+
     const updated = await updateUser(user.id, {
       ticketStatus: 'PENDING_APPROVAL',
       eventType: resolvedEventType,
       ticketAttendanceMode: mode,
       ticketEventDate: formattedDateRange,
-      ticketPassType:
-        mode === 'ONLINE' ? 'ONLINE PARTICIPANT PASS' : 'OFFLINE PARTICIPANT PASS',
-      ticketVenue:
-        mode === 'ONLINE'
-          ? 'Online / Virtual Event Access'
-          : user.ticketVenue && !/online|virtual/i.test(user.ticketVenue)
-          ? user.ticketVenue
-          : 'Official Event Venue',
+      ticketPassType: passTypePrefix,
+      ticketVenue: computedVenue,
       ticketRemarks: undefined,
-      teamName: typeof teamName === 'string' && teamName.trim() ? teamName.trim() : user.teamName,
+      teamName: cleanTeamName,
       contact: cleanContact,
       assignedEvent: cleanEvent,
       presentedOn: cleanEvent,
@@ -134,9 +237,11 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: 'User not found.' }, { status: 404 });
     }
 
+    const rows = await getEnrollmentsByUserId(user.id);
     return NextResponse.json({
       message: 'Entry ticket request submitted for Event Host Admin / Event Coordinator approval!',
       user: toPublicUser(updated),
+      enrollments: buildEffectiveEnrollmentsForUser(updated, rows),
     });
   } catch (error: any) {
     console.error('Ticket request error:', error);

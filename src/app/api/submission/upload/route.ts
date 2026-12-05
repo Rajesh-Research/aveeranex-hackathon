@@ -1,6 +1,14 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getAuthUserFromRequest, toPublicUser } from '@/lib/auth';
-import { updateUser, getAllUsers } from '@/lib/db';
+import {
+  buildEffectiveEnrollmentsForUser,
+  getAllUsers,
+  getEnrollmentById,
+  getEnrollmentsByUserId,
+  getUserById,
+  updateEventEnrollment,
+  updateUser,
+} from '@/lib/db';
 import { sendProjectSubmissionAlert } from '@/lib/notifications';
 import { isEventHostOrCoordinator, isSameEvent } from '@/lib/eventStatus';
 import fs from 'fs';
@@ -19,9 +27,28 @@ export async function POST(request: NextRequest) {
 
     const formData = await request.formData();
     const file = formData.get('file') as File | null;
-    const assignedEvent = (formData.get('assignedEvent') as string) || caller.assignedEvent || 'Aveeranex Innovate Nov 2026';
+    const enrollmentId = ((formData.get('enrollmentId') as string) || '').trim();
+    const rawAssignedEvent = (formData.get('assignedEvent') as string) || '';
     const githubUrl = (formData.get('githubUrl') as string) || '';
     const notes = (formData.get('notes') as string) || '';
+
+    const isMultiEnrollment = enrollmentId.startsWith('enr_');
+    const targetEnr = isMultiEnrollment ? await getEnrollmentById(enrollmentId) : undefined;
+    if (isMultiEnrollment) {
+      if (!targetEnr) {
+        return NextResponse.json({ error: 'Enrollment record not found.' }, { status: 404 });
+      }
+      if (targetEnr.userId !== caller.id) {
+        return NextResponse.json({ error: 'Forbidden.' }, { status: 403 });
+      }
+    }
+
+    const assignedEvent =
+      rawAssignedEvent.trim() ||
+      targetEnr?.eventName ||
+      caller.assignedEvent ||
+      caller.presentedOn ||
+      'Aveeranex Innovate Nov 2026';
 
     if (!file) {
       return NextResponse.json({ error: 'Please choose a submission file (PDF or PPT, max 10 MB).' }, { status: 400 });
@@ -74,24 +101,61 @@ export async function POST(request: NextRequest) {
       ? `${(file.size / (1024 * 1024)).toFixed(2)} MB` 
       : `${(file.size / 1024).toFixed(1)} KB`;
 
-    const round = (formData.get('round') as string) || caller.submissionRound || 'Round 1: Abstract & PPT';
+    const round = (formData.get('round') as string) || targetEnr?.submissionRound || caller.submissionRound || 'Round 1: Abstract & PPT';
+    const submittedAtIso = new Date().toISOString();
 
-    // Update user in DB
-    const updated = await updateUser(caller.id, {
-      assignedEvent,
-      submissionFileUrl,
-      submissionFileName: file.name,
-      submissionFileSize: fileSizeStr,
-      submissionFileType: fileExt.slice(1).toUpperCase(),
-      submissionGithubUrl: githubUrl,
-      submissionNotes: notes,
-      submissionRound: round,
-      submissionStatus: 'PENDING_REVIEW',
-      submittedAt: new Date().toISOString(),
-    });
+    let updatedEnr = null;
+    let updated = caller;
 
-    if (!updated) {
-      return NextResponse.json({ error: 'Failed to update submission record.' }, { status: 500 });
+    if (targetEnr) {
+      updatedEnr = await updateEventEnrollment(targetEnr.id, {
+        eventName: assignedEvent,
+        submissionFileUrl,
+        submissionFileName: file.name,
+        submissionFileSize: fileSizeStr,
+        submissionFileType: fileExt.slice(1).toUpperCase(),
+        submissionGithubUrl: githubUrl,
+        submissionNotes: notes,
+        submissionRound: round,
+        submissionStatus: 'PENDING_REVIEW',
+        submittedAt: submittedAtIso,
+      });
+
+      if (isSameEvent(caller.assignedEvent || caller.presentedOn, assignedEvent)) {
+        const synced = await updateUser(caller.id, {
+          assignedEvent,
+          submissionFileUrl,
+          submissionFileName: file.name,
+          submissionFileSize: fileSizeStr,
+          submissionFileType: fileExt.slice(1).toUpperCase(),
+          submissionGithubUrl: githubUrl,
+          submissionNotes: notes,
+          submissionRound: round,
+          submissionStatus: 'PENDING_REVIEW',
+          submittedAt: submittedAtIso,
+        });
+        if (synced) updated = synced;
+      } else {
+        updated = (await getUserById(caller.id)) || caller;
+      }
+    } else {
+      const updatedDirect = await updateUser(caller.id, {
+        assignedEvent,
+        submissionFileUrl,
+        submissionFileName: file.name,
+        submissionFileSize: fileSizeStr,
+        submissionFileType: fileExt.slice(1).toUpperCase(),
+        submissionGithubUrl: githubUrl,
+        submissionNotes: notes,
+        submissionRound: round,
+        submissionStatus: 'PENDING_REVIEW',
+        submittedAt: submittedAtIso,
+      });
+
+      if (!updatedDirect) {
+        return NextResponse.json({ error: 'Failed to update submission record.' }, { status: 500 });
+      }
+      updated = updatedDirect;
     }
 
     // Determine target Event Host Admin & Event Coordinator emails for this event (never route to Super Admin)
@@ -116,10 +180,13 @@ export async function POST(request: NextRequest) {
       notes
     ).catch((err) => console.error('Error sending project submission email:', err));
 
+    const rows = await getEnrollmentsByUserId(caller.id);
     return NextResponse.json({
       message:
         'Project presentation submitted successfully! Your Event Host Admin & Event Coordinator have been notified for evaluation.',
       user: toPublicUser(updated),
+      ...(updatedEnr ? { enrollment: updatedEnr } : {}),
+      enrollments: buildEffectiveEnrollmentsForUser(updated, rows),
     });
   } catch (error: any) {
     console.error('Submission upload error:', error);

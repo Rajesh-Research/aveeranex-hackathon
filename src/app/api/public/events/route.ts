@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { getAllUsers } from '@/lib/db';
+import { getAllEnrollments, getAllUsers } from '@/lib/db';
 import { EVENT_TYPES, EventType, User } from '@/lib/types';
 import {
   PublicShowcaseEvent,
@@ -7,6 +7,7 @@ import {
   parseEventEndDate,
   isEventDatePassed,
   inferEventType,
+  isSameEvent,
 } from '@/lib/eventStatus';
 
 export const dynamic = 'force-dynamic';
@@ -67,7 +68,11 @@ function buildBaselineShowcaseEvent(
 export async function GET() {
   try {
     const now = new Date();
-    const allUsers = await getAllUsers();
+    const [allUsers, allEnrollments] = await Promise.all([
+      getAllUsers(),
+      getAllEnrollments(),
+    ]);
+    const userById = new Map(allUsers.map((u) => [u.id, u]));
     const approvedHosts = allUsers.filter(
       (u) => u.eventApproved && Boolean((u.assignedEvent || u.presentedOn)?.trim())
     );
@@ -149,16 +154,32 @@ export async function GET() {
     const showcaseEvents: PublicShowcaseEvent[] = [];
 
     for (const [key, rec] of Array.from(hostMap.entries())) {
-      const matchingUsers = allUsers.filter((p) => {
-        const pEv = (p.assignedEvent || p.presentedOn || '').trim().toLowerCase();
-        return pEv === key;
-      });
-      const participantCount = matchingUsers.filter(
-        (p) => (p.category || 'PARTICIPANT') === 'PARTICIPANT'
-      ).length;
-      const approvedCerts = matchingUsers.filter(
-        (p) => p.certificateStatus === 'APPROVED' && Boolean(p.certificateId)
-      );
+      const participantIds = new Set<string>();
+      const approvedCertIds = new Map<string, string>();
+
+      for (const p of allUsers) {
+        const pEv = (p.assignedEvent || p.presentedOn || '').trim();
+        if (!pEv || !isSameEvent(rec.name, pEv)) continue;
+        if ((p.category || 'PARTICIPANT') === 'PARTICIPANT') {
+          participantIds.add(p.id);
+        }
+        if (p.certificateStatus === 'APPROVED' && p.certificateId) {
+          approvedCertIds.set(p.id, p.certificateId);
+        }
+      }
+
+      for (const enr of allEnrollments) {
+        if (!isSameEvent(rec.name, enr.eventName)) continue;
+        const parent = userById.get(enr.userId);
+        if (!parent || (parent.category || 'PARTICIPANT') === 'PARTICIPANT') {
+          participantIds.add(enr.userId);
+        }
+        if (enr.certificateStatus === 'APPROVED' && enr.certificateId) {
+          approvedCertIds.set(enr.id, enr.certificateId);
+        }
+      }
+
+      const approvedCertList = Array.from(approvedCertIds.values());
       const endDate = parseEventEndDate(rec.dates, now);
       const passed = isEventDatePassed(rec.dates, now);
 
@@ -176,27 +197,43 @@ export async function GET() {
         description: rec.description,
         status: passed ? 'COMPLETED' : 'LIVE',
         endDateIso: endDate ? endDate.toISOString() : null,
-        participantCount,
-        approvedCertCount: approvedCerts.length,
-        sampleCertificateId: approvedCerts[0]?.certificateId || null,
+        participantCount: participantIds.size,
+        approvedCertCount: approvedCertList.length,
+        sampleCertificateId: approvedCertList[0] || null,
       });
     }
 
     // Always include baseline Completed Edition "AVEERANEX INNOVATE - NOV'26" unless already registered
     const baselineKey = BASELINE_EVENT_NAME.toLowerCase();
     if (!hostMap.has(baselineKey)) {
-      const baselineUsers = allUsers.filter((p) => {
-        const pEv = (p.assignedEvent || p.presentedOn || '').trim().toLowerCase();
-        return pEv.includes('aveeranex innovate');
-      });
-      const baselineParticipants = baselineUsers.filter(
-        (p) => (p.category || 'PARTICIPANT') === 'PARTICIPANT'
-      ).length;
-      const baselineCerts = baselineUsers.filter(
-        (p) => p.certificateStatus === 'APPROVED' && Boolean(p.certificateId)
-      ).length;
+      const baselineParticipantIds = new Set<string>();
+      const baselineCertKeys = new Set<string>();
 
-      showcaseEvents.push(buildBaselineShowcaseEvent(baselineParticipants, baselineCerts));
+      for (const p of allUsers) {
+        const pEv = (p.assignedEvent || p.presentedOn || '').trim().toLowerCase();
+        if (!pEv.includes('aveeranex innovate')) continue;
+        if ((p.category || 'PARTICIPANT') === 'PARTICIPANT') {
+          baselineParticipantIds.add(p.id);
+        }
+        if (p.certificateStatus === 'APPROVED' && p.certificateId) {
+          baselineCertKeys.add(p.certificateId);
+        }
+      }
+
+      for (const enr of allEnrollments) {
+        if (!enr.eventName.trim().toLowerCase().includes('aveeranex innovate')) continue;
+        const parent = userById.get(enr.userId);
+        if (!parent || (parent.category || 'PARTICIPANT') === 'PARTICIPANT') {
+          baselineParticipantIds.add(enr.userId);
+        }
+        if (enr.certificateStatus === 'APPROVED' && enr.certificateId) {
+          baselineCertKeys.add(enr.certificateId);
+        }
+      }
+
+      showcaseEvents.push(
+        buildBaselineShowcaseEvent(baselineParticipantIds.size, baselineCertKeys.size)
+      );
     }
 
     // Sort: LIVE first (soonest endDateIso first, undated live events after dated live events),

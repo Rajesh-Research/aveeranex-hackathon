@@ -176,6 +176,64 @@ export interface User {
   resetPasswordExpires?: string;
 }
 
+export interface EventEnrollment {
+  id: string;
+  userId: string;
+  eventName: string;
+  eventType: string;
+  teamName?: string;
+  topicTitle?: string;
+  topicDomain?: string;
+  contact?: string;
+
+  // Entry Ticket
+  ticketId?: string;
+  ticketStatus: TicketStatus;
+  ticketIssuedAt?: string;
+  ticketIssuedBy?: string;
+  ticketPassType?: string;
+  ticketVenue?: string;
+  ticketEventDate?: string;
+  ticketGate?: string;
+  ticketTheme?: TicketTheme;
+  ticketConfig?: string;
+  ticketAttendanceMode?: TicketAttendanceMode;
+  ticketRemarks?: string;
+
+  // Submission & Evaluation
+  submissionFileUrl?: string;
+  submissionFileName?: string;
+  submissionFileSize?: string;
+  submissionFileType?: string;
+  submissionGithubUrl?: string;
+  submissionNotes?: string;
+  submissionRound?: string;
+  submissionStatus?: 'PENDING_REVIEW' | 'ROUND_1_APPROVED' | 'ROUND_2_APPROVED' | 'FINALIST' | 'NEEDS_REVISION' | 'REJECTED';
+  submissionFeedback?: string;
+  submittedAt?: string;
+  scoreInnovation?: number;
+  scoreTechnical?: number;
+  scorePresentation?: number;
+  scoreImpact?: number;
+  leaderboardScore?: number;
+  leaderboardRank?: number;
+  isFinalist?: boolean;
+
+  // Certificate
+  certificateStatus: CertificateStatus;
+  certificateId?: string;
+  participationCertificateId?: string;
+  certificateApprovedAt?: string;
+  certificateApprovedBy?: string;
+  rejectionReason?: string;
+  awardLevel?: AwardLevel;
+  awardOrientation?: 'landscape' | 'portrait';
+  runnerTheme?: 'white' | 'black';
+
+  createdAt: string;
+  updatedAt?: string;
+}
+
 export interface PublicParticipantInfo {
   id: string;
   name: string;
@@ -268,6 +326,10 @@ export interface PublicParticipantInfo {
   ticketConfig?: string;
   ticketAttendanceMode?: TicketAttendanceMode;
   ticketRemarks?: string;
+
+  // Multi-event enrollment projection / registry
+  enrollmentId?: string;
+  enrollments?: EventEnrollment[];
 }
 
 export interface CertificateVerificationData {

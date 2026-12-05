@@ -1,11 +1,18 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getAuthUserFromRequest, toPublicUser } from '@/lib/auth';
-import { getAllUsers, isPostgresConnected } from '@/lib/db';
+import {
+  buildEffectiveEnrollmentsForUser,
+  getAllEnrollments,
+  getAllUsers,
+  isPostgresConnected,
+  projectUserWithEnrollment,
+} from '@/lib/db';
 import {
   isSuperAdminUser,
   isEventHostOrCoordinator,
   isSameEvent,
 } from '@/lib/eventStatus';
+import { EventEnrollment, PublicParticipantInfo } from '@/lib/types';
 
 export const dynamic = 'force-dynamic';
 
@@ -26,27 +33,64 @@ export async function GET(request: NextRequest) {
       );
     }
 
-    const allUsers = await getAllUsers();
+    const [allUsers, allEnrollments] = await Promise.all([
+      getAllUsers(),
+      getAllEnrollments(),
+    ]);
     // Exclude all Super Admins from user lists
     const nonRootUsers = allUsers.filter((u) => !isSuperAdminUser(u));
+    const userById = new Map(nonRootUsers.map((u) => [u.id, u]));
+    const enrollmentsByUser = new Map<string, EventEnrollment[]>();
+    for (const enr of allEnrollments) {
+      const list = enrollmentsByUser.get(enr.userId) || [];
+      list.push(enr);
+      enrollmentsByUser.set(enr.userId, list);
+    }
+
     const callerEvent = (caller.assignedEvent || caller.presentedOn || '').trim();
 
-    // Super Admin sees all participants (read-only) and hosts/coordinators;
-    // Host Admins / Event Coordinators strictly see only their own event's non-host users.
-    const visibleUsers = isSuperAdmin
-      ? nonRootUsers
-      : !callerEvent
-      ? []
-      : nonRootUsers.filter(
-          (u) =>
-            u.id !== caller.id &&
-            u.role !== 'admin' &&
-            u.category !== 'ADMIN' &&
-            u.category !== 'EVENT_COORDINATOR' &&
-            isSameEvent(callerEvent, u.assignedEvent || u.presentedOn)
-        );
+    // Super Admin sees all users (read-only on participants) with their full multi-event enrollments list;
+    // Host Admins / Event Coordinators see only their own event's non-host users + projected multi-event enrollments.
+    let publicList: PublicParticipantInfo[] = [];
 
-    const publicList = visibleUsers.map(toPublicUser);
+    if (isSuperAdmin) {
+      publicList = nonRootUsers.map((u) => ({
+        ...toPublicUser(u),
+        enrollments: buildEffectiveEnrollmentsForUser(u, enrollmentsByUser.get(u.id) || []),
+      }));
+    } else if (callerEvent) {
+      const scopedMap = new Map<string, PublicParticipantInfo>();
+      for (const u of nonRootUsers) {
+        if (
+          u.id === caller.id ||
+          u.role === 'admin' ||
+          u.category === 'ADMIN' ||
+          u.category === 'EVENT_COORDINATOR'
+        ) {
+          continue;
+        }
+        if (isSameEvent(callerEvent, u.assignedEvent || u.presentedOn)) {
+          scopedMap.set(u.id, toPublicUser(u));
+        }
+      }
+
+      for (const enr of allEnrollments) {
+        if (!isSameEvent(callerEvent, enr.eventName)) continue;
+        const parent = userById.get(enr.userId);
+        if (
+          !parent ||
+          parent.id === caller.id ||
+          parent.role === 'admin' ||
+          parent.category === 'ADMIN' ||
+          parent.category === 'EVENT_COORDINATOR'
+        ) {
+          continue;
+        }
+        scopedMap.set(parent.id, toPublicUser(projectUserWithEnrollment(parent, enr)));
+      }
+
+      publicList = Array.from(scopedMap.values());
+    }
 
     const stats = {
       total: publicList.length,

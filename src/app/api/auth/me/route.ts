@@ -1,7 +1,15 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getAuthUserFromRequest, toPublicUser } from '@/lib/auth';
-import { getAllUsers } from '@/lib/db';
-import { isEventHostOrCoordinator, isSameEvent } from '@/lib/eventStatus';
+import {
+  buildEffectiveEnrollmentsForUser,
+  getAllUsers,
+  getEnrollmentsByUserId,
+} from '@/lib/db';
+import {
+  isEventHostOrCoordinator,
+  isSameEvent,
+  normalizeEventName,
+} from '@/lib/eventStatus';
 
 export const dynamic = 'force-dynamic';
 
@@ -12,13 +20,26 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ user: null }, { status: 401 });
     }
 
+    const userEnrollments = await getEnrollmentsByUserId(user.id);
+    const enrollments = buildEffectiveEnrollmentsForUser(user, userEnrollments);
+
     let hostTicketConfig: string | null = user.ticketConfig || null;
-    if (
-      user.ticketId &&
-      (user.ticketStatus === 'ISSUED' || user.ticketStatus === 'CHECKED_IN')
-    ) {
-      try {
-        const allUsers = await getAllUsers();
+    const hostTicketConfigsByEvent: Record<string, string> = {};
+
+    try {
+      const allUsers = await getAllUsers();
+      for (const u of allUsers) {
+        if (!isEventHostOrCoordinator(u) || !u.ticketConfig) continue;
+        const evKey = normalizeEventName(u.assignedEvent || u.presentedOn);
+        if (evKey && !hostTicketConfigsByEvent[evKey]) {
+          hostTicketConfigsByEvent[evKey] = u.ticketConfig;
+        }
+      }
+
+      if (
+        user.ticketId &&
+        (user.ticketStatus === 'ISSUED' || user.ticketStatus === 'CHECKED_IN')
+      ) {
         const userEvent = (user.assignedEvent || user.presentedOn || '').trim();
         const matchingHost =
           allUsers.find(
@@ -37,15 +58,17 @@ export async function GET(request: NextRequest) {
         if (matchingHost?.ticketConfig) {
           hostTicketConfig = matchingHost.ticketConfig;
         }
-      } catch {
-        // Keep existing user ticketConfig fallback
       }
+    } catch {
+      // Keep existing fallback
     }
 
     return NextResponse.json(
       {
         user: toPublicUser(user),
+        enrollments,
         hostTicketConfig,
+        hostTicketConfigsByEvent,
       },
       {
         headers: {

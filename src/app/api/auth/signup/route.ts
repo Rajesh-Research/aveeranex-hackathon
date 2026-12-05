@@ -1,7 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 import bcrypt from 'bcryptjs';
-import { getUserByEmail, createUser } from '@/lib/db';
+import { getUserByEmail, createUser, createEventEnrollment } from '@/lib/db';
 import { signToken, toPublicUser } from '@/lib/auth';
+import { inferEventType } from '@/lib/eventStatus';
 import {
   sendRegistrationEmailAlert,
   syncToGoogleSheets,
@@ -58,21 +59,10 @@ export async function POST(request: NextRequest) {
 
     // Role-specific validation
     if (category === 'PARTICIPANT') {
-      const isCompetitionFormat =
-        !eventType || eventType === 'Hackathon' || eventType === 'Competition';
-      if (
-        !college?.trim() ||
-        !location?.trim() ||
-        !state?.trim() ||
-        !presentedOn?.trim() ||
-        (isCompetitionFormat &&
-          (!teamName?.trim() || !topicTitle?.trim() || !topicDomain?.trim()))
-      ) {
+      if (!college?.trim() || !location?.trim() || !state?.trim()) {
         return NextResponse.json(
           {
-            error: isCompetitionFormat
-              ? 'All participant fields (Team Name, College, Location, Topic, Domain, Event) are required.'
-              : 'Institution / Organization, City, State, and Selected Event are required.',
+            error: 'Institution / Organization, City / Location, and State are required.',
           },
           { status: 400 }
         );
@@ -121,9 +111,20 @@ export async function POST(request: NextRequest) {
 
     const userRole: UserRole = category === 'ADMIN' ? 'admin' : 'user';
     const isHostCategory = category === 'EVENT_COORDINATOR' || category === 'ADMIN';
-    const resolvedEventName = isHostCategory
-      ? assignedEvent?.trim() || presentedOn?.trim() || "AVEERANEX INNOVATE - NOV'26"
-      : presentedOn?.trim() || assignedEvent?.trim() || "AVEERANEX INNOVATE - NOV'26";
+    const participantChosenEvent = (presentedOn || assignedEvent || '').trim();
+    const resolvedEventName =
+      category === 'PARTICIPANT'
+        ? participantChosenEvent
+        : isHostCategory
+        ? assignedEvent?.trim() || presentedOn?.trim() || "AVEERANEX INNOVATE - NOV'26"
+        : presentedOn?.trim() || assignedEvent?.trim() || "AVEERANEX INNOVATE - NOV'26";
+
+    const resolvedEventType =
+      category === 'PARTICIPANT'
+        ? participantChosenEvent
+          ? inferEventType(eventType, participantChosenEvent)
+          : undefined
+        : eventType?.trim() || 'Hackathon';
 
     // Create user
     const newUser = await createUser({
@@ -153,8 +154,8 @@ export async function POST(request: NextRequest) {
       technicalResponsibility: technicalResponsibility?.trim(),
       committeeRole: committeeRole?.trim(),
       linkedinUrl: linkedinUrl?.trim(),
-      assignedEvent: resolvedEventName,
-      eventType: eventType?.trim() || 'Hackathon',
+      assignedEvent: category === 'PARTICIPANT' ? participantChosenEvent || undefined : resolvedEventName,
+      eventType: resolvedEventType,
       eventRounds: eventRounds?.trim(),
       eventDates: eventDates?.trim(),
       eventPrizes: eventPrizes?.trim(),
@@ -163,6 +164,18 @@ export async function POST(request: NextRequest) {
       eventApproved: false,
       canApproveCertificates: false, // Must be granted by Super Admin!
     });
+
+    if (category === 'PARTICIPANT' && participantChosenEvent) {
+      await createEventEnrollment({
+        userId: newUser.id,
+        eventName: participantChosenEvent,
+        eventType: resolvedEventType,
+        teamName: teamName?.trim(),
+        topicTitle: topicTitle?.trim(),
+        topicDomain: topicDomain?.trim(),
+        contact: contact.trim(),
+      }).catch((err) => console.error('Initial enrollment creation note:', err));
+    }
 
     // Dispatch background alerts
     await Promise.allSettled([
