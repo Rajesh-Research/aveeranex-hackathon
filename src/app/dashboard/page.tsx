@@ -886,6 +886,13 @@ export default function DashboardPage() {
     ? formatCalendarDateRange(ticketStartDate, ticketEndDate || ticketStartDate)
     : null;
 
+  const previewMappedTicketStatus =
+    previewTicketState === 'ISSUED'
+      ? ('ISSUED' as const)
+      : previewTicketState === 'PENDING'
+      ? ('PENDING_APPROVAL' as const)
+      : ('NOT_ISSUED' as const);
+
   const previewParticipantEnrollments: EventEnrollment[] =
     previewCategory === 'PARTICIPANT'
       ? [
@@ -897,9 +904,9 @@ export default function DashboardPage() {
             teamName: activeUser.teamName || 'Neural Ninjas',
             topicTitle: activeUser.topicTitle || 'Autonomous Cloud Security Mesh',
             topicDomain: activeUser.topicDomain || 'AI & Cybersecurity',
-            ticketId: 'AVX-TKT-2026-001',
-            ticketStatus: 'ISSUED',
-            ticketIssuedAt: '2026-11-01T10:00:00.000Z',
+            ticketId: previewTicketState === 'ISSUED' ? 'AVX-TKT-2026-001' : undefined,
+            ticketStatus: previewMappedTicketStatus,
+            ticketIssuedAt: previewTicketState === 'ISSUED' ? '2026-11-01T10:00:00.000Z' : undefined,
             ticketPassType: 'PARTICIPANT PASS',
             ticketVenue: 'Aveeranex Innovation Hub, Hyderabad',
             ticketEventDate: '14 Nov 2026 - 16 Nov 2026',
@@ -941,16 +948,17 @@ export default function DashboardPage() {
             eventType: 'Summit',
             teamName: activeUser.teamName || 'Individual Attendee',
             topicTitle: 'AI Infrastructure Keynote Track',
-            ticketId: 'AVX-TKT-2026-002',
-            ticketStatus: 'PENDING_APPROVAL',
+            ticketId: previewTicketState === 'ISSUED' ? 'AVX-TKT-2026-002' : undefined,
+            ticketStatus: previewMappedTicketStatus,
+            ticketIssuedAt: previewTicketState === 'ISSUED' ? '2026-11-06T10:00:00.000Z' : undefined,
             ticketPassType: 'PARTICIPANT PASS',
-            ticketEventDate: '18 Dec 2026 - 19 Dec 2026',
+            ticketEventDate: '8 DEC - 9 DEC 2026',
             ticketAttendanceMode: 'ONLINE',
             ticketConfig: JSON.stringify({
               eventType: 'Summit',
               attendanceMode: 'ONLINE',
-              requestedStartDate: '2026-12-18',
-              requestedEndDate: '2026-12-19',
+              requestedStartDate: '2026-12-08',
+              requestedEndDate: '2026-12-09',
             }),
             certificateStatus: 'NOT_REQUESTED',
             createdAt: '2026-11-05T11:00:00.000Z',
@@ -2321,7 +2329,20 @@ export default function DashboardPage() {
                 ticketId={effectiveRecord.ticketId}
                 ticketStatus={effectiveRecord.ticketStatus}
                 passType={effectiveRecord.ticketPassType || 'PARTICIPANT PASS'}
-                eventDate={effectiveRecord.ticketEventDate || effectiveRecord.eventDates || 'Scheduled Event Date'}
+                eventDate={
+                  (hasConcreteEventSchedule(effectiveRecord.ticketEventDate)
+                    ? effectiveRecord.ticketEventDate
+                    : (() => {
+                        const matched = publicEventOptions.find((ev) =>
+                          isSameEvent(ev.name, effectiveRecord.assignedEvent || effectiveRecord.presentedOn)
+                        );
+                        return matched?.dates && hasConcreteEventSchedule(matched.dates)
+                          ? matched.dates.trim()
+                          : effectiveRecord.ticketEventDate;
+                      })()) ||
+                  effectiveRecord.eventDates ||
+                  'Scheduled Event Date'
+                }
                 venue={effectiveRecord.ticketVenue || 'Official Event Venue'}
                 gate={effectiveRecord.ticketGate || 'Gate A • Main Entry'}
                 teamName={effectiveRecord.teamName}
@@ -2419,7 +2440,7 @@ export default function DashboardPage() {
                   </div>
                 </div>
                 <div className="p-3 rounded-xl bg-slate-950/70 border border-slate-800 space-y-0.5">
-                  <span className="text-[10px] font-mono text-slate-400 uppercase">Selected Calendar Date(s)</span>
+                  <span className="text-[10px] font-mono text-slate-400 uppercase">Event Schedule / Dates</span>
                   <div className="font-bold text-white">{effectiveRecord.ticketEventDate || 'Scheduled Date'}</div>
                 </div>
                 <div className="p-3 rounded-xl bg-slate-950/70 border border-slate-800 space-y-0.5">
