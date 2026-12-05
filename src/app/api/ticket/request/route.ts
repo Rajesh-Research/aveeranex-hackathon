@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getAuthUserFromRequest, toPublicUser } from '@/lib/auth';
 import {
   buildEffectiveEnrollmentsForUser,
+  getAllUsers,
   getEnrollmentById,
   getEnrollmentsByUserId,
   getUserById,
@@ -10,10 +11,14 @@ import {
 } from '@/lib/db';
 import {
   formatCalendarDateRange,
+  hasConcreteEventSchedule,
   inferEventType,
+  isEventHostOrCoordinator,
   isSameEvent,
   isValidIsoCalendarDate,
+  parseEventDateRangeIso,
 } from '@/lib/eventStatus';
+import { BASELINE_EVENT_NAME } from '@/lib/homeShowcase';
 import { TicketAttendanceMode } from '@/lib/types';
 
 export const dynamic = 'force-dynamic';
@@ -33,6 +38,7 @@ export async function POST(request: NextRequest) {
       attendanceMode,
       startDate,
       endDate,
+      eventDate,
       teamName,
       contact,
     } = body;
@@ -95,33 +101,89 @@ export async function POST(request: NextRequest) {
 
     const cleanStart = typeof startDate === 'string' ? startDate.trim() : '';
     const cleanEnd = typeof endDate === 'string' ? endDate.trim() : '';
+    const rawEventDate = typeof eventDate === 'string' ? eventDate.trim() : '';
 
-    if (!isValidIsoCalendarDate(cleanStart)) {
-      return NextResponse.json(
-        { error: 'Please choose a valid Event Start Date from the calendar.' },
-        { status: 400 }
-      );
+    // Check Event Host Admin / Event Coordinator schedule so attendees get official dates printed directly
+    let hostScheduleDate = '';
+    let hostOfflineVenue = '';
+    try {
+      const allUsers = await getAllUsers();
+      const matchingHost =
+        allUsers.find(
+          (u) =>
+            isEventHostOrCoordinator(u) &&
+            isSameEvent(u.assignedEvent || u.presentedOn, cleanEvent) &&
+            hasConcreteEventSchedule(u.ticketEventDate || u.eventDates)
+        ) ||
+        allUsers.find(
+          (u) =>
+            isEventHostOrCoordinator(u) &&
+            isSameEvent(u.assignedEvent || u.presentedOn, cleanEvent)
+        );
+      if (matchingHost) {
+        const rawHostDate = (matchingHost.ticketEventDate || matchingHost.eventDates || '').trim();
+        if (hasConcreteEventSchedule(rawHostDate)) {
+          hostScheduleDate = rawHostDate;
+        }
+        const rawHostVenue = (matchingHost.ticketVenue || '').trim();
+        if (rawHostVenue && !/online|virtual|zoom|meet/i.test(rawHostVenue)) {
+          hostOfflineVenue = rawHostVenue;
+        }
+      }
+    } catch {
+      // Safe fallback
+    }
+    if (!hostScheduleDate && isSameEvent(cleanEvent, BASELINE_EVENT_NAME)) {
+      hostScheduleDate = '22 November 2026';
     }
 
-    if (cleanEnd && (!isValidIsoCalendarDate(cleanEnd) || cleanEnd < cleanStart)) {
-      return NextResponse.json(
-        { error: 'End Date must be a valid calendar date on or after Start Date.' },
-        { status: 400 }
-      );
+    let formattedDateRange: string | null = null;
+    let resolvedStartIso: string | undefined;
+    let resolvedEndIso: string | undefined;
+
+    if (hostScheduleDate) {
+      formattedDateRange = hostScheduleDate;
+      const parsedRange = parseEventDateRangeIso(hostScheduleDate);
+      resolvedStartIso =
+        parsedRange?.startIso || (isValidIsoCalendarDate(cleanStart) ? cleanStart : undefined);
+      resolvedEndIso =
+        parsedRange?.endIso ||
+        (isValidIsoCalendarDate(cleanEnd) ? cleanEnd : resolvedStartIso);
+    } else if (!cleanStart && hasConcreteEventSchedule(rawEventDate)) {
+      formattedDateRange = rawEventDate;
+      const parsedRange = parseEventDateRangeIso(rawEventDate);
+      resolvedStartIso = parsedRange?.startIso;
+      resolvedEndIso = parsedRange?.endIso || resolvedStartIso;
+    } else {
+      if (!isValidIsoCalendarDate(cleanStart)) {
+        return NextResponse.json(
+          { error: 'Please choose a valid Event Start Date from the calendar.' },
+          { status: 400 }
+        );
+      }
+
+      if (cleanEnd && (!isValidIsoCalendarDate(cleanEnd) || cleanEnd < cleanStart)) {
+        return NextResponse.json(
+          { error: 'End Date must be a valid calendar date on or after Start Date.' },
+          { status: 400 }
+        );
+      }
+
+      formattedDateRange = formatCalendarDateRange(cleanStart, cleanEnd || cleanStart);
+      if (!formattedDateRange) {
+        return NextResponse.json(
+          { error: 'Unable to parse the selected calendar date range.' },
+          { status: 400 }
+        );
+      }
+      resolvedStartIso = cleanStart;
+      resolvedEndIso = cleanEnd || cleanStart;
     }
 
     const cleanContact = typeof contact === 'string' ? contact.trim() : user.contact?.trim() || '';
     if (!cleanContact) {
       return NextResponse.json(
         { error: 'Contact / WhatsApp number is required.' },
-        { status: 400 }
-      );
-    }
-
-    const formattedDateRange = formatCalendarDateRange(cleanStart, cleanEnd || cleanStart);
-    if (!formattedDateRange) {
-      return NextResponse.json(
-        { error: 'Unable to parse the selected calendar date range.' },
         { status: 400 }
       );
     }
@@ -142,7 +204,7 @@ export async function POST(request: NextRequest) {
         ? 'ONLINE PARTICIPANT PASS'
         : 'OFFLINE PARTICIPANT PASS';
 
-    const venueSource = targetEnr?.ticketVenue || user.ticketVenue;
+    const venueSource = targetEnr?.ticketVenue || user.ticketVenue || hostOfflineVenue;
     const computedVenue =
       mode === 'ONLINE'
         ? 'Online / Virtual Event Access'
@@ -165,8 +227,8 @@ export async function POST(request: NextRequest) {
 
     const mergedCfg = {
       ...existingCfg,
-      requestedStartDate: cleanStart,
-      requestedEndDate: cleanEnd || cleanStart,
+      ...(resolvedStartIso ? { requestedStartDate: resolvedStartIso } : {}),
+      ...(resolvedEndIso ? { requestedEndDate: resolvedEndIso } : {}),
       attendanceMode: mode,
       eventType: resolvedEventType,
     };

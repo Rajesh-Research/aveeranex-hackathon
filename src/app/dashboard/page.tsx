@@ -52,6 +52,8 @@ import {
   isSameEvent,
   normalizeEventName,
   isCertGenerationEnabledForEvent,
+  hasConcreteEventSchedule,
+  parseEventDateRangeIso,
 } from '@/lib/eventStatus';
 import { resolveEventSocialLinks } from '@/lib/ticketBulkUtils';
 import CertificateCanvas, { CertificateTemplateConfig } from '@/components/CertificateCanvas';
@@ -352,6 +354,23 @@ export default function DashboardPage() {
     fetchUserData();
   }, []);
 
+  const matchedTicketHostEv = !useCustomTicketEvent
+    ? publicEventOptions.find((ev) => isSameEvent(ev.name, ticketEventName))
+    : undefined;
+  const hostScheduledEventDate =
+    matchedTicketHostEv?.dates && hasConcreteEventSchedule(matchedTicketHostEv.dates)
+      ? matchedTicketHostEv.dates.trim()
+      : '';
+
+  useEffect(() => {
+    if (!hostScheduledEventDate) return;
+    const parsedRange = parseEventDateRangeIso(hostScheduledEventDate);
+    if (parsedRange) {
+      setTicketStartDate(parsedRange.startIso);
+      setTicketEndDate(parsedRange.endIso);
+    }
+  }, [hostScheduledEventDate]);
+
   const handleRequestCertificate = async () => {
     setRequesting(true);
     setActionMessage(null);
@@ -403,13 +422,24 @@ export default function DashboardPage() {
       setTicketActionError('Please select an approved event or enter the event name manually.');
       return;
     }
-    if (!ticketStartDate) {
-      setTicketActionError('Please choose a Start Date from the calendar.');
-      return;
-    }
-    if (ticketEndDate && ticketEndDate < ticketStartDate) {
-      setTicketActionError('End Date cannot be earlier than Start Date.');
-      return;
+
+    const matchedEvObj = !useCustomTicketEvent
+      ? publicEventOptions.find((ev) => isSameEvent(ev.name, ticketEventName))
+      : undefined;
+    const matchedHostDate =
+      matchedEvObj?.dates && hasConcreteEventSchedule(matchedEvObj.dates)
+        ? matchedEvObj.dates.trim()
+        : '';
+
+    if (!matchedHostDate) {
+      if (!ticketStartDate) {
+        setTicketActionError('Please choose a Start Date from the calendar.');
+        return;
+      }
+      if (ticketEndDate && ticketEndDate < ticketStartDate) {
+        setTicketActionError('End Date cannot be earlier than Start Date.');
+        return;
+      }
     }
     if (!ticketContact.trim()) {
       setTicketActionError('Contact / WhatsApp number is required for ticket generation.');
@@ -437,8 +467,11 @@ export default function DashboardPage() {
           eventType: ticketEventType,
           assignedEvent: ticketEventName.trim(),
           attendanceMode: ticketAttendanceMode,
-          startDate: ticketStartDate,
-          endDate: ticketEndDate || ticketStartDate,
+          ...(matchedHostDate ? { eventDate: matchedHostDate } : {}),
+          ...(ticketStartDate ? { startDate: ticketStartDate } : {}),
+          ...(ticketEndDate || ticketStartDate
+            ? { endDate: ticketEndDate || ticketStartDate }
+            : {}),
           teamName: ticketTeamName.trim(),
           contact: ticketContact.trim(),
         }),
@@ -848,11 +881,7 @@ export default function DashboardPage() {
   const otherTicketLiveEvents = livePublicEvents.filter(
     (ev) => ev.eventType.toLowerCase() !== ticketEventType.toLowerCase()
   );
-  const selectedTicketEventObj = !useCustomTicketEvent
-    ? publicEventOptions.find(
-        (ev) => ev.name.trim().toLowerCase() === ticketEventName.trim().toLowerCase()
-      )
-    : undefined;
+  const selectedTicketEventObj = matchedTicketHostEv;
   const formattedTicketDatePreview = ticketStartDate
     ? formatCalendarDateRange(ticketStartDate, ticketEndDate || ticketStartDate)
     : null;
@@ -2059,35 +2088,54 @@ export default function DashboardPage() {
                       ))}
                     </div>
                   </div>
-                  <div>
-                    <label className="block text-[11px] font-semibold text-slate-300 mb-1">
-                      Start Date <span className="text-rose-400">*</span>
-                    </label>
-                    <input
-                      type="date"
-                      required
-                      value={ticketStartDate}
-                      onChange={(e) => {
-                        setTicketStartDate(e.target.value);
-                        if (ticketEndDate && e.target.value && ticketEndDate < e.target.value) {
-                          setTicketEndDate(e.target.value);
-                        }
-                      }}
-                      className="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-white text-xs outline-none focus:border-orange-400 [color-scheme:dark]"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-[11px] font-semibold text-slate-300 mb-1">
-                      End Date
-                    </label>
-                    <input
-                      type="date"
-                      min={ticketStartDate || undefined}
-                      value={ticketEndDate}
-                      onChange={(e) => setTicketEndDate(e.target.value)}
-                      className="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-white text-xs outline-none focus:border-orange-400 [color-scheme:dark]"
-                    />
-                  </div>
+                  {hostScheduledEventDate ? (
+                    <div className="sm:col-span-2 p-2.5 rounded-xl bg-cyan-950/35 border border-cyan-500/35 flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <div className="text-[10px] font-mono font-bold uppercase text-cyan-300">
+                          Event Schedule (Auto-Filled by Host)
+                        </div>
+                        <div className="text-xs font-bold text-white flex items-center gap-1.5 mt-0.5">
+                          <Calendar className="w-3.5 h-3.5 text-orange-400 shrink-0" />
+                          <span>{hostScheduledEventDate}</span>
+                        </div>
+                      </div>
+                      <span className="px-2 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-500/40 text-emerald-300 font-mono text-[10px] font-bold">
+                        Printed on Ticket
+                      </span>
+                    </div>
+                  ) : (
+                    <>
+                      <div>
+                        <label className="block text-[11px] font-semibold text-slate-300 mb-1">
+                          Start Date <span className="text-rose-400">*</span>
+                        </label>
+                        <input
+                          type="date"
+                          required
+                          value={ticketStartDate}
+                          onChange={(e) => {
+                            setTicketStartDate(e.target.value);
+                            if (ticketEndDate && e.target.value && ticketEndDate < e.target.value) {
+                              setTicketEndDate(e.target.value);
+                            }
+                          }}
+                          className="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-white text-xs outline-none focus:border-orange-400 [color-scheme:dark]"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-semibold text-slate-300 mb-1">
+                          End Date
+                        </label>
+                        <input
+                          type="date"
+                          min={ticketStartDate || undefined}
+                          value={ticketEndDate}
+                          onChange={(e) => setTicketEndDate(e.target.value)}
+                          className="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-white text-xs outline-none focus:border-orange-400 [color-scheme:dark]"
+                        />
+                      </div>
+                    </>
+                  )}
                 </div>
 
                 <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
@@ -2624,68 +2672,85 @@ export default function DashboardPage() {
                 </div>
               </div>
 
-              {/* 4. Calendar Date Selection */}
-              <div className="p-4 rounded-2xl bg-slate-950/80 border border-slate-800 space-y-3">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <label className="text-xs font-semibold text-slate-200 flex items-center gap-1.5">
-                    <Calendar className="w-4 h-4 text-orange-400" />
-                    <span>
-                      4. Event Dates Selection (Calendar) <span className="text-rose-400">*</span>
+              {/* 4. Event Dates (Auto-Filled from Event Host when available) */}
+              {hostScheduledEventDate ? (
+                <div className="p-4 rounded-2xl bg-slate-950/80 border border-cyan-500/35 space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="text-xs font-semibold text-slate-200 flex items-center gap-1.5">
+                      <Calendar className="w-4 h-4 text-orange-400" />
+                      <span>4. Event Dates (Auto-Filled from Event Host)</span>
+                    </div>
+                    <span className="text-[11px] font-mono text-emerald-300 bg-emerald-500/15 border border-emerald-500/40 px-2.5 py-0.5 rounded-full font-bold">
+                      Printed Directly on Ticket
                     </span>
-                  </label>
+                  </div>
+                  <div className="px-4 py-3 rounded-xl bg-slate-900/90 border border-slate-700/80 flex flex-wrap items-center justify-between gap-3">
+                    <div className="flex items-center gap-2.5 text-sm font-bold text-white">
+                      <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+                      <span>{hostScheduledEventDate}</span>
+                    </div>
+                    <span className="text-[11px] text-slate-400">
+                      Official schedule set by Event Host Admin / Event Coordinator — no manual date entry needed.
+                    </span>
+                  </div>
+                </div>
+              ) : (
+                <div className="p-4 rounded-2xl bg-slate-950/80 border border-slate-800 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <label className="text-xs font-semibold text-slate-200 flex items-center gap-1.5">
+                      <Calendar className="w-4 h-4 text-orange-400" />
+                      <span>
+                        4. Event Dates Selection (Calendar) <span className="text-rose-400">*</span>
+                      </span>
+                    </label>
+                  </div>
 
-                  {selectedTicketEventObj?.dates && (
-                    <span className="text-[11px] font-mono text-cyan-300 bg-cyan-950/50 border border-cyan-800/70 px-2.5 py-0.5 rounded-full">
-                      Host Schedule: {selectedTicketEventObj.dates}
-                    </span>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <div>
+                      <label className="block text-[11px] font-medium text-slate-400 mb-1">
+                        Start Date <span className="text-rose-400">*</span>
+                      </label>
+                      <input
+                        type="date"
+                        required
+                        value={ticketStartDate}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          setTicketStartDate(val);
+                          if (ticketEndDate && val && ticketEndDate < val) {
+                            setTicketEndDate(val);
+                          }
+                          setTicketActionError(null);
+                        }}
+                        className="w-full px-3.5 py-2.5 rounded-xl bg-slate-900 border border-slate-700 text-white text-xs focus:border-orange-400 outline-none [color-scheme:dark]"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-[11px] font-medium text-slate-400 mb-1">
+                        End Date <span className="text-slate-500">(Optional for multi-day event)</span>
+                      </label>
+                      <input
+                        type="date"
+                        min={ticketStartDate || undefined}
+                        value={ticketEndDate}
+                        onChange={(e) => {
+                          setTicketEndDate(e.target.value);
+                          setTicketActionError(null);
+                        }}
+                        className="w-full px-3.5 py-2.5 rounded-xl bg-slate-900 border border-slate-700 text-white text-xs focus:border-orange-400 outline-none [color-scheme:dark]"
+                      />
+                    </div>
+                  </div>
+
+                  {formattedTicketDatePreview && (
+                    <div className="text-[11px] text-emerald-300 font-mono flex items-center gap-1.5">
+                      <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                      <span>Selected Ticket Date(s): {formattedTicketDatePreview}</span>
+                    </div>
                   )}
                 </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                  <div>
-                    <label className="block text-[11px] font-medium text-slate-400 mb-1">
-                      Start Date <span className="text-rose-400">*</span>
-                    </label>
-                    <input
-                      type="date"
-                      required
-                      value={ticketStartDate}
-                      onChange={(e) => {
-                        const val = e.target.value;
-                        setTicketStartDate(val);
-                        if (ticketEndDate && val && ticketEndDate < val) {
-                          setTicketEndDate(val);
-                        }
-                        setTicketActionError(null);
-                      }}
-                      className="w-full px-3.5 py-2.5 rounded-xl bg-slate-900 border border-slate-700 text-white text-xs focus:border-orange-400 outline-none [color-scheme:dark]"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block text-[11px] font-medium text-slate-400 mb-1">
-                      End Date <span className="text-slate-500">(Optional for multi-day event)</span>
-                    </label>
-                    <input
-                      type="date"
-                      min={ticketStartDate || undefined}
-                      value={ticketEndDate}
-                      onChange={(e) => {
-                        setTicketEndDate(e.target.value);
-                        setTicketActionError(null);
-                      }}
-                      className="w-full px-3.5 py-2.5 rounded-xl bg-slate-900 border border-slate-700 text-white text-xs focus:border-orange-400 outline-none [color-scheme:dark]"
-                    />
-                  </div>
-                </div>
-
-                {formattedTicketDatePreview && (
-                  <div className="text-[11px] text-emerald-300 font-mono flex items-center gap-1.5">
-                    <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-                    <span>Selected Ticket Date(s): {formattedTicketDatePreview}</span>
-                  </div>
-                )}
-              </div>
+              )}
 
               {/* 5. Team Name, Email ID, Contact Number */}
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">

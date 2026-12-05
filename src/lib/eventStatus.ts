@@ -263,6 +263,141 @@ export function formatCalendarDateRange(
   return formatIsoCalendarDate(cleanStart);
 }
 
+export function hasConcreteEventSchedule(dateStr?: string | null): boolean {
+  const cleaned = (dateStr || '').trim();
+  if (!cleaned) return false;
+  return !/^(upcoming|tbd|to be announced|ongoing|scheduled event date|upcoming event date)$/i.test(
+    cleaned
+  );
+}
+
+function toIsoDate(year: number, monthIdx: number, day: number): string | null {
+  if (monthIdx < 0 || monthIdx > 11 || day < 1 || day > 31) return null;
+  const d = new Date(Date.UTC(year, monthIdx, day));
+  if (
+    isNaN(d.getTime()) ||
+    d.getUTCFullYear() !== year ||
+    d.getUTCMonth() !== monthIdx ||
+    d.getUTCDate() !== day
+  ) {
+    return null;
+  }
+  return `${String(year).padStart(4, '0')}-${String(monthIdx + 1).padStart(2, '0')}-${String(
+    day
+  ).padStart(2, '0')}`;
+}
+
+function parseDateSegmentToIso(
+  seg: string,
+  fallbackYear: number,
+  fallbackMonthIdx: number | null
+): string | null {
+  const normalized = seg
+    .replace(/\b(\d{1,2})(st|nd|rd|th)\b/gi, '$1')
+    .replace(/,/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!normalized) return null;
+
+  const ddMonMatch = normalized.match(
+    /\b(\d{1,2})\s+(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*(?:\s+(20\d{2}))?\b/i
+  );
+  if (ddMonMatch) {
+    const day = Number(ddMonMatch[1]);
+    const monthIdx = MONTH_MAP[ddMonMatch[2].toLowerCase().slice(0, 3)];
+    const yr = ddMonMatch[3] ? Number(ddMonMatch[3]) : fallbackYear;
+    return toIsoDate(yr, monthIdx, day);
+  }
+
+  const monDdMatch = normalized.match(
+    /\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\s+(\d{1,2})(?:\s+(20\d{2}))?\b/i
+  );
+  if (monDdMatch) {
+    const monthIdx = MONTH_MAP[monDdMatch[1].toLowerCase().slice(0, 3)];
+    const day = Number(monDdMatch[2]);
+    const yr = monDdMatch[3] ? Number(monDdMatch[3]) : fallbackYear;
+    return toIsoDate(yr, monthIdx, day);
+  }
+
+  const numericMatch = normalized.match(/\b(\d{1,2})[\/.](\d{1,2})[\/.](\d{2,4})\b/);
+  if (numericMatch) {
+    const first = Number(numericMatch[1]);
+    const second = Number(numericMatch[2]);
+    const yr =
+      numericMatch[3].length === 2 ? 2000 + Number(numericMatch[3]) : Number(numericMatch[3]);
+    let day = first;
+    let month = second;
+    if (first > 12) {
+      day = first;
+      month = second;
+    } else if (second > 12) {
+      day = second;
+      month = first;
+    }
+    return toIsoDate(yr, month - 1, day);
+  }
+
+  if (fallbackMonthIdx !== null) {
+    const dayOnlyMatch = normalized.match(/^(\d{1,2})(?:\s+(20\d{2}))?$/);
+    if (dayOnlyMatch) {
+      const day = Number(dayOnlyMatch[1]);
+      const yr = dayOnlyMatch[2] ? Number(dayOnlyMatch[2]) : fallbackYear;
+      return toIsoDate(yr, fallbackMonthIdx, day);
+    }
+  }
+
+  return null;
+}
+
+export function parseEventDateRangeIso(
+  dateStr?: string | null,
+  referenceNow: Date = new Date()
+): { startIso: string; endIso: string } | null {
+  if (!hasConcreteEventSchedule(dateStr)) return null;
+
+  const cleaned = String(dateStr)
+    .split(/[•|]/)[0]
+    .replace(/[–—]/g, '-')
+    .replace(/\bto\b/gi, '-')
+    .trim();
+
+  const isoMatches = Array.from(cleaned.matchAll(/\b(20\d{2})-(\d{1,2})-(\d{1,2})\b/g));
+  if (isoMatches.length > 0) {
+    const first = isoMatches[0];
+    const last = isoMatches[isoMatches.length - 1];
+    const startIso = toIsoDate(Number(first[1]), Number(first[2]) - 1, Number(first[3]));
+    const endIso = toIsoDate(Number(last[1]), Number(last[2]) - 1, Number(last[3])) || startIso;
+    if (!startIso || !endIso) return null;
+    return endIso < startIso ? { startIso: endIso, endIso: startIso } : { startIso, endIso };
+  }
+
+  const fourDigitYears = Array.from(cleaned.matchAll(/\b(20\d{2})\b/g));
+  const twoDigitYearMatch = cleaned.match(/['’](\d{2})\b/);
+  let resolvedYear = referenceNow.getFullYear();
+  if (fourDigitYears.length > 0) {
+    resolvedYear = Number(fourDigitYears[fourDigitYears.length - 1][1]);
+  } else if (twoDigitYearMatch) {
+    resolvedYear = 2000 + Number(twoDigitYearMatch[1]);
+  }
+
+  const segments = cleaned
+    .split(/\s*-\s*/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+  if (segments.length === 0) return null;
+
+  const firstSeg = segments[0];
+  const lastSeg = segments[segments.length - 1];
+  const startMonth = findMonthIndex(firstSeg);
+  const endMonth = findMonthIndex(lastSeg);
+
+  const startIso = parseDateSegmentToIso(firstSeg, resolvedYear, endMonth);
+  const endIso = parseDateSegmentToIso(lastSeg, resolvedYear, startMonth) || startIso;
+  if (!startIso || !endIso) return null;
+
+  return endIso < startIso ? { startIso: endIso, endIso: startIso } : { startIso, endIso };
+}
+
 export const SUPER_ADMIN_EMAILS = [
   'info@aveeranex.com',
   'kvrkkumarphd@gmail.com',
