@@ -2,18 +2,21 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getAuthUserFromRequest } from '@/lib/auth';
 import { getAllUsers } from '@/lib/db';
 import { syncToGoogleSheets, syncApprovalToGoogleSheets } from '@/lib/notifications';
+import { isSuperAdminUser } from '@/lib/eventStatus';
 
 export const dynamic = 'force-dynamic';
 
 export async function POST(request: NextRequest) {
   try {
     const caller = await getAuthUserFromRequest(request);
-    if (!caller || caller.role !== 'admin') {
-      return NextResponse.json({ error: 'Forbidden. Admin access required.' }, { status: 403 });
+    if (!caller || !isSuperAdminUser(caller)) {
+      return NextResponse.json({ error: 'Forbidden. Super Admin access required.' }, { status: 403 });
     }
 
     const allUsers = await getAllUsers();
-    const participants = allUsers.filter((u) => u.role !== 'admin');
+    const participants = allUsers.filter(
+      (u) => !isSuperAdminUser(u) && u.role !== 'admin'
+    );
 
     let syncedCount = 0;
     for (const p of participants) {

@@ -135,7 +135,7 @@ export async function POST(request: NextRequest) {
     }
 
     return NextResponse.json({
-      message: 'Entry ticket request submitted for Event Host Admin approval!',
+      message: 'Entry ticket request submitted for Event Host Admin / Event Coordinator approval!',
       user: toPublicUser(updated),
     });
   } catch (error: any) {

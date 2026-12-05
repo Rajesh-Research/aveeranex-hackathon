@@ -97,7 +97,7 @@ export async function sendRegistrationEmailAlert(user: User): Promise<boolean> {
 
           <div style="text-align: center; margin-top: 24px;">
             <a href="https://aveeranex-hackathon.vercel.app/admin" style="background: #067f92; color: #ffffff; text-decoration: none; padding: 12px 24px; border-radius: 8px; font-weight: bold; font-size: 14px; display: inline-block;">
-              Open Super Admin Console to Approve Certificate
+              Open Portal Console to View Registration
             </a>
           </div>
 
@@ -251,7 +251,7 @@ export async function sendParticipantWelcomeEmail(user: User): Promise<boolean> 
             </div>
 
             <p style="color: #94a3b8; font-size: 13px; line-height: 1.5;">
-              To claim your official certificate of participation, log in to your dashboard and click <strong>"Generate Certificate"</strong>. Once approved by the Super Admin, your certificate will be available for instant high-definition download and social sharing.
+              To claim your official certificate of participation, log in to your dashboard and click <strong>"Generate Certificate"</strong>. Once approved by your Event Host Admin / Event Coordinator, your certificate will be available for instant high-definition download and social sharing.
             </p>
           </div>
 

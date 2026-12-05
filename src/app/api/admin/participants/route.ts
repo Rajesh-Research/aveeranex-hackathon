@@ -1,6 +1,11 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getAuthUserFromRequest, toPublicUser } from '@/lib/auth';
 import { getAllUsers, isPostgresConnected } from '@/lib/db';
+import {
+  isSuperAdminUser,
+  isEventHostOrCoordinator,
+  isSameEvent,
+} from '@/lib/eventStatus';
 
 export const dynamic = 'force-dynamic';
 
@@ -11,26 +16,35 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ error: 'Unauthorized.' }, { status: 401 });
     }
 
-    const isSuperAdmin = caller.role === 'super_admin' || caller.email.toLowerCase() === 'info@aveeranex.com';
-    const isNormalAdmin = caller.role === 'admin';
+    const isSuperAdmin = isSuperAdminUser(caller);
+    const isHostOrCoord = isEventHostOrCoordinator(caller);
 
-    if (!isSuperAdmin && !isNormalAdmin) {
+    if (!isSuperAdmin && !isHostOrCoord) {
       return NextResponse.json(
-        { error: 'Forbidden. Admin access required.' },
+        { error: 'Forbidden. Admin or Event Coordinator access required.' },
         { status: 403 }
       );
     }
 
     const allUsers = await getAllUsers();
-    // Exclude the root super admin from lists, show all other participants & stakeholders
-    const nonRootUsers = allUsers.filter(
-      (u) => u.email.toLowerCase() !== 'info@aveeranex.com'
-    );
+    // Exclude all Super Admins from user lists
+    const nonRootUsers = allUsers.filter((u) => !isSuperAdminUser(u));
+    const callerEvent = (caller.assignedEvent || caller.presentedOn || '').trim();
 
-    // If caller is normal admin, they can manage participants and see non-admin users
-    const visibleUsers = isSuperAdmin 
-      ? nonRootUsers 
-      : nonRootUsers.filter((u) => u.role !== 'admin' && u.category !== 'ADMIN');
+    // Super Admin sees all participants (read-only) and hosts/coordinators;
+    // Host Admins / Event Coordinators strictly see only their own event's non-host users.
+    const visibleUsers = isSuperAdmin
+      ? nonRootUsers
+      : !callerEvent
+      ? []
+      : nonRootUsers.filter(
+          (u) =>
+            u.id !== caller.id &&
+            u.role !== 'admin' &&
+            u.category !== 'ADMIN' &&
+            u.category !== 'EVENT_COORDINATOR' &&
+            isSameEvent(callerEvent, u.assignedEvent || u.presentedOn)
+        );
 
     const publicList = visibleUsers.map(toPublicUser);
 
@@ -40,7 +54,9 @@ export async function GET(request: NextRequest) {
       mentors: publicList.filter((p) => p.category === 'MENTOR_JURY').length,
       techCoordinators: publicList.filter((p) => p.category === 'TECHNICAL_COORDINATOR').length,
       eventCoordinators: publicList.filter((p) => p.category === 'EVENT_COORDINATOR').length,
-      admins: nonRootUsers.filter((p) => p.role === 'admin' || p.category === 'ADMIN').length,
+      admins: isSuperAdmin
+        ? nonRootUsers.filter((p) => p.role === 'admin' || p.category === 'ADMIN').length
+        : 0,
       pending: publicList.filter((p) => p.certificateStatus === 'PENDING_APPROVAL').length,
       approved: publicList.filter((p) => p.certificateStatus === 'APPROVED').length,
       rejected: publicList.filter((p) => p.certificateStatus === 'REJECTED').length,
@@ -54,6 +70,8 @@ export async function GET(request: NextRequest) {
         participants: publicList,
         stats,
         caller: toPublicUser(caller),
+        isSuperAdmin,
+        hostEvent: callerEvent || null,
       },
       {
         headers: {

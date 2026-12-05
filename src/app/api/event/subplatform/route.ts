@@ -11,7 +11,12 @@ import {
   rejectCertificate,
   issueEventTicket,
 } from '@/lib/db';
-import { UserCategory, AwardLevel, TicketTheme } from '@/lib/types';
+import { UserCategory, AwardLevel, TicketTheme, TicketAttendanceMode } from '@/lib/types';
+import {
+  isSuperAdminUser,
+  isEventHostOrCoordinator,
+  isSameEvent,
+} from '@/lib/eventStatus';
 
 export const dynamic = 'force-dynamic';
 
@@ -22,31 +27,29 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ error: 'Unauthorized.' }, { status: 401 });
     }
 
-    const isHostOrCoord =
-      caller.category === 'ADMIN' ||
-      caller.category === 'EVENT_COORDINATOR' ||
-      caller.role === 'admin' ||
-      caller.role === 'super_admin';
-
+    const callerIsSuperAdmin = isSuperAdminUser(caller);
+    const isHostOrCoord = isEventHostOrCoordinator(caller);
     const isEvaluator =
       caller.category === 'MENTOR_JURY' ||
       caller.category === 'TECHNICAL_COORDINATOR';
 
-    if (!isHostOrCoord && !isEvaluator) {
+    if (!callerIsSuperAdmin && !isHostOrCoord && !isEvaluator) {
       return NextResponse.json({ error: 'Forbidden. Authorized evaluation or host privileges required.' }, { status: 403 });
     }
 
-    const eventScope = (caller.assignedEvent || caller.presentedOn || '').trim().toLowerCase();
+    const eventScope = (caller.assignedEvent || caller.presentedOn || '').trim();
     const allUsers = await getAllUsers();
 
     // Event-wise strict isolation: only return users registered under this host's event
     const eventUsers = allUsers
       .filter((u) => {
-        if (u.email.toLowerCase() === 'info@aveeranex.com') return false;
+        if (isSuperAdminUser(u)) return false;
         if (u.id === caller.id) return false;
-        if (!eventScope) return true; // if host has no event, show all
-        const userEvent = (u.assignedEvent || u.presentedOn || '').trim().toLowerCase();
-        return userEvent === eventScope || userEvent.includes(eventScope) || eventScope.includes(userEvent);
+        if (!callerIsSuperAdmin && (u.role === 'admin' || u.category === 'ADMIN')) {
+          return false;
+        }
+        if (!eventScope) return false;
+        return isSameEvent(eventScope, u.assignedEvent || u.presentedOn);
       })
       .map(toPublicUser);
 
@@ -108,12 +111,17 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: 'Unauthorized.' }, { status: 401 });
     }
 
-    const isHostOrCoord =
-      caller.category === 'ADMIN' ||
-      caller.category === 'EVENT_COORDINATOR' ||
-      caller.role === 'admin' ||
-      caller.role === 'super_admin';
+    if (isSuperAdminUser(caller)) {
+      return NextResponse.json(
+        {
+          error:
+            'Forbidden. Super Admin only approves hosted events in /admin. Participant controls belong exclusively to Event Host Admins and Event Coordinators in their separate Event Space.',
+        },
+        { status: 403 }
+      );
+    }
 
+    const isHostOrCoord = isEventHostOrCoordinator(caller);
     const isEvaluator =
       caller.category === 'MENTOR_JURY' ||
       caller.category === 'TECHNICAL_COORDINATOR';
@@ -135,7 +143,10 @@ export async function POST(request: NextRequest) {
       }
     }
 
-    const hostEventName = caller.assignedEvent || caller.presentedOn || "AVEERANEX INNOVATE - NOV'26";
+    const eventScope = (caller.assignedEvent || caller.presentedOn || '').trim();
+    const isInHostEvent = (u: { assignedEvent?: string; presentedOn?: string }) =>
+      isSameEvent(eventScope, u.assignedEvent || u.presentedOn);
+    const hostEventName = eventScope || "AVEERANEX INNOVATE - NOV'26";
 
     // 1. UPDATE EVENT CONFIGURATION
     if (action === 'UPDATE_EVENT') {
@@ -164,6 +175,12 @@ export async function POST(request: NextRequest) {
       const target = await getUserById(userId);
       if (!target) {
         return NextResponse.json({ error: 'Participant not found.' }, { status: 404 });
+      }
+      if (!isInHostEvent(target)) {
+        return NextResponse.json(
+          { error: 'Forbidden. Participant belongs to another hosted event.' },
+          { status: 403 }
+        );
       }
 
       const updated = await updateUser(userId, {
@@ -194,6 +211,12 @@ export async function POST(request: NextRequest) {
       const target = await getUserById(userId);
       if (!target) {
         return NextResponse.json({ error: 'Participant not found.' }, { status: 404 });
+      }
+      if (!isInHostEvent(target)) {
+        return NextResponse.json(
+          { error: 'Forbidden. Participant belongs to another hosted event.' },
+          { status: 403 }
+        );
       }
 
       const calcTotal =
@@ -358,6 +381,12 @@ export async function POST(request: NextRequest) {
       if (!target) {
         return NextResponse.json({ error: 'Recipient not found.' }, { status: 404 });
       }
+      if (!isInHostEvent(target)) {
+        return NextResponse.json(
+          { error: 'Forbidden. Participant belongs to another hosted event.' },
+          { status: 403 }
+        );
+      }
 
       const updated = await approveCertificate(
         userId,
@@ -377,10 +406,14 @@ export async function POST(request: NextRequest) {
     if (action === 'BULK_APPROVE') {
       const { userIds, awardLevel } = body;
       const allUsers = await getAllUsers();
-      const targetIds: string[] = userIds || allUsers
+      const idFilter = Array.isArray(userIds) ? new Set<string>(userIds) : null;
+      const targetIds: string[] = allUsers
         .filter((u) => {
-          const userEvent = (u.assignedEvent || u.presentedOn || '').trim().toLowerCase();
-          return userEvent === hostEventName.trim().toLowerCase() && (u.category || 'PARTICIPANT') === 'PARTICIPANT';
+          if (isSuperAdminUser(u) || u.id === caller.id) return false;
+          if ((u.category || 'PARTICIPANT') !== 'PARTICIPANT') return false;
+          if (!isInHostEvent(u)) return false;
+          if (idFilter && !idFilter.has(u.id)) return false;
+          return true;
         })
         .map((u) => u.id);
 
@@ -410,6 +443,16 @@ export async function POST(request: NextRequest) {
     // 9. REJECT CERTIFICATE
     if (action === 'REJECT') {
       const { userId, reason } = body;
+      const target = await getUserById(userId);
+      if (!target) {
+        return NextResponse.json({ error: 'Recipient not found.' }, { status: 404 });
+      }
+      if (!isInHostEvent(target)) {
+        return NextResponse.json(
+          { error: 'Forbidden. Participant belongs to another hosted event.' },
+          { status: 403 }
+        );
+      }
       const updated = await rejectCertificate(userId, reason || 'Did not meet event evaluation criteria.');
       return NextResponse.json({
         message: 'Certificate request declined with reviewer remarks.',
@@ -417,13 +460,32 @@ export async function POST(request: NextRequest) {
       });
     }
 
-    // Event-scope isolation helper for Event Ticket management
-    const callerIsSuperAdmin = caller.role === 'super_admin' || caller.email.toLowerCase() === 'info@aveeranex.com';
-    const eventScope = (caller.assignedEvent || caller.presentedOn || '').trim().toLowerCase();
-    const isInHostEvent = (u: { assignedEvent?: string; presentedOn?: string }) => {
-      if (callerIsSuperAdmin || !eventScope) return true;
-      const userEvent = (u.assignedEvent || u.presentedOn || '').trim().toLowerCase();
-      return userEvent === eventScope || userEvent.includes(eventScope) || eventScope.includes(userEvent);
+    const mergeParticipantTicketConfig = (
+      participantTicketCfgStr: string | undefined,
+      targetTicketConfig: string | undefined,
+      targetAttendanceMode: TicketAttendanceMode | undefined,
+      targetEventType: string | undefined
+    ): string | undefined => {
+      if (!targetTicketConfig) return participantTicketCfgStr;
+      let existingUserCfg: Record<string, unknown> = {};
+      try {
+        existingUserCfg = JSON.parse(targetTicketConfig);
+      } catch {
+        return participantTicketCfgStr;
+      }
+      let baseObj: Record<string, unknown> = {};
+      if (participantTicketCfgStr) {
+        try {
+          baseObj = JSON.parse(participantTicketCfgStr);
+        } catch {}
+      }
+      return JSON.stringify({
+        ...baseObj,
+        requestedStartDate: existingUserCfg.requestedStartDate ?? baseObj.requestedStartDate,
+        requestedEndDate: existingUserCfg.requestedEndDate ?? baseObj.requestedEndDate,
+        attendanceMode: targetAttendanceMode || existingUserCfg.attendanceMode || baseObj.attendanceMode,
+        eventType: targetEventType || baseObj.eventType,
+      });
     };
 
     const buildTicketConfigStrings = (
@@ -527,16 +589,34 @@ export async function POST(request: NextRequest) {
         hostTicketConfigStr,
       });
 
+      const targetEventType = target.eventType || eventType?.trim() || caller.eventType;
+      const effectiveEventDate =
+        target.ticketEventDate?.trim() ||
+        eventDate?.trim() ||
+        caller.ticketEventDate ||
+        caller.eventDates;
+      const effectiveAttendanceMode = attendanceMode || target.ticketAttendanceMode;
+      const effectivePassType =
+        target.ticketAttendanceMode && target.ticketPassType
+          ? target.ticketPassType
+          : passType?.trim();
+      const mergedTicketCfg = mergeParticipantTicketConfig(
+        participantTicketConfigStr,
+        target.ticketConfig,
+        target.ticketAttendanceMode,
+        targetEventType
+      );
+
       const updated = await issueEventTicket(userId, {
         issuedBy: caller.name,
-        passType: passType?.trim(),
+        passType: effectivePassType,
         venue: venue?.trim(),
-        eventDate: eventDate?.trim(),
+        eventDate: effectiveEventDate,
         gate: gate?.trim(),
         theme: theme as TicketTheme,
-        eventType: target.eventType || eventType?.trim() || caller.eventType,
-        ticketConfig: participantTicketConfigStr,
-        attendanceMode: attendanceMode || target.ticketAttendanceMode,
+        eventType: targetEventType,
+        ticketConfig: mergedTicketCfg,
+        attendanceMode: effectiveAttendanceMode,
         remarks: typeof remarks === 'string' ? remarks : undefined,
       });
 
@@ -566,7 +646,7 @@ export async function POST(request: NextRequest) {
       const allUsers = await getAllUsers();
       const targets = allUsers.filter((u) => {
         if ((u.category || 'PARTICIPANT') !== 'PARTICIPANT') return false;
-        if (u.email.toLowerCase() === 'info@aveeranex.com' || u.id === caller.id) return false;
+        if (isSuperAdminUser(u) || u.id === caller.id) return false;
         if (!isInHostEvent(u)) return false;
         if (Array.isArray(userIds) && !userIds.includes(u.id)) return false;
         if (!overwriteExisting && (u.ticketStatus === 'ISSUED' || u.ticketStatus === 'CHECKED_IN')) {
@@ -578,15 +658,32 @@ export async function POST(request: NextRequest) {
       let issuedCount = 0;
       for (const target of targets) {
         try {
+          const targetEventType = target.eventType || eventType?.trim() || caller.eventType;
+          const effectiveEventDate =
+            target.ticketEventDate?.trim() ||
+            eventDate?.trim() ||
+            caller.ticketEventDate ||
+            caller.eventDates;
+          const effectivePassType =
+            target.ticketAttendanceMode && target.ticketPassType
+              ? target.ticketPassType
+              : passType?.trim();
+          const mergedTicketCfg = mergeParticipantTicketConfig(
+            participantTicketConfigStr,
+            target.ticketConfig,
+            target.ticketAttendanceMode,
+            targetEventType
+          );
+
           await issueEventTicket(target.id, {
             issuedBy: caller.name,
-            passType: passType?.trim(),
+            passType: effectivePassType,
             venue: venue?.trim(),
-            eventDate: eventDate?.trim(),
+            eventDate: effectiveEventDate,
             gate: gate?.trim(),
             theme: theme as TicketTheme,
-            eventType: target.eventType || eventType?.trim() || caller.eventType,
-            ticketConfig: participantTicketConfigStr,
+            eventType: targetEventType,
+            ticketConfig: mergedTicketCfg,
             attendanceMode: target.ticketAttendanceMode,
             remarks: typeof remarks === 'string' ? remarks : undefined,
           });

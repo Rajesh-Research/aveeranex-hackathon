@@ -1,6 +1,11 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getAuthUserFromRequest, toPublicUser } from '@/lib/auth';
 import { getAllUsers, getUserById, issueEventTicket, updateUser } from '@/lib/db';
+import {
+  isSuperAdminUser,
+  isEventHostOrCoordinator,
+  isSameEvent,
+} from '@/lib/eventStatus';
 
 export const dynamic = 'force-dynamic';
 
@@ -11,17 +16,19 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: 'Unauthorized.' }, { status: 401 });
     }
 
-    const isSuperAdmin =
-      caller.role === 'super_admin' || caller.email.toLowerCase() === 'info@aveeranex.com';
-    const isHostOrAdmin =
-      isSuperAdmin ||
-      caller.role === 'admin' ||
-      caller.category === 'ADMIN' ||
-      caller.category === 'EVENT_COORDINATOR';
-
-    if (!isHostOrAdmin) {
+    if (isSuperAdminUser(caller)) {
       return NextResponse.json(
-        { error: 'Forbidden. Admin or Event Host privileges required.' },
+        {
+          error:
+            'Forbidden. Super Admin only approves hosted events. Participant entry tickets and project submissions are controlled exclusively by Event Host Admins and Event Coordinators.',
+        },
+        { status: 403 }
+      );
+    }
+
+    if (!isEventHostOrCoordinator(caller)) {
+      return NextResponse.json(
+        { error: 'Forbidden. Event Host Admin or Event Coordinator privileges required.' },
         { status: 403 }
       );
     }
@@ -38,43 +45,28 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: 'Participant not found.' }, { status: 404 });
     }
 
-    if (!isSuperAdmin) {
-      const callerEvent = (caller.assignedEvent || caller.presentedOn || '').trim().toLowerCase();
-      const targetEvent = (target.assignedEvent || target.presentedOn || '').trim().toLowerCase();
-      if (
-        callerEvent &&
-        targetEvent &&
-        targetEvent !== callerEvent &&
-        !targetEvent.includes(callerEvent) &&
-        !callerEvent.includes(targetEvent)
-      ) {
-        return NextResponse.json(
-          { error: 'Forbidden. Participant belongs to another hosted event.' },
-          { status: 403 }
-        );
-      }
+    if (
+      !isSameEvent(
+        caller.assignedEvent || caller.presentedOn,
+        target.assignedEvent || target.presentedOn
+      )
+    ) {
+      return NextResponse.json(
+        { error: 'Forbidden. Participant belongs to another hosted event.' },
+        { status: 403 }
+      );
     }
 
     if (action === 'APPROVE_TICKET') {
       const allUsers = await getAllUsers();
-      const targetEventLower = (target.assignedEvent || target.presentedOn || '')
-        .trim()
-        .toLowerCase();
+      const targetEventName = (target.assignedEvent || target.presentedOn || '').trim();
 
-      const matchingHost = targetEventLower
-        ? allUsers.find((u) => {
-            const isHost =
-              u.category === 'ADMIN' ||
-              u.category === 'EVENT_COORDINATOR' ||
-              u.role === 'admin' ||
-              u.role === 'super_admin';
-            if (!isHost) return false;
-            const hostEvent = (u.assignedEvent || u.presentedOn || '').trim().toLowerCase();
-            return (
-              hostEvent === targetEventLower ||
-              (hostEvent.length > 0 && targetEventLower.includes(hostEvent))
-            );
-          })
+      const matchingHost = targetEventName
+        ? allUsers.find(
+            (u) =>
+              isEventHostOrCoordinator(u) &&
+              isSameEvent(u.assignedEvent || u.presentedOn, targetEventName)
+          )
         : undefined;
 
       let liteConfigStr: string | undefined = target.ticketConfig;

@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getAuthUserFromRequest, toPublicUser } from '@/lib/auth';
 import { updateUser, getAllUsers } from '@/lib/db';
 import { sendProjectSubmissionAlert } from '@/lib/notifications';
+import { isEventHostOrCoordinator, isSameEvent } from '@/lib/eventStatus';
 import fs from 'fs';
 import path from 'path';
 
@@ -93,10 +94,15 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: 'Failed to update submission record.' }, { status: 500 });
     }
 
-    // Determine target host admin emails for this event
+    // Determine target Event Host Admin & Event Coordinator emails for this event (never route to Super Admin)
     const allUsers = await getAllUsers();
     const hostAdmins = allUsers
-      .filter((u) => (u.role === 'admin' || u.category === 'ADMIN') && u.email)
+      .filter(
+        (u) =>
+          isEventHostOrCoordinator(u) &&
+          Boolean(u.email) &&
+          isSameEvent(u.assignedEvent || u.presentedOn, assignedEvent)
+      )
       .map((u) => u.email);
 
     // Send email alert to event hosts
@@ -111,7 +117,8 @@ export async function POST(request: NextRequest) {
     ).catch((err) => console.error('Error sending project submission email:', err));
 
     return NextResponse.json({
-      message: 'Project presentation submitted successfully! Event hosts have been notified for evaluation.',
+      message:
+        'Project presentation submitted successfully! Your Event Host Admin & Event Coordinator have been notified for evaluation.',
       user: toPublicUser(updated),
     });
   } catch (error: any) {

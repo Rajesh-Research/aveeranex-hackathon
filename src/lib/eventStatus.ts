@@ -255,3 +255,59 @@ export function formatCalendarDateRange(
   }
   return formatIsoCalendarDate(cleanStart);
 }
+
+export const SUPER_ADMIN_EMAILS = [
+  'info@aveeranex.com',
+  'kvrkkumarphd@gmail.com',
+  'rajeshkumar.agile@gmail.com',
+] as const;
+
+/**
+ * Returns true if the account is a platform Super Admin.
+ * Super Admins only govern event approvals and host rights; they do not approve/manage participants.
+ */
+export function isSuperAdminUser(
+  user?: { role?: string | null; email?: string | null } | null
+): boolean {
+  if (!user) return false;
+  if (user.role === 'super_admin') return true;
+  const normalizedEmail = (user.email || '').trim().toLowerCase();
+  return (SUPER_ADMIN_EMAILS as readonly string[]).includes(normalizedEmail);
+}
+
+/**
+ * Returns true if the account is a non-Super-Admin Event Host Admin or Event Coordinator.
+ */
+export function isEventHostOrCoordinator(
+  user?: { role?: string | null; category?: string | null; email?: string | null } | null
+): boolean {
+  if (!user || isSuperAdminUser(user)) return false;
+  return (
+    user.role === 'admin' ||
+    user.category === 'ADMIN' ||
+    user.category === 'EVENT_COORDINATOR'
+  );
+}
+
+export function normalizeEventName(name?: string | null): string {
+  return (name || '').trim().replace(/\s+/g, ' ').toLowerCase();
+}
+
+/**
+ * Strict event-scope matching to isolate Event Hosts & Coordinators to their own event.
+ * Matches normalized exact event names, plus baseline "AVEERANEX INNOVATE" edition equivalence,
+ * without generic substring matching that can leak across distinct events.
+ */
+export function isSameEvent(
+  eventA?: string | null,
+  eventB?: string | null
+): boolean {
+  const a = normalizeEventName(eventA);
+  const b = normalizeEventName(eventB);
+  if (!a || !b) return false;
+  if (a === b) return true;
+  if (a.includes('aveeranex innovate') && b.includes('aveeranex innovate')) {
+    return true;
+  }
+  return false;
+}

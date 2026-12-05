@@ -23,8 +23,12 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: 'User not found.' }, { status: 404 });
     }
 
+    const isParticipant = (updatedUser.category || 'PARTICIPANT') === 'PARTICIPANT';
+
     return NextResponse.json({
-      message: 'Certificate generation request submitted for Super Admin approval.',
+      message: isParticipant
+        ? 'Certificate generation request submitted for Event Host Admin / Event Coordinator approval.'
+        : 'Certificate generation request submitted for administrative approval.',
       user: toPublicUser(updatedUser),
     });
   } catch (error: any) {

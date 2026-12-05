@@ -13,6 +13,7 @@ import {
   Award,
 } from 'lucide-react';
 import { PublicParticipantInfo } from '@/lib/types';
+import { isSuperAdminUser, isEventHostOrCoordinator } from '@/lib/eventStatus';
 
 export default function Navbar() {
   const pathname = usePathname();
@@ -102,13 +103,13 @@ export default function Navbar() {
               <span>Verify</span>
             </Link>
 
-            {(currentUser?.role === 'admin' || currentUser?.role === 'super_admin') && (
+            {(isSuperAdminUser(currentUser) || isEventHostOrCoordinator(currentUser)) && (
               <Link
                 href="/admin"
                 className="text-sm font-medium flex items-center gap-1.5"
               >
                 <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-cyan-950 text-cyan-300 border border-cyan-800">
-                  Admin Console
+                  {isSuperAdminUser(currentUser) ? 'Super Admin Console' : 'Host Console'}
                 </span>
               </Link>
             )}
@@ -207,13 +208,13 @@ export default function Navbar() {
           >
             Verify Certificate
           </Link>
-          {(currentUser?.role === 'admin' || currentUser?.role === 'super_admin') && (
+          {(isSuperAdminUser(currentUser) || isEventHostOrCoordinator(currentUser)) && (
             <Link
               href="/admin"
               onClick={() => setMobileMenuOpen(false)}
               className="block px-3 py-2 rounded-lg text-base font-medium text-cyan-300 hover:bg-zinc-900"
             >
-              Admin Console
+              {isSuperAdminUser(currentUser) ? 'Super Admin Console' : 'Host Console'}
             </Link>
           )}
           <a

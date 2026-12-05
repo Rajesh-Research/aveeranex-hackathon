@@ -46,6 +46,7 @@ import {
   inferEventType,
   isEventDatePassed,
   formatCalendarDateRange,
+  isSuperAdminUser,
 } from '@/lib/eventStatus';
 import CertificateCanvas, { CertificateTemplateConfig } from '@/components/CertificateCanvas';
 import SocialShareCard from '@/components/SocialShareCard';
@@ -285,7 +286,12 @@ export default function DashboardPage() {
       }
 
       setUser(data.user);
-      setActionMessage('Certificate generation request submitted successfully for Super Admin Approval!');
+      setActionMessage(
+        data.message ||
+          (category === 'PARTICIPANT'
+            ? 'Certificate generation request submitted for Event Host Admin / Event Coordinator approval!'
+            : 'Certificate generation request submitted for administrative approval!')
+      );
       confetti({
         particleCount: 50,
         spread: 60,
@@ -472,7 +478,7 @@ export default function DashboardPage() {
 
   if (!user) return null;
 
-  const isSuperAdmin = user.role === 'super_admin' || user.email.toLowerCase() === 'info@aveeranex.com';
+  const isSuperAdmin = isSuperAdminUser(user);
 
   // Construct preview user if Super Admin has a preview category active
   const getDisplayUser = (): PublicParticipantInfo => {
@@ -756,7 +762,11 @@ export default function DashboardPage() {
           {activeUser.certificateStatus === 'PENDING_APPROVAL' && (
             <div className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-amber-500/10 border border-amber-500/40 text-amber-400 font-bold text-sm animate-pulse">
               <Clock className="w-4 h-4" />
-              <span>Pending Super Admin Approval</span>
+              <span>
+                {category === 'PARTICIPANT'
+                  ? 'Pending Host Admin / Coordinator Approval'
+                  : 'Pending Administrative Approval'}
+              </span>
             </div>
           )}
 
@@ -906,8 +916,36 @@ export default function DashboardPage() {
         </div>
       )}
 
+      {/* SUPER ADMIN EVENT GOVERNANCE CARD (When not previewing a stakeholder role) */}
+      {isSuperAdmin && !previewCategory && (
+        <div className="bg-gradient-to-r from-indigo-950/60 via-slate-900 to-cyan-950/50 border border-indigo-500/40 rounded-3xl p-6 sm:p-8 shadow-2xl flex flex-col md:flex-row items-start md:items-center justify-between gap-6">
+          <div className="space-y-2 max-w-2xl">
+            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-indigo-500/20 border border-indigo-500/40 text-indigo-200 text-xs font-mono font-bold uppercase">
+              <ShieldCheck className="w-4 h-4 text-cyan-400" />
+              SUPER ADMIN EVENT GOVERNANCE PORTAL
+            </div>
+            <h2 className="text-xl sm:text-2xl font-extrabold text-white">
+              Central Event Approvals &amp; Read-Only Registration Oversight
+            </h2>
+            <p className="text-xs sm:text-sm text-slate-300 leading-relaxed">
+              As Super Admin, your authority covers approving hosted events submitted by Host Admins and Event Coordinators, and viewing which event each participant is registered for. Participant controls (Entry Tickets, Project Evaluations &amp; Certificate Approvals) operate exclusively inside each Event Host Admin and Event Coordinator&apos;s dedicated Event Space.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-3 shrink-0">
+            <Link
+              href="/admin"
+              className="px-6 py-3 rounded-xl bg-gradient-to-r from-aveeranex-teal to-aveeranex-cyan text-slate-950 font-extrabold text-xs sm:text-sm hover:brightness-110 shadow-lg shadow-cyan-950/40 inline-flex items-center gap-2 transition-all"
+            >
+              <ShieldCheck className="w-4 h-4" />
+              <span>Open Super Admin Event Governance Console &rarr;</span>
+            </Link>
+          </div>
+        </div>
+      )}
+
       {/* EVENT HOSTING PROPOSAL CARD (For Event Coordinator & Host Admin) */}
-      {(category === 'EVENT_COORDINATOR' || category === 'ADMIN') && (
+      {(category === 'EVENT_COORDINATOR' ||
+        (category === 'ADMIN' && (!isSuperAdmin || Boolean(previewCategory)))) && (
         <div className="bg-gradient-to-b from-aveeranex-card/80 to-slate-900 border border-purple-500/30 rounded-3xl p-6 sm:p-8 shadow-2xl space-y-6">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-800 pb-5">
             <div className="space-y-1">
@@ -1062,7 +1100,11 @@ export default function DashboardPage() {
       )}
 
       {/* EVENT SUB-PLATFORM WORKSPACE (Certificate Designer, Onboarding, Submissions & Jury Evaluations) */}
-      {(category === 'EVENT_COORDINATOR' || category === 'ADMIN' || category === 'MENTOR_JURY' || category === 'TECHNICAL_COORDINATOR') && (
+      {(category === 'EVENT_COORDINATOR' ||
+        category === 'ADMIN' ||
+        category === 'MENTOR_JURY' ||
+        category === 'TECHNICAL_COORDINATOR') &&
+        (!isSuperAdmin || Boolean(previewCategory)) && (
         <EventSubplatformWorkspace
           hostUser={activeUser}
           onTemplateSaved={(u) => setUser(u)}
@@ -1958,7 +2000,7 @@ export default function DashboardPage() {
                 Certificate Generation &amp; Verified Credentials
               </h2>
               <p className="text-slate-400 text-xs sm:text-sm">
-                Submit your certificate request to the Event Host &amp; Super Admin approval queue and download your QR-verified certificate upon approval.
+                Submit your certificate request to your Event Host Admin / Event Coordinator for approval and download your QR-verified certificate upon approval.
               </p>
             </div>
 
@@ -1972,7 +2014,7 @@ export default function DashboardPage() {
               {activeUser.certificateStatus === 'PENDING_APPROVAL' && (
                 <span className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-amber-500/15 border border-amber-500/40 text-amber-300 font-bold text-xs animate-pulse">
                   <Clock className="w-4 h-4" />
-                  <span>Pending Host / Admin Approval</span>
+                  <span>Pending Host / Coordinator Approval</span>
                 </span>
               )}
               {activeUser.certificateStatus === 'NOT_REQUESTED' && (
@@ -2008,7 +2050,23 @@ export default function DashboardPage() {
                   : 'Generate Your Certificate of Participation'}
               </h2>
               <p className="text-slate-300 text-sm sm:text-base max-w-xl mx-auto">
-                Ready to receive your official credentials for <span className="text-aveeranex-cyan font-semibold">{activeUser.assignedEvent || activeUser.presentedOn}</span>? Clicking below will submit your profile to the central administration for official signature and issuance.
+                {category === 'PARTICIPANT' ? (
+                  <>
+                    Ready to receive your official credentials for{' '}
+                    <span className="text-aveeranex-cyan font-semibold">
+                      {activeUser.assignedEvent || activeUser.presentedOn}
+                    </span>
+                    ? Clicking below will submit your certificate request to your Event Host Admin / Event Coordinator for verification and issuance.
+                  </>
+                ) : (
+                  <>
+                    Ready to receive your official credentials for{' '}
+                    <span className="text-aveeranex-cyan font-semibold">
+                      {activeUser.assignedEvent || activeUser.presentedOn}
+                    </span>
+                    ? Clicking below will submit your profile to the central administration for official signature and issuance.
+                  </>
+                )}
               </p>
             </div>
 
@@ -2043,13 +2101,21 @@ export default function DashboardPage() {
 
             <div className="space-y-2">
               <span className="px-3 py-1 rounded-full bg-amber-500/20 text-amber-300 text-xs font-mono font-semibold uppercase">
-                Under Administrative Review
+                {category === 'PARTICIPANT'
+                  ? 'Under Host Admin / Coordinator Review'
+                  : 'Under Administrative Review'}
               </span>
               <h2 className="text-2xl sm:text-3xl font-extrabold text-white">
                 Certificate Authorization in Progress
               </h2>
               <p className="text-slate-300 text-sm max-w-lg mx-auto">
-                Your credential request is currently being processed by the administration for {activeUser.assignedEvent || activeUser.presentedOn}. Once approved, your verified certificate will appear here ready for high-resolution download.
+                {category === 'PARTICIPANT'
+                  ? `Your credential request is currently being reviewed by your Event Host Admin / Event Coordinator for ${
+                      activeUser.assignedEvent || activeUser.presentedOn
+                    }. Once approved, your verified certificate will appear here ready for high-resolution download.`
+                  : `Your credential request is currently being processed by the administration for ${
+                      activeUser.assignedEvent || activeUser.presentedOn
+                    }. Once approved, your verified certificate will appear here ready for high-resolution download.`}
               </p>
             </div>
 
@@ -2173,7 +2239,7 @@ export default function DashboardPage() {
             </div>
             <h2 className="text-xl font-bold text-white">Certificate Request Not Approved</h2>
             <p className="text-slate-300 text-sm">
-              Host / Admin Remarks:{' '}
+              Event Host / Coordinator Remarks:{' '}
               {activeUser.rejectionReason || 'Details did not match event evaluation criteria.'}
             </p>
             <button

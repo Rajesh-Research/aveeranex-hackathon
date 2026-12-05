@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getAuthUserFromRequest, toPublicUser } from '@/lib/auth';
 import { updateUser, getUserById } from '@/lib/db';
+import { isSuperAdminUser } from '@/lib/eventStatus';
 
 export const dynamic = 'force-dynamic';
 
@@ -11,8 +12,7 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: 'Unauthorized.' }, { status: 401 });
     }
 
-    const isSuperAdmin = caller.role === 'super_admin' || caller.email.toLowerCase() === 'info@aveeranex.com';
-    if (!isSuperAdmin) {
+    if (!isSuperAdminUser(caller)) {
       return NextResponse.json(
         { error: 'Forbidden. Only Super Admin can grant or revoke admin certificate rights.' },
         { status: 403 }

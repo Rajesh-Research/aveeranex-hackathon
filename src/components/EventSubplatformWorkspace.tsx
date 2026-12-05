@@ -224,9 +224,17 @@ export default function EventSubplatformWorkspace({
   // Search & Filter state
   const [searchQuery, setSearchQuery] = useState('');
   const [roundFilter, setRoundFilter] = useState('ALL');
+  const [leaderboardFilter, setLeaderboardFilter] = useState<'ALL' | 'CERT_REQUESTED' | 'APPROVED'>('ALL');
 
-  // Approval action in progress
+  // Certificate Approval & Decline Modals
   const [awardingId, setAwardingId] = useState<string | null>(null);
+  const [certModalUser, setCertModalUser] = useState<PublicParticipantInfo | null>(null);
+  const [certModalAward, setCertModalAward] = useState<AwardLevel>('PARTICIPATION');
+  const [certModalIncludeParticipation, setCertModalIncludeParticipation] = useState(true);
+  const [certRejectUser, setCertRejectUser] = useState<PublicParticipantInfo | null>(null);
+  const [certRejectReason, setCertRejectReason] = useState(
+    'Project submission or participation criteria incomplete.'
+  );
 
   // Event Entry Ticket Studio State
   let savedTicketCfg: TicketConfigData = {};
@@ -561,7 +569,11 @@ export default function EventSubplatformWorkspace({
   };
 
   // Approve Certificate with Award Level
-  const handleApproveParticipant = async (userId: string, award: AwardLevel) => {
+  const handleApproveParticipant = async (
+    userId: string,
+    award: AwardLevel,
+    includeParticipationToo: boolean = true
+  ) => {
     setAwardingId(userId);
     setStatusMsg(null);
     try {
@@ -572,13 +584,41 @@ export default function EventSubplatformWorkspace({
           action: 'APPROVE',
           userId,
           awardLevel: award,
+          includeParticipationToo,
           awardOrientation: orientation,
         }),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'Approval failed.');
       setStatusMsg(data.message);
+      setCertModalUser(null);
       confetti({ particleCount: 50, spread: 60, origin: { y: 0.6 } });
+      await fetchEventData();
+    } catch (err: any) {
+      setStatusMsg(err.message);
+    } finally {
+      setAwardingId(null);
+    }
+  };
+
+  // Decline Certificate Request with Host Remarks
+  const handleRejectCertificate = async (userId: string, reason: string) => {
+    setAwardingId(userId);
+    setStatusMsg(null);
+    try {
+      const res = await fetch('/api/event/subplatform', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'REJECT',
+          userId,
+          reason: reason.trim() || 'Did not meet event evaluation criteria.',
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Failed to decline certificate request.');
+      setStatusMsg(data.message);
+      setCertRejectUser(null);
       await fetchEventData();
     } catch (err: any) {
       setStatusMsg(err.message);
@@ -678,18 +718,23 @@ export default function EventSubplatformWorkspace({
     setTicketActionId(userId);
     setStatusMsg(null);
     try {
+      const target = allParticipants.find((p) => p.id === userId);
       const res = await fetch('/api/event/subplatform', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           action: 'ISSUE_TICKET',
           userId,
-          passType: ticketPassType,
+          passType:
+            target?.ticketAttendanceMode && target?.ticketPassType
+              ? target.ticketPassType
+              : ticketPassType,
           venue: ticketVenue,
-          eventDate: ticketEventDate,
+          eventDate: target?.ticketEventDate || ticketEventDate,
           gate: ticketGate,
           theme: ticketTheme,
           eventType,
+          attendanceMode: target?.ticketAttendanceMode,
           ticketConfig: JSON.stringify(currentTicketConfig),
           remarks: ticketApprovalRemarks.trim() || undefined,
         }),
@@ -987,6 +1032,14 @@ export default function EventSubplatformWorkspace({
   ).length;
   const checkedInCount = allParticipants.filter((p) => p.ticketStatus === 'CHECKED_IN').length;
   const pendingTicketsCount = allParticipants.length - issuedTicketsCount;
+  const pendingSubmissionsCount = allParticipants.filter(
+    (p) =>
+      Boolean(p.submissionFileUrl || p.submissionGithubUrl || p.submittedAt) &&
+      (!p.submissionStatus || p.submissionStatus === 'PENDING_REVIEW')
+  ).length;
+  const pendingCertRequestsCount = allParticipants.filter(
+    (p) => p.certificateStatus === 'PENDING_APPROVAL'
+  ).length;
   const activeTicketUser =
     allParticipants.find((p) => p.id === selectedTicketUserId) || allParticipants[0] || null;
 
@@ -1043,6 +1096,14 @@ export default function EventSubplatformWorkspace({
     if (b.leaderboardRank) return 1;
     return (b.leaderboardScore || 0) - (a.leaderboardScore || 0);
   });
+
+  const filteredLeaderboardUsers = leaderboardUsers.filter((p) =>
+    leaderboardFilter === 'CERT_REQUESTED'
+      ? p.certificateStatus === 'PENDING_APPROVAL'
+      : leaderboardFilter === 'APPROVED'
+      ? p.certificateStatus === 'APPROVED'
+      : true
+  );
 
   const podiumFirst = leaderboardUsers[0];
   const podiumSecond = leaderboardUsers[1];
@@ -1155,6 +1216,119 @@ export default function EventSubplatformWorkspace({
         </div>
       </div>
 
+      {/* PENDING PARTICIPANT APPROVALS OVERVIEW BAR (Host Admins & Event Coordinators) */}
+      {!isEvaluator && (
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+          <button
+            type="button"
+            onClick={() => {
+              setActiveTab('TICKETS');
+              setTicketFilter('REQUESTED');
+            }}
+            className={`p-4 rounded-2xl border text-left transition-all flex items-center justify-between gap-3 ${
+              requestedTicketsCount > 0
+                ? 'bg-orange-950/25 border-orange-500/45 hover:border-orange-400'
+                : 'bg-slate-900/70 border-slate-800 hover:border-slate-700'
+            }`}
+          >
+            <div className="flex items-center gap-3 min-w-0">
+              <div className="w-10 h-10 rounded-xl bg-orange-500/15 border border-orange-500/30 text-[#FF5722] flex items-center justify-center shrink-0">
+                <Ticket className="w-5 h-5" />
+              </div>
+              <div className="min-w-0">
+                <div className="text-[10px] font-mono font-bold uppercase text-orange-300">
+                  Block 1 Queue
+                </div>
+                <div className="text-xs font-bold text-white truncate">
+                  Entry Ticket Requests
+                </div>
+              </div>
+            </div>
+            <span
+              className={`px-2.5 py-1 rounded-full text-xs font-mono font-extrabold shrink-0 ${
+                requestedTicketsCount > 0
+                  ? 'bg-amber-500 text-slate-950 animate-pulse'
+                  : 'bg-slate-800 text-slate-300'
+              }`}
+            >
+              {requestedTicketsCount}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setActiveTab('SUBMISSIONS');
+              setRoundFilter('SUBMITTED');
+            }}
+            className={`p-4 rounded-2xl border text-left transition-all flex items-center justify-between gap-3 ${
+              pendingSubmissionsCount > 0
+                ? 'bg-cyan-950/25 border-cyan-500/45 hover:border-cyan-400'
+                : 'bg-slate-900/70 border-slate-800 hover:border-slate-700'
+            }`}
+          >
+            <div className="flex items-center gap-3 min-w-0">
+              <div className="w-10 h-10 rounded-xl bg-cyan-500/15 border border-cyan-500/30 text-cyan-400 flex items-center justify-center shrink-0">
+                <FileText className="w-5 h-5" />
+              </div>
+              <div className="min-w-0">
+                <div className="text-[10px] font-mono font-bold uppercase text-cyan-300">
+                  Block 2 Queue
+                </div>
+                <div className="text-xs font-bold text-white truncate">
+                  Submissions to Review
+                </div>
+              </div>
+            </div>
+            <span
+              className={`px-2.5 py-1 rounded-full text-xs font-mono font-extrabold shrink-0 ${
+                pendingSubmissionsCount > 0
+                  ? 'bg-cyan-500 text-slate-950'
+                  : 'bg-slate-800 text-slate-300'
+              }`}
+            >
+              {pendingSubmissionsCount}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setActiveTab('LEADERBOARD');
+              setLeaderboardFilter('CERT_REQUESTED');
+            }}
+            className={`p-4 rounded-2xl border text-left transition-all flex items-center justify-between gap-3 ${
+              pendingCertRequestsCount > 0
+                ? 'bg-emerald-950/25 border-emerald-500/45 hover:border-emerald-400'
+                : 'bg-slate-900/70 border-slate-800 hover:border-slate-700'
+            }`}
+          >
+            <div className="flex items-center gap-3 min-w-0">
+              <div className="w-10 h-10 rounded-xl bg-emerald-500/15 border border-emerald-500/30 text-emerald-400 flex items-center justify-center shrink-0">
+                <Award className="w-5 h-5" />
+              </div>
+              <div className="min-w-0">
+                <div className="text-[10px] font-mono font-bold uppercase text-emerald-300">
+                  Block 3 Queue
+                </div>
+                <div className="text-xs font-bold text-white truncate">
+                  Certificate Requests
+                </div>
+              </div>
+            </div>
+            <span
+              className={`px-2.5 py-1 rounded-full text-xs font-mono font-extrabold shrink-0 ${
+                pendingCertRequestsCount > 0
+                  ? 'bg-emerald-500 text-slate-950 animate-pulse'
+                  : 'bg-slate-800 text-slate-300'
+              }`}
+            >
+              {pendingCertRequestsCount}
+            </span>
+          </button>
+        </div>
+      )}
+
       {statusMsg && (
         <div className="p-3.5 rounded-xl bg-cyan-950/70 border border-cyan-700 text-cyan-200 text-xs flex items-center justify-between">
           <span>{statusMsg}</span>
@@ -1232,7 +1406,7 @@ export default function EventSubplatformWorkspace({
               <div className="text-xs font-mono font-bold text-cyan-300">
                 Score: {podiumSecond?.leaderboardScore ? `${podiumSecond.leaderboardScore}/100` : 'Not evaluated'}
               </div>
-              {podiumSecond && (
+              {!isEvaluator && podiumSecond && (
                 <button
                   onClick={() => handleApproveParticipant(podiumSecond.id, 'WINNER_2ND')}
                   className="w-full mt-2 py-1.5 px-3 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-[11px] font-bold border border-slate-600"
@@ -1259,7 +1433,7 @@ export default function EventSubplatformWorkspace({
               <div className="text-sm font-mono font-black text-amber-400">
                 Score: {podiumFirst?.leaderboardScore ? `${podiumFirst.leaderboardScore}/100` : 'Not evaluated'}
               </div>
-              {podiumFirst && (
+              {!isEvaluator && podiumFirst && (
                 <button
                   onClick={() => handleApproveParticipant(podiumFirst.id, 'WINNER_1ST')}
                   className="w-full mt-2 py-2 px-3 rounded-xl bg-gradient-to-r from-amber-500 to-yellow-500 hover:from-amber-400 hover:to-yellow-400 text-slate-950 text-xs font-extrabold shadow-lg"
@@ -1286,7 +1460,7 @@ export default function EventSubplatformWorkspace({
               <div className="text-xs font-mono font-bold text-amber-400">
                 Score: {podiumThird?.leaderboardScore ? `${podiumThird.leaderboardScore}/100` : 'Not evaluated'}
               </div>
-              {podiumThird && (
+              {!isEvaluator && podiumThird && (
                 <button
                   onClick={() => handleApproveParticipant(podiumThird.id, 'WINNER_3RD')}
                   className="w-full mt-2 py-1.5 px-3 rounded-lg bg-slate-800 hover:bg-slate-700 text-amber-300 text-[11px] font-bold border border-amber-800/80"
@@ -1299,12 +1473,31 @@ export default function EventSubplatformWorkspace({
 
           {/* LEADERBOARD TABLE */}
           <div className="rounded-2xl bg-slate-900/60 border border-slate-800 overflow-hidden">
-            <div className="p-4 border-b border-slate-800 flex items-center justify-between">
+            <div className="p-4 border-b border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
               <span className="text-xs font-mono text-slate-400 uppercase font-bold">
-                Complete Leaderboard Standings ({leaderboardUsers.length} Teams)
+                Complete Leaderboard Standings ({filteredLeaderboardUsers.length}/{leaderboardUsers.length} Teams)
               </span>
-              <div className="text-xs text-slate-400 font-mono">
-                Click &ldquo;Score / Evaluate&rdquo; to input jury marks
+              <div className="flex flex-wrap items-center gap-1.5">
+                {[
+                  { id: 'ALL' as const, label: 'All' },
+                  { id: 'CERT_REQUESTED' as const, label: `Cert Requested (${pendingCertRequestsCount})` },
+                  { id: 'APPROVED' as const, label: 'Approved' },
+                ].map((flt) => (
+                  <button
+                    key={flt.id}
+                    type="button"
+                    onClick={() => setLeaderboardFilter(flt.id)}
+                    className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition-all ${
+                      leaderboardFilter === flt.id
+                        ? flt.id === 'CERT_REQUESTED'
+                          ? 'bg-emerald-500 text-slate-950'
+                          : 'bg-amber-500 text-slate-950'
+                        : 'bg-slate-800 text-slate-400 hover:text-white'
+                    }`}
+                  >
+                    {flt.label}
+                  </button>
+                ))}
               </div>
             </div>
 
@@ -1322,81 +1515,134 @@ export default function EventSubplatformWorkspace({
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-800/60">
-                  {leaderboardUsers.map((p, idx) => {
-                    const rankNum = p.leaderboardRank || idx + 1;
-                    return (
-                      <tr key={p.id} className="hover:bg-slate-800/40 transition-colors">
-                        <td className="p-3.5 font-bold font-mono">
-                          {rankNum === 1 ? (
-                            <span className="inline-flex items-center gap-1 text-amber-400 font-extrabold">
-                              🥇 #1
+                  {filteredLeaderboardUsers.length === 0 ? (
+                    <tr>
+                      <td colSpan={7} className="p-8 text-center text-slate-500">
+                        No participants match this filter yet.
+                      </td>
+                    </tr>
+                  ) : (
+                    filteredLeaderboardUsers.map((p) => {
+                      const idx = leaderboardUsers.findIndex((u) => u.id === p.id);
+                      const rankNum = p.leaderboardRank || (idx >= 0 ? idx + 1 : 1);
+                      const suggestedAward: AwardLevel =
+                        p.awardLevel && p.awardLevel !== 'PARTICIPATION'
+                          ? p.awardLevel
+                          : rankNum === 1
+                          ? 'WINNER_1ST'
+                          : rankNum === 2
+                          ? 'WINNER_2ND'
+                          : rankNum === 3
+                          ? 'WINNER_3RD'
+                          : 'PARTICIPATION';
+                      return (
+                        <tr key={p.id} className="hover:bg-slate-800/40 transition-colors">
+                          <td className="p-3.5 font-bold font-mono">
+                            {rankNum === 1 ? (
+                              <span className="inline-flex items-center gap-1 text-amber-400 font-extrabold">
+                                🥇 #1
+                              </span>
+                            ) : rankNum === 2 ? (
+                              <span className="inline-flex items-center gap-1 text-slate-300 font-extrabold">
+                                🥈 #2
+                              </span>
+                            ) : rankNum === 3 ? (
+                              <span className="inline-flex items-center gap-1 text-amber-600 font-extrabold">
+                                🥉 #3
+                              </span>
+                            ) : (
+                              <span className="text-slate-400">#{rankNum}</span>
+                            )}
+                          </td>
+
+                          <td className="p-3.5">
+                            <div className="font-bold text-white">{p.teamName || p.name}</div>
+                            <div className="text-[11px] text-slate-400">{p.name} &bull; {p.college || 'Institution'}</div>
+                          </td>
+
+                          <td className="p-3.5 max-w-xs truncate text-slate-300">
+                            {p.topicTitle || 'Topic submission pending'}
+                          </td>
+
+                          <td className="p-3.5">
+                            <span className="px-2.5 py-1 rounded-lg text-[10px] font-mono font-bold bg-cyan-950/60 text-cyan-300 border border-cyan-800">
+                              {p.submissionRound || 'Round 1: PPT'}
                             </span>
-                          ) : rankNum === 2 ? (
-                            <span className="inline-flex items-center gap-1 text-slate-300 font-extrabold">
-                              🥈 #2
-                            </span>
-                          ) : rankNum === 3 ? (
-                            <span className="inline-flex items-center gap-1 text-amber-600 font-extrabold">
-                              🥉 #3
-                            </span>
-                          ) : (
-                            <span className="text-slate-400">#{rankNum}</span>
-                          )}
-                        </td>
+                          </td>
 
-                        <td className="p-3.5">
-                          <div className="font-bold text-white">{p.teamName || p.name}</div>
-                          <div className="text-[11px] text-slate-400">{p.name} &bull; {p.college || 'Institution'}</div>
-                        </td>
+                          <td className="p-3.5 text-center font-mono font-bold text-amber-300">
+                            {p.leaderboardScore !== undefined ? `${p.leaderboardScore}` : '-'}
+                          </td>
 
-                        <td className="p-3.5 max-w-xs truncate text-slate-300">
-                          {p.topicTitle || 'Topic submission pending'}
-                        </td>
+                          <td className="p-3.5 text-center">
+                            {p.certificateStatus === 'APPROVED' ? (
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-500/10 text-emerald-400 border border-emerald-500/30">
+                                <CheckCircle2 className="w-3 h-3" />
+                                {p.awardLevel || 'APPROVED'}
+                              </span>
+                            ) : p.certificateStatus === 'PENDING_APPROVAL' ? (
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-bold bg-amber-500/15 text-amber-300 border border-amber-500/30 animate-pulse">
+                                Cert Requested
+                              </span>
+                            ) : p.certificateStatus === 'REJECTED' ? (
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-bold bg-rose-500/15 text-rose-300 border border-rose-500/30">
+                                Declined
+                              </span>
+                            ) : (
+                              <span className="text-slate-500 text-[11px]">Not Requested</span>
+                            )}
+                          </td>
 
-                        <td className="p-3.5">
-                          <span className="px-2.5 py-1 rounded-lg text-[10px] font-mono font-bold bg-cyan-950/60 text-cyan-300 border border-cyan-800">
-                            {p.submissionRound || 'Round 1: PPT'}
-                          </span>
-                        </td>
+                          <td className="p-3.5 text-right space-x-1.5 whitespace-nowrap">
+                            <button
+                              onClick={() => openScoringModal(p)}
+                              className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-cyan-900/60 text-cyan-300 border border-slate-700 text-[11px] font-semibold"
+                            >
+                              Score / Evaluate
+                            </button>
 
-                        <td className="p-3.5 text-center font-mono font-bold text-amber-300">
-                          {p.leaderboardScore !== undefined ? `${p.leaderboardScore}` : '-'}
-                        </td>
+                            {!isEvaluator && (
+                              <>
+                                <button
+                                  type="button"
+                                  disabled={awardingId === p.id}
+                                  onClick={() => {
+                                    setCertModalUser(p);
+                                    setCertModalAward(suggestedAward);
+                                    setCertModalIncludeParticipation(true);
+                                  }}
+                                  className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-bold disabled:opacity-50"
+                                >
+                                  {awardingId === p.id
+                                    ? 'Processing...'
+                                    : p.certificateStatus === 'APPROVED'
+                                    ? 'Change Award'
+                                    : 'Award & Approve'}
+                                </button>
 
-                        <td className="p-3.5 text-center">
-                          {p.certificateStatus === 'APPROVED' ? (
-                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-500/10 text-emerald-400 border border-emerald-500/30">
-                              <CheckCircle2 className="w-3 h-3" />
-                              {p.awardLevel || 'APPROVED'}
-                            </span>
-                          ) : p.certificateStatus === 'PENDING_APPROVAL' ? (
-                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-bold bg-amber-500/15 text-amber-300 border border-amber-500/30 animate-pulse">
-                              Cert Requested
-                            </span>
-                          ) : (
-                            <span className="text-slate-500 text-[11px]">Not Requested</span>
-                          )}
-                        </td>
-
-                        <td className="p-3.5 text-right space-x-1.5 whitespace-nowrap">
-                          <button
-                            onClick={() => openScoringModal(p)}
-                            className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-cyan-900/60 text-cyan-300 border border-slate-700 text-[11px] font-semibold"
-                          >
-                            Score / Evaluate
-                          </button>
-
-                          <button
-                            disabled={awardingId === p.id}
-                            onClick={() => handleApproveParticipant(p.id, rankNum === 1 ? 'WINNER_1ST' : rankNum === 2 ? 'WINNER_2ND' : rankNum === 3 ? 'WINNER_3RD' : 'PARTICIPATION')}
-                            className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-bold disabled:opacity-50"
-                          >
-                            {awardingId === p.id ? 'Issuing...' : 'Issue Cert'}
-                          </button>
-                        </td>
-                      </tr>
-                    );
-                  })}
+                                {p.certificateStatus === 'PENDING_APPROVAL' && (
+                                  <button
+                                    type="button"
+                                    disabled={awardingId === p.id}
+                                    onClick={() => {
+                                      setCertRejectUser(p);
+                                      setCertRejectReason(
+                                        p.rejectionReason ||
+                                          'Project submission or participation criteria incomplete.'
+                                      );
+                                    }}
+                                    className="px-2 py-1 rounded-lg bg-rose-950/70 hover:bg-rose-900 text-rose-300 border border-rose-700/60 text-[11px] font-bold disabled:opacity-50"
+                                  >
+                                    Decline
+                                  </button>
+                                )}
+                              </>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })
+                  )}
                 </tbody>
               </table>
             </div>
@@ -1536,12 +1782,36 @@ export default function EventSubplatformWorkspace({
                         Score (/100)
                       </button>
 
-                      <button
-                        onClick={() => handleApproveParticipant(p.id, 'PARTICIPATION')}
-                        className="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold"
-                      >
-                        Approve Cert
-                      </button>
+                      {!isEvaluator && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setCertModalUser(p);
+                              setCertModalAward(p.awardLevel || 'PARTICIPATION');
+                              setCertModalIncludeParticipation(true);
+                            }}
+                            className="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold"
+                          >
+                            {p.certificateStatus === 'APPROVED' ? 'Change Award' : 'Award & Approve'}
+                          </button>
+                          {p.certificateStatus === 'PENDING_APPROVAL' && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setCertRejectUser(p);
+                                setCertRejectReason(
+                                  p.rejectionReason ||
+                                    'Project submission or participation criteria incomplete.'
+                                );
+                              }}
+                              className="px-2.5 py-1.5 rounded-xl bg-rose-950/70 hover:bg-rose-900 text-rose-300 border border-rose-700/60 text-xs font-bold"
+                            >
+                              Decline Cert
+                            </button>
+                          )}
+                        </>
+                      )}
                     </div>
                   </div>
                 </div>
@@ -2526,10 +2796,21 @@ export default function EventSubplatformWorkspace({
                     ? 'ISSUED'
                     : activeTicketUser?.ticketStatus || 'NOT_ISSUED'
                 }
-                passType={ticketPassType}
-                eventDate={ticketEventDate}
+                passType={
+                  useCustomGuestTicket
+                    ? ticketPassType
+                    : activeTicketUser?.ticketPassType || ticketPassType
+                }
+                eventDate={
+                  useCustomGuestTicket
+                    ? ticketEventDate
+                    : activeTicketUser?.ticketEventDate || ticketEventDate
+                }
                 venue={ticketVenue}
                 gate={ticketGate}
+                attendanceMode={
+                  useCustomGuestTicket ? undefined : activeTicketUser?.ticketAttendanceMode
+                }
                 teamName={
                   useCustomGuestTicket
                     ? guestTicketTeam || undefined
@@ -3766,6 +4047,159 @@ export default function EventSubplatformWorkspace({
                 className="px-5 py-2 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:brightness-110 text-white font-bold text-xs shadow disabled:opacity-50"
               >
                 {savingReview ? 'Saving Decision...' : 'Save Decision & Notify Team'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ======================================================== */}
+      {/* MODAL 3: AWARD & CERTIFICATE APPROVAL MODAL              */}
+      {/* ======================================================== */}
+      {certModalUser && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md animate-in fade-in duration-200">
+          <div className="w-full max-w-lg bg-slate-950 border border-emerald-500/40 rounded-3xl p-6 shadow-2xl space-y-4">
+            <div className="flex items-center justify-between border-b border-slate-800 pb-3">
+              <div>
+                <h3 className="text-base font-bold text-white flex items-center gap-2">
+                  <Award className="w-4 h-4 text-emerald-400" />
+                  <span>Award &amp; Certificate Issuance</span>
+                </h3>
+                <p className="text-xs text-slate-400">
+                  {certModalUser.name} &bull; {certModalUser.teamName || certModalUser.college || 'Participant'}
+                </p>
+              </div>
+              <button onClick={() => setCertModalUser(null)} className="text-slate-400 hover:text-white">
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="space-y-2 text-xs">
+              <label className="block font-semibold text-slate-300">
+                Select Award Level / Certificate Category
+              </label>
+              {[
+                { id: 'PARTICIPATION', label: 'Certificate of Participation', badge: 'Standard Teal' },
+                { id: 'WINNER_1ST', label: '1st Prize - Grand Winner', badge: '🥇 Gold Foil' },
+                { id: 'WINNER_2ND', label: '2nd Prize - 1st Runner-Up', badge: '🥈 Silver' },
+                { id: 'WINNER_3RD', label: '3rd Prize - 2nd Runner-Up', badge: '🥉 Bronze' },
+                { id: 'RUNNER_4TH', label: '4th Level Runner-Up', badge: '🏅 Sapphire' },
+                { id: 'RUNNER_5TH', label: '5th Level Runner-Up', badge: '🎖️ Emerald' },
+              ].map((tier) => (
+                <label
+                  key={tier.id}
+                  className={`flex items-center justify-between p-2.5 rounded-xl border cursor-pointer transition-all ${
+                    certModalAward === tier.id
+                      ? 'border-emerald-400 bg-emerald-950/30 ring-1 ring-emerald-400/60'
+                      : 'border-slate-800 bg-slate-900/60 hover:bg-slate-800/60'
+                  }`}
+                >
+                  <div className="flex items-center gap-2.5">
+                    <input
+                      type="radio"
+                      name="hostAwardLevel"
+                      value={tier.id}
+                      checked={certModalAward === tier.id}
+                      onChange={() => setCertModalAward(tier.id as AwardLevel)}
+                      className="accent-emerald-400"
+                    />
+                    <span className="font-bold text-white">{tier.label}</span>
+                  </div>
+                  <span className="font-mono text-[11px] text-slate-300">{tier.badge}</span>
+                </label>
+              ))}
+
+              {certModalAward !== 'PARTICIPATION' && (
+                <label className="flex items-center gap-2.5 p-2.5 rounded-xl bg-emerald-950/30 border border-emerald-500/30 cursor-pointer mt-2">
+                  <input
+                    type="checkbox"
+                    checked={certModalIncludeParticipation}
+                    onChange={(e) => setCertModalIncludeParticipation(e.target.checked)}
+                    className="accent-emerald-500"
+                  />
+                  <span className="text-[11px] font-semibold text-emerald-300">
+                    Also issue Certificate of Participation alongside Award
+                  </span>
+                </label>
+              )}
+            </div>
+
+            <div className="flex justify-end gap-2 pt-3 border-t border-slate-800">
+              <button
+                type="button"
+                onClick={() => setCertModalUser(null)}
+                className="px-4 py-2 rounded-xl bg-slate-800 text-slate-300 hover:text-white text-xs"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={awardingId === certModalUser.id}
+                onClick={() =>
+                  handleApproveParticipant(
+                    certModalUser.id,
+                    certModalAward,
+                    certModalIncludeParticipation
+                  )
+                }
+                className="px-5 py-2 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:brightness-110 text-white font-bold text-xs shadow disabled:opacity-50"
+              >
+                {awardingId === certModalUser.id ? 'Issuing...' : 'Approve & Issue Certificate'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ======================================================== */}
+      {/* MODAL 4: DECLINE CERTIFICATE REQUEST MODAL               */}
+      {/* ======================================================== */}
+      {certRejectUser && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md animate-in fade-in duration-200">
+          <div className="w-full max-w-md bg-slate-950 border border-rose-500/40 rounded-3xl p-6 shadow-2xl space-y-4">
+            <div className="flex items-center justify-between border-b border-slate-800 pb-3">
+              <div>
+                <h3 className="text-base font-bold text-white flex items-center gap-2">
+                  <AlertCircle className="w-4 h-4 text-rose-400" />
+                  <span>Decline Certificate Request</span>
+                </h3>
+                <p className="text-xs text-slate-400">
+                  {certRejectUser.name} &bull; {certRejectUser.email}
+                </p>
+              </div>
+              <button onClick={() => setCertRejectUser(null)} className="text-slate-400 hover:text-white">
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="space-y-1.5 text-xs">
+              <label className="block font-semibold text-slate-300">
+                Host / Coordinator Remarks (shown to participant)
+              </label>
+              <textarea
+                rows={3}
+                value={certRejectReason}
+                onChange={(e) => setCertRejectReason(e.target.value)}
+                placeholder="Explain what needs to be completed before certificate approval..."
+                className="w-full p-3 rounded-xl bg-slate-900 border border-slate-700 text-white text-xs outline-none focus:border-rose-400"
+              />
+            </div>
+
+            <div className="flex justify-end gap-2 pt-3 border-t border-slate-800">
+              <button
+                type="button"
+                onClick={() => setCertRejectUser(null)}
+                className="px-4 py-2 rounded-xl bg-slate-800 text-slate-300 hover:text-white text-xs"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={awardingId === certRejectUser.id}
+                onClick={() => handleRejectCertificate(certRejectUser.id, certRejectReason)}
+                className="px-5 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-white font-bold text-xs shadow disabled:opacity-50"
+              >
+                {awardingId === certRejectUser.id ? 'Updating...' : 'Confirm Decline'}
               </button>
             </div>
           </div>

@@ -2,6 +2,11 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getAuthUserFromRequest, toPublicUser } from '@/lib/auth';
 import { approveCertificate, getUserById } from '@/lib/db';
 import { syncApprovalToGoogleSheets } from '@/lib/notifications';
+import {
+  isSuperAdminUser,
+  isEventHostOrCoordinator,
+  isSameEvent,
+} from '@/lib/eventStatus';
 
 export const dynamic = 'force-dynamic';
 
@@ -12,10 +17,10 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: 'Unauthorized.' }, { status: 401 });
     }
 
-    const isSuperAdmin = caller.role === 'super_admin' || caller.email.toLowerCase() === 'info@aveeranex.com';
-    const isAuthorizedAdmin = caller.role === 'admin' && Boolean(caller.canApproveCertificates);
+    const isSuperAdmin = isSuperAdminUser(caller);
+    const isHostOrCoord = isEventHostOrCoordinator(caller);
 
-    if (!isSuperAdmin && !isAuthorizedAdmin) {
+    if (!isSuperAdmin && !isHostOrCoord) {
       return NextResponse.json(
         { error: 'Forbidden. You do not have certificate approval privileges.' },
         { status: 403 }
@@ -32,6 +37,51 @@ export async function POST(request: NextRequest) {
     const targetUser = await getUserById(userId);
     if (!targetUser) {
       return NextResponse.json({ error: 'User not found.' }, { status: 404 });
+    }
+
+    const targetIsParticipant = (targetUser.category || 'PARTICIPANT') === 'PARTICIPANT';
+
+    if (targetIsParticipant) {
+      if (isSuperAdmin) {
+        return NextResponse.json(
+          {
+            error:
+              'Forbidden. Super Admin only approves hosted events. Participant certificates are approved exclusively by their Event Host Admin or Event Coordinator.',
+          },
+          { status: 403 }
+        );
+      }
+
+      if (
+        !isHostOrCoord ||
+        !isSameEvent(
+          caller.assignedEvent || caller.presentedOn,
+          targetUser.assignedEvent || targetUser.presentedOn
+        )
+      ) {
+        return NextResponse.json(
+          { error: 'Forbidden. Participant belongs to another hosted event.' },
+          { status: 403 }
+        );
+      }
+    } else if (!isSuperAdmin) {
+      const targetIsProtectedHost =
+        isSuperAdminUser(targetUser) ||
+        targetUser.role === 'admin' ||
+        targetUser.category === 'ADMIN' ||
+        targetUser.category === 'EVENT_COORDINATOR';
+      if (
+        targetIsProtectedHost ||
+        !isSameEvent(
+          caller.assignedEvent || caller.presentedOn,
+          targetUser.assignedEvent || targetUser.presentedOn
+        )
+      ) {
+        return NextResponse.json(
+          { error: 'Forbidden. You can only approve stakeholders within your own hosted event.' },
+          { status: 403 }
+        );
+      }
     }
 
     const updatedUser = await approveCertificate(
