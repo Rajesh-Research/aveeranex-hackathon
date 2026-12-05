@@ -1217,11 +1217,8 @@ export default function DashboardPage() {
                 MULTI-EVENT REGISTRATION HUB
               </div>
               <h2 className="text-xl sm:text-2xl font-bold text-white">
-                Approved Events &mdash; Apply to One or Multiple Events
+                Live Events
               </h2>
-              <p className="text-slate-400 text-xs sm:text-sm">
-                Apply to any approved Hackathon, Summit, Conference, or Workshop below. Each enrolled event unlocks its own Entry Ticket request, Project Evaluation submission, and Certificate Generation workflow.
-              </p>
             </div>
 
             <button
