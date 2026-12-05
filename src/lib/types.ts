@@ -332,6 +332,15 @@ export interface PublicParticipantInfo {
   enrollments?: EventEnrollment[];
 }
 
+export interface HomeShowcaseItem {
+  eventKey: string;
+  eventName: string;
+  visibleOnHome: boolean;
+  sortOrder: number;
+  updatedBy?: string;
+  updatedAt?: string;
+}
+
 export interface CertificateVerificationData {
   recordType?: 'CERTIFICATE' | 'TICKET';
   certificateId: string;

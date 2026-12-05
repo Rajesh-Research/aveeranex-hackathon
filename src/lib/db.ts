@@ -5,6 +5,7 @@ import { Pool } from '@neondatabase/serverless';
 import {
   User,
   EventEnrollment,
+  HomeShowcaseItem,
   CertificateStatus,
   UserCategory,
   AwardLevel,
@@ -12,17 +13,20 @@ import {
   TicketTheme,
   TicketAttendanceMode,
 } from './types';
-import { isSameEvent, inferEventType } from './eventStatus';
+import { isSameEvent, inferEventType, normalizeEventName } from './eventStatus';
 
 const DB_DIR = path.join(process.cwd(), 'data');
 const DB_FILE = path.join(DB_DIR, 'db.json');
 const ENROLLMENTS_FILE = path.join(DB_DIR, 'enrollments.json');
+const HOME_SHOWCASE_FILE = path.join(DB_DIR, 'home-showcase.json');
 
 // In-memory cache for fast reads and fallback
 let memoryUsers: User[] = [];
 let memoryInitialized = false;
 let memoryEnrollments: EventEnrollment[] = [];
 let enrollmentsMemoryInitialized = false;
+let memoryHomeShowcase: HomeShowcaseItem[] = [];
+let homeShowcaseMemoryInitialized = false;
 
 // Postgres connection pool
 let pool: Pool | null = null;
@@ -99,6 +103,46 @@ function initEnrollmentsMemory() {
   if (enrollmentsMemoryInitialized) return;
   memoryEnrollments = loadEnrollmentsFromDisk();
   enrollmentsMemoryInitialized = true;
+}
+
+function loadHomeShowcaseFromDisk(): HomeShowcaseItem[] {
+  try {
+    ensureDataDirectory();
+    if (fs.existsSync(HOME_SHOWCASE_FILE)) {
+      const data = fs.readFileSync(HOME_SHOWCASE_FILE, 'utf-8');
+      const parsed = JSON.parse(data);
+      return Array.isArray(parsed) ? parsed : [];
+    }
+  } catch (err) {
+    console.error('Error loading home showcase config from disk:', err);
+  }
+  return [];
+}
+
+function saveHomeShowcaseToDisk(items: HomeShowcaseItem[]) {
+  try {
+    ensureDataDirectory();
+    fs.writeFileSync(HOME_SHOWCASE_FILE, JSON.stringify(items, null, 2), 'utf-8');
+  } catch (err) {
+    console.error('Error saving home showcase config to disk:', err);
+  }
+}
+
+function initHomeShowcaseMemory() {
+  if (homeShowcaseMemoryInitialized) return;
+  memoryHomeShowcase = loadHomeShowcaseFromDisk();
+  homeShowcaseMemoryInitialized = true;
+}
+
+function rowToHomeShowcase(row: any): HomeShowcaseItem {
+  return {
+    eventKey: String(row.event_key || '').trim(),
+    eventName: String(row.event_name || '').trim(),
+    visibleOnHome: row.visible_on_home !== undefined ? Boolean(row.visible_on_home) : true,
+    sortOrder: row.sort_order != null ? Number(row.sort_order) : 1000,
+    updatedBy: row.updated_by || undefined,
+    updatedAt: row.updated_at ? new Date(row.updated_at).toISOString() : undefined,
+  };
 }
 
 function rowToUser(row: any): User {
@@ -253,6 +297,7 @@ function rowToEnrollment(row: any): EventEnrollment {
 
 function initMemoryDatabase() {
   initEnrollmentsMemory();
+  initHomeShowcaseMemory();
   if (memoryInitialized) return;
 
   let users = loadUsersFromDisk();
@@ -566,6 +611,15 @@ export async function initDatabase(): Promise<void> {
             updated_at TIMESTAMPTZ DEFAULT NOW()
           );
           CREATE INDEX IF NOT EXISTS idx_event_enrollments_user_id ON event_enrollments(user_id);
+
+          CREATE TABLE IF NOT EXISTS home_showcase_config (
+            event_key VARCHAR(255) PRIMARY KEY,
+            event_name VARCHAR(255) NOT NULL,
+            visible_on_home BOOLEAN NOT NULL DEFAULT TRUE,
+            sort_order INT NOT NULL DEFAULT 1000,
+            updated_by VARCHAR(255),
+            updated_at TIMESTAMPTZ DEFAULT NOW()
+          );
         `);
       } catch (err) {
         console.error('Postgres initDatabase error:', err);
@@ -1802,4 +1856,109 @@ export function projectUserWithEnrollment(
     awardOrientation: enrollment.awardOrientation,
     runnerTheme: enrollment.runnerTheme,
   };
+}
+
+export async function getHomeShowcaseConfig(): Promise<HomeShowcaseItem[]> {
+  await initDatabase();
+  initHomeShowcaseMemory();
+  const p = getPool();
+  if (p) {
+    try {
+      const res = await p.query(
+        'SELECT * FROM home_showcase_config ORDER BY sort_order ASC, event_name ASC'
+      );
+      const items = res.rows.map(rowToHomeShowcase);
+      memoryHomeShowcase = items;
+      return items;
+    } catch (err) {
+      console.error('Postgres getHomeShowcaseConfig error, falling back to memory:', err);
+    }
+  }
+  return [...memoryHomeShowcase].sort(
+    (a, b) => a.sortOrder - b.sortOrder || a.eventName.localeCompare(b.eventName)
+  );
+}
+
+export async function upsertHomeShowcaseItem(
+  item: HomeShowcaseItem
+): Promise<HomeShowcaseItem> {
+  await initDatabase();
+  initHomeShowcaseMemory();
+  const cleanKey = normalizeEventName(item.eventKey || item.eventName);
+  const cleanName = (item.eventName || cleanKey).trim();
+  const sortOrder = Number.isFinite(Number(item.sortOrder))
+    ? Math.trunc(Number(item.sortOrder))
+    : 1000;
+  const visibleOnHome = Boolean(item.visibleOnHome);
+  const updatedBy = item.updatedBy || undefined;
+  const nowIso = new Date().toISOString();
+
+  const p = getPool();
+  if (p) {
+    try {
+      const res = await p.query(
+        `INSERT INTO home_showcase_config (
+           event_key, event_name, visible_on_home, sort_order, updated_by, updated_at
+         ) VALUES ($1, $2, $3, $4, $5, NOW())
+         ON CONFLICT (event_key) DO UPDATE SET
+           event_name = EXCLUDED.event_name,
+           visible_on_home = EXCLUDED.visible_on_home,
+           sort_order = EXCLUDED.sort_order,
+           updated_by = EXCLUDED.updated_by,
+           updated_at = NOW()
+         RETURNING *`,
+        [cleanKey, cleanName, visibleOnHome, sortOrder, updatedBy || null]
+      );
+      if (res.rows.length > 0) {
+        const saved = rowToHomeShowcase(res.rows[0]);
+        const idx = memoryHomeShowcase.findIndex((i) => i.eventKey === cleanKey);
+        if (idx >= 0) memoryHomeShowcase[idx] = saved;
+        else memoryHomeShowcase.push(saved);
+        return saved;
+      }
+    } catch (err) {
+      console.error('Postgres upsertHomeShowcaseItem error, falling back to memory:', err);
+    }
+  }
+
+  const savedMem: HomeShowcaseItem = {
+    eventKey: cleanKey,
+    eventName: cleanName,
+    visibleOnHome,
+    sortOrder,
+    updatedBy,
+    updatedAt: nowIso,
+  };
+  const idx = memoryHomeShowcase.findIndex((i) => i.eventKey === cleanKey);
+  if (idx >= 0) memoryHomeShowcase[idx] = savedMem;
+  else memoryHomeShowcase.push(savedMem);
+  saveHomeShowcaseToDisk(memoryHomeShowcase);
+  return savedMem;
+}
+
+export async function saveHomeShowcaseOrder(
+  items: Array<{
+    eventKey: string;
+    eventName: string;
+    visibleOnHome: boolean;
+    sortOrder: number;
+  }>,
+  updatedBy?: string
+): Promise<HomeShowcaseItem[]> {
+  await initDatabase();
+  initHomeShowcaseMemory();
+  for (const item of items) {
+    const cleanKey = normalizeEventName(item.eventKey || item.eventName);
+    if (!cleanKey) continue;
+    await upsertHomeShowcaseItem({
+      eventKey: cleanKey,
+      eventName: (item.eventName || cleanKey).trim(),
+      visibleOnHome: Boolean(item.visibleOnHome),
+      sortOrder: Number.isFinite(Number(item.sortOrder))
+        ? Math.trunc(Number(item.sortOrder))
+        : 1000,
+      updatedBy,
+    });
+  }
+  return getHomeShowcaseConfig();
 }

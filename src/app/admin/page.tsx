@@ -35,6 +35,7 @@ import {
   ArrowRight,
   Ticket,
   Edit3,
+  LayoutGrid,
 } from 'lucide-react';
 import { PublicParticipantInfo, AwardLevel } from '@/lib/types';
 import {
@@ -44,6 +45,7 @@ import {
   inferEventType,
 } from '@/lib/eventStatus';
 import EditProfileModal from '@/components/EditProfileModal';
+import HomeShowcaseManager from '@/components/HomeShowcaseManager';
 
 export default function AdminPage() {
   const router = useRouter();
@@ -65,8 +67,8 @@ export default function AdminPage() {
     isPostgres: false,
   });
 
-  // Active Category Tab: 'PARTICIPANTS' | 'MENTORS' | 'TECH_COORDINATORS' | 'EVENT_COORDINATORS' | 'ADMINS'
-  const [activeTab, setActiveTab] = useState<'PARTICIPANTS' | 'MENTORS' | 'TECH_COORDINATORS' | 'EVENT_COORDINATORS' | 'ADMINS'>('PARTICIPANTS');
+  // Active Category Tab: 'PARTICIPANTS' | 'MENTORS' | 'TECH_COORDINATORS' | 'EVENT_COORDINATORS' | 'ADMINS' | 'HOME_SHOWCASE'
+  const [activeTab, setActiveTab] = useState<'PARTICIPANTS' | 'MENTORS' | 'TECH_COORDINATORS' | 'EVENT_COORDINATORS' | 'ADMINS' | 'HOME_SHOWCASE'>('PARTICIPANTS');
 
   const [syncingSheets, setSyncingSheets] = useState(false);
   const [syncMessage, setSyncMessage] = useState<string | null>(null);
@@ -735,17 +737,20 @@ export default function AdminPage() {
             </button>
           )}
 
-          <button
-            onClick={handleExportCSV}
-            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold border border-slate-700 transition-all"
-            title="Export current tab as CSV"
-          >
-            <Download className="w-4 h-4 text-cyan-400" />
-            <span>Export CSV ({filteredList.length})</span>
-          </button>
+          {activeTab !== 'HOME_SHOWCASE' && (
+            <button
+              onClick={handleExportCSV}
+              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold border border-slate-700 transition-all"
+              title="Export current tab as CSV"
+            >
+              <Download className="w-4 h-4 text-cyan-400" />
+              <span>Export CSV ({filteredList.length})</span>
+            </button>
+          )}
 
-          {((activeTab === 'PARTICIPANTS' && canManageParticipants) ||
-            (activeTab !== 'PARTICIPANTS' && activeTab !== 'ADMINS' && canApproveStakeholders)) && (
+          {activeTab !== 'HOME_SHOWCASE' &&
+            ((activeTab === 'PARTICIPANTS' && canManageParticipants) ||
+              (activeTab !== 'PARTICIPANTS' && activeTab !== 'ADMINS' && canApproveStakeholders)) && (
             <button
               onClick={handleBulkApprovePending}
               className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:brightness-110 text-white text-xs font-bold shadow-lg shadow-emerald-950 transition-all"
@@ -794,6 +799,18 @@ export default function AdminPage() {
               className="px-4 py-2 rounded-xl bg-purple-600/20 hover:bg-purple-600/30 border border-purple-500/40 text-purple-200 font-bold text-xs transition-all"
             >
               Review Host Admin Events
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setActiveTab('HOME_SHOWCASE');
+                setStatusFilter('ALL');
+                setEventFilter('ALL');
+              }}
+              className="px-4 py-2 rounded-xl bg-gradient-to-r from-[#FF5722] to-amber-500 hover:brightness-110 text-white font-bold text-xs shadow transition-all inline-flex items-center gap-1.5"
+            >
+              <LayoutGrid className="w-3.5 h-3.5" />
+              <span>Manage Home Screen Boxes</span>
             </button>
           </div>
         </div>
@@ -952,10 +969,26 @@ export default function AdminPage() {
               <ShieldCheck className="w-4 h-4 text-indigo-400" />
               <span>Host Admins Management ({allUsers.filter((u) => u.category === 'ADMIN' || u.role === 'admin').length})</span>
             </button>
+
+            <button
+              onClick={() => { setActiveTab('HOME_SHOWCASE'); setStatusFilter('ALL'); setEventFilter('ALL'); }}
+              className={`flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs font-bold transition-all ${
+                activeTab === 'HOME_SHOWCASE'
+                  ? 'bg-gradient-to-r from-[#FF5722] to-amber-500 text-white shadow-lg shadow-orange-950'
+                  : 'bg-slate-900/80 text-slate-400 hover:text-white border border-slate-800'
+              }`}
+            >
+              <LayoutGrid className="w-4 h-4 text-orange-400" />
+              <span>Home Screen Boxes</span>
+            </button>
           </>
         )}
       </div>
 
+      {activeTab === 'HOME_SHOWCASE' && isSuperAdmin ? (
+        <HomeShowcaseManager onChanged={fetchUsers} />
+      ) : (
+        <>
       {/* Filter and Search Bar */}
       <div className="bg-aveeranex-card/50 border border-aveeranex-border/60 rounded-2xl p-4 flex flex-col lg:flex-row items-stretch lg:items-center justify-between gap-3">
         <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 flex-1">
@@ -1535,6 +1568,8 @@ export default function AdminPage() {
           </table>
         </div>
       </div>
+        </>
+      )}
 
       {/* AWARD & APPROVAL MODAL FOR PARTICIPANTS */}
       {awardModalUser && (

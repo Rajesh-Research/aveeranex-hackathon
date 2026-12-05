@@ -37,9 +37,7 @@ const DEFAULT_COMPLETED_EVENT: PublicShowcaseEvent = {
 export default function HomePage() {
   const router = useRouter();
   const [certId, setCertId] = useState('');
-  const [showcaseEvents, setShowcaseEvents] = useState<PublicShowcaseEvent[]>([
-    DEFAULT_COMPLETED_EVENT,
-  ]);
+  const [showcaseEvents, setShowcaseEvents] = useState<PublicShowcaseEvent[]>([]);
   const [loadingEvents, setLoadingEvents] = useState(true);
 
   useEffect(() => {
@@ -49,7 +47,7 @@ export default function HomePage() {
         const res = await fetch('/api/public/events', { cache: 'no-store' });
         if (!res.ok) return;
         const data = await res.json();
-        if (active && Array.isArray(data.showcaseEvents) && data.showcaseEvents.length > 0) {
+        if (active && Array.isArray(data.showcaseEvents)) {
           const synced: PublicShowcaseEvent[] = data.showcaseEvents.map(
             (ev: PublicShowcaseEvent) => ({
               ...ev,
@@ -63,6 +61,11 @@ export default function HomePage() {
         }
       } catch (err) {
         console.error('Error loading showcase events:', err);
+        if (active) {
+          setShowcaseEvents((prev) =>
+            prev.length > 0 ? prev : [DEFAULT_COMPLETED_EVENT]
+          );
+        }
       } finally {
         if (active) setLoadingEvents(false);
       }
@@ -75,7 +78,18 @@ export default function HomePage() {
   }, []);
 
   const liveEvents = showcaseEvents.filter((e) => e.status === 'LIVE');
-  const completedEvents = showcaseEvents.filter((e) => e.status === 'COMPLETED');
+  const showcaseRuns: Array<{
+    status: 'LIVE' | 'COMPLETED';
+    items: PublicShowcaseEvent[];
+  }> = [];
+  for (const ev of showcaseEvents) {
+    const lastRun = showcaseRuns[showcaseRuns.length - 1];
+    if (lastRun && lastRun.status === ev.status) {
+      lastRun.items.push(ev);
+    } else {
+      showcaseRuns.push({ status: ev.status, items: [ev] });
+    }
+  }
 
   const handleVerify = (e: React.FormEvent) => {
     e.preventDefault();
@@ -154,182 +168,189 @@ export default function HomePage() {
 
         {/* DYNAMIC EVENT ADVERTISEMENT SHOWCASE BLOCKS */}
         <div className="mt-12 space-y-10">
-          {/* LIVE / APPROVED EDITIONS (REGISTER / GET TICKETS) */}
-          {liveEvents.length > 0 && (
-            <div className="space-y-4">
-              <div className="flex items-center justify-center gap-2.5">
-                <span className="w-2 h-2 rounded-full bg-[#FF5722] animate-pulse" />
-                <span className="text-[11px] font-mono font-bold uppercase tracking-[0.24em] text-orange-300">
-                  Live &amp; Upcoming Editions
-                </span>
-                <span className="px-2 py-0.5 rounded-full bg-orange-500/15 border border-orange-500/30 text-[10px] font-mono font-bold text-orange-300">
-                  {liveEvents.length} Open
-                </span>
-              </div>
+          {showcaseRuns.map((run, runIndex) => {
+            const firstLiveIdx = showcaseRuns.findIndex((r) => r.status === 'LIVE');
+            const firstCompletedIdx = showcaseRuns.findIndex((r) => r.status === 'COMPLETED');
 
-              <div
-                className={
-                  liveEvents.length === 1
-                    ? 'max-w-3xl mx-auto'
-                    : 'grid grid-cols-1 md:grid-cols-2 gap-5 max-w-5xl mx-auto'
-                }
-              >
-                {liveEvents.map((ev) => (
+            if (run.status === 'LIVE') {
+              return (
+                <div key={`run-live-${runIndex}`} className="space-y-4">
+                  {runIndex === firstLiveIdx && (
+                    <div className="flex items-center justify-center gap-2.5">
+                      <span className="w-2 h-2 rounded-full bg-[#FF5722] animate-pulse" />
+                      <span className="text-[11px] font-mono font-bold uppercase tracking-[0.24em] text-orange-300">
+                        Live &amp; Upcoming Editions
+                      </span>
+                      <span className="px-2 py-0.5 rounded-full bg-orange-500/15 border border-orange-500/30 text-[10px] font-mono font-bold text-orange-300">
+                        {liveEvents.length} Open
+                      </span>
+                    </div>
+                  )}
+
                   <div
-                    key={ev.id}
-                    className="rounded-2xl bg-gradient-to-br from-zinc-950 via-slate-950 to-zinc-950 border border-orange-500/35 hover:border-orange-400/70 overflow-hidden shadow-xl transition-all text-left flex flex-col justify-between"
+                    className={
+                      run.items.length === 1
+                        ? 'max-w-3xl mx-auto'
+                        : 'grid grid-cols-1 md:grid-cols-2 gap-5 max-w-5xl mx-auto'
+                    }
                   >
-                    <div>
-                      {ev.bannerUrl ? (
-                        <div className="relative h-36 w-full overflow-hidden border-b border-zinc-800/80">
-                          <img
-                            src={ev.bannerUrl}
-                            alt={ev.name}
-                            className="w-full h-full object-cover"
-                          />
-                          <div className="absolute inset-0 bg-gradient-to-t from-zinc-950 via-zinc-950/30 to-transparent" />
-                        </div>
-                      ) : (
-                        <div className="h-1.5 w-full bg-gradient-to-r from-[#FF5722] via-amber-400 to-cyan-400" />
-                      )}
-
-                      <div className="p-5 sm:p-6 space-y-3">
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-orange-500/15 border border-orange-500/40 text-orange-300 text-[10px] font-mono font-bold uppercase tracking-wider">
-                            <span className="w-1.5 h-1.5 rounded-full bg-[#FF5722] animate-pulse" />
-                            LIVE EDITION
-                          </span>
-
-                          <span className="px-2.5 py-0.5 rounded-full bg-cyan-500/15 border border-cyan-500/30 text-cyan-300 text-[10px] font-mono font-bold uppercase">
-                            {ev.eventType}
-                          </span>
-                        </div>
-
+                    {run.items.map((ev) => (
+                      <div
+                        key={ev.id}
+                        className="rounded-2xl bg-gradient-to-br from-zinc-950 via-slate-950 to-zinc-950 border border-orange-500/35 hover:border-orange-400/70 overflow-hidden shadow-xl transition-all text-left flex flex-col justify-between"
+                      >
                         <div>
-                          <h3 className="text-lg sm:text-xl font-extrabold text-white tracking-tight">
-                            {ev.name}
-                          </h3>
-                          <p className="text-xs text-zinc-400 mt-1 flex items-center gap-1.5">
-                            <Building2 className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
-                            <span>Hosted by {ev.organization}</span>
-                          </p>
+                          {ev.bannerUrl ? (
+                            <div className="relative h-36 w-full overflow-hidden border-b border-zinc-800/80">
+                              <img
+                                src={ev.bannerUrl}
+                                alt={ev.name}
+                                className="w-full h-full object-cover"
+                              />
+                              <div className="absolute inset-0 bg-gradient-to-t from-zinc-950 via-zinc-950/30 to-transparent" />
+                            </div>
+                          ) : (
+                            <div className="h-1.5 w-full bg-gradient-to-r from-[#FF5722] via-amber-400 to-cyan-400" />
+                          )}
+
+                          <div className="p-5 sm:p-6 space-y-3">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-orange-500/15 border border-orange-500/40 text-orange-300 text-[10px] font-mono font-bold uppercase tracking-wider">
+                                <span className="w-1.5 h-1.5 rounded-full bg-[#FF5722] animate-pulse" />
+                                LIVE EDITION
+                              </span>
+
+                              <span className="px-2.5 py-0.5 rounded-full bg-cyan-500/15 border border-cyan-500/30 text-cyan-300 text-[10px] font-mono font-bold uppercase">
+                                {ev.eventType}
+                              </span>
+                            </div>
+
+                            <div>
+                              <h3 className="text-lg sm:text-xl font-extrabold text-white tracking-tight">
+                                {ev.name}
+                              </h3>
+                              <p className="text-xs text-zinc-400 mt-1 flex items-center gap-1.5">
+                                <Building2 className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
+                                <span>Hosted by {ev.organization}</span>
+                              </p>
+                            </div>
+
+                            {ev.description && (
+                              <p className="text-xs text-zinc-400 line-clamp-2 leading-relaxed">
+                                {ev.description}
+                              </p>
+                            )}
+
+                            <div className="flex flex-wrap gap-2 pt-1 text-[11px]">
+                              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-zinc-900/90 border border-zinc-800 text-zinc-200">
+                                <Calendar className="w-3.5 h-3.5 text-orange-400 shrink-0" />
+                                <span>{ev.dates || 'Registration Open'}</span>
+                              </span>
+
+                              {ev.venue && (
+                                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-zinc-900/90 border border-zinc-800 text-zinc-300">
+                                  <MapPin className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
+                                  <span className="truncate max-w-[200px]">{ev.venue}</span>
+                                </span>
+                              )}
+
+                              {ev.prizes && (
+                                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-zinc-900/90 border border-amber-500/30 text-amber-300">
+                                  <Trophy className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                                  <span className="truncate max-w-[220px]">{ev.prizes}</span>
+                                </span>
+                              )}
+                            </div>
+                          </div>
                         </div>
 
-                        {ev.description && (
-                          <p className="text-xs text-zinc-400 line-clamp-2 leading-relaxed">
-                            {ev.description}
-                          </p>
-                        )}
+                        <div className="px-5 sm:px-6 pb-5 pt-4 border-t border-zinc-800/80 flex flex-wrap items-center justify-between gap-2.5">
+                          <Link
+                            href={`/signup?role=PARTICIPANT&event=${encodeURIComponent(
+                              ev.name
+                            )}&type=${encodeURIComponent(ev.eventType)}`}
+                            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-gradient-to-r from-[#FF5722] via-orange-500 to-amber-500 hover:brightness-110 active:scale-[0.98] text-white text-xs font-bold shadow-lg shadow-orange-950/30 transition-all"
+                          >
+                            <span>Register / Get Tickets</span>
+                            <ArrowRight className="w-3.5 h-3.5" />
+                          </Link>
 
-                        <div className="flex flex-wrap gap-2 pt-1 text-[11px]">
-                          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-zinc-900/90 border border-zinc-800 text-zinc-200">
-                            <Calendar className="w-3.5 h-3.5 text-orange-400 shrink-0" />
-                            <span>{ev.dates || 'Registration Open'}</span>
-                          </span>
-
-                          {ev.venue && (
-                            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-zinc-900/90 border border-zinc-800 text-zinc-300">
-                              <MapPin className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
-                              <span className="truncate max-w-[200px]">{ev.venue}</span>
-                            </span>
-                          )}
-
-                          {ev.prizes && (
-                            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-zinc-900/90 border border-amber-500/30 text-amber-300">
-                              <Trophy className="w-3.5 h-3.5 text-amber-400 shrink-0" />
-                              <span className="truncate max-w-[220px]">{ev.prizes}</span>
-                            </span>
-                          )}
+                          <Link
+                            href="/dashboard"
+                            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-xs font-semibold text-cyan-300 hover:text-cyan-200 transition-colors"
+                          >
+                            <Ticket className="w-3.5 h-3.5" />
+                            <span>My Ticket</span>
+                          </Link>
                         </div>
                       </div>
-                    </div>
-
-                    <div className="px-5 sm:px-6 pb-5 pt-4 border-t border-zinc-800/80 flex flex-wrap items-center justify-between gap-2.5">
-                      <Link
-                        href={`/signup?role=PARTICIPANT&event=${encodeURIComponent(
-                          ev.name
-                        )}&type=${encodeURIComponent(ev.eventType)}`}
-                        className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-gradient-to-r from-[#FF5722] via-orange-500 to-amber-500 hover:brightness-110 active:scale-[0.98] text-white text-xs font-bold shadow-lg shadow-orange-950/30 transition-all"
-                      >
-                        <span>Register / Get Tickets</span>
-                        <ArrowRight className="w-3.5 h-3.5" />
-                      </Link>
-
-                      <Link
-                        href="/dashboard"
-                        className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-xs font-semibold text-cyan-300 hover:text-cyan-200 transition-colors"
-                      >
-                        <Ticket className="w-3.5 h-3.5" />
-                        <span>My Ticket</span>
-                      </Link>
-                    </div>
+                    ))}
                   </div>
-                ))}
-              </div>
-            </div>
-          )}
-
-          {/* COMPLETED EDITIONS (VERIFY CERTIFICATES) */}
-          {completedEvents.length > 0 && (
-            <div className="space-y-4">
-              {liveEvents.length > 0 && (
-                <div className="text-[11px] font-mono uppercase tracking-[0.22em] text-emerald-400/90">
-                  Completed Editions &bull; Verify Certificates
                 </div>
-              )}
+              );
+            }
 
-              <div
-                className={
-                  completedEvents.length === 1
-                    ? 'max-w-2xl mx-auto'
-                    : 'grid grid-cols-1 md:grid-cols-2 gap-4 max-w-5xl mx-auto'
-                }
-              >
-                {completedEvents.map((ev) => (
-                  <div
-                    key={ev.id}
-                    className="p-5 rounded-2xl bg-zinc-950/90 border border-zinc-800/90 hover:border-emerald-500/40 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 text-left transition-colors"
-                  >
-                    <div className="flex items-center gap-3.5 min-w-0">
-                      <div className="w-11 h-11 rounded-xl bg-emerald-950/60 border border-emerald-800/60 text-emerald-400 flex items-center justify-center shrink-0">
-                        <CheckCircle2 className="w-5 h-5" />
-                      </div>
-                      <div className="min-w-0">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <span className="text-[11px] font-mono font-bold uppercase tracking-wider text-emerald-400">
-                            COMPLETED EDITION
-                          </span>
-                          <span className="px-2 py-0.5 rounded bg-zinc-900 border border-zinc-800 text-[10px] font-mono text-zinc-400 uppercase">
-                            {ev.eventType}
-                          </span>
-                        </div>
-                        <div className="text-base font-bold text-white truncate">
-                          {ev.name}
-                        </div>
-                        <div className="text-[11px] text-zinc-400 truncate mt-0.5">
-                          {ev.organization}
-                          {ev.dates ? ` • ${ev.dates}` : ''}
-                        </div>
-                      </div>
-                    </div>
-
-                    <Link
-                      href={
-                        ev.sampleCertificateId
-                          ? `/verify/${encodeURIComponent(ev.sampleCertificateId)}`
-                          : '/verify'
-                      }
-                      className="px-5 py-2.5 rounded-xl bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-xs font-bold text-emerald-400 transition-colors shrink-0"
-                    >
-                      Verify Certificates &rarr;
-                    </Link>
+            return (
+              <div key={`run-comp-${runIndex}`} className="space-y-4">
+                {runIndex === firstCompletedIdx && liveEvents.length > 0 && (
+                  <div className="text-[11px] font-mono uppercase tracking-[0.22em] text-emerald-400/90">
+                    Completed Editions &bull; Verify Certificates
                   </div>
-                ))}
-              </div>
-            </div>
-          )}
+                )}
 
-          {loadingEvents && liveEvents.length === 0 && (
+                <div
+                  className={
+                    run.items.length === 1
+                      ? 'max-w-2xl mx-auto'
+                      : 'grid grid-cols-1 md:grid-cols-2 gap-4 max-w-5xl mx-auto'
+                  }
+                >
+                  {run.items.map((ev) => (
+                    <div
+                      key={ev.id}
+                      className="p-5 rounded-2xl bg-zinc-950/90 border border-zinc-800/90 hover:border-emerald-500/40 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 text-left transition-colors"
+                    >
+                      <div className="flex items-center gap-3.5 min-w-0">
+                        <div className="w-11 h-11 rounded-xl bg-emerald-950/60 border border-emerald-800/60 text-emerald-400 flex items-center justify-center shrink-0">
+                          <CheckCircle2 className="w-5 h-5" />
+                        </div>
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="text-[11px] font-mono font-bold uppercase tracking-wider text-emerald-400">
+                              COMPLETED EDITION
+                            </span>
+                            <span className="px-2 py-0.5 rounded bg-zinc-900 border border-zinc-800 text-[10px] font-mono text-zinc-400 uppercase">
+                              {ev.eventType}
+                            </span>
+                          </div>
+                          <div className="text-base font-bold text-white truncate">
+                            {ev.name}
+                          </div>
+                          <div className="text-[11px] text-zinc-400 truncate mt-0.5">
+                            {ev.organization}
+                            {ev.dates ? ` • ${ev.dates}` : ''}
+                          </div>
+                        </div>
+                      </div>
+
+                      <Link
+                        href={
+                          ev.sampleCertificateId
+                            ? `/verify/${encodeURIComponent(ev.sampleCertificateId)}`
+                            : '/verify'
+                        }
+                        className="px-5 py-2.5 rounded-xl bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-xs font-bold text-emerald-400 transition-colors shrink-0"
+                      >
+                        Verify Certificates &rarr;
+                      </Link>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            );
+          })}
+
+          {loadingEvents && showcaseEvents.length === 0 && (
             <div className="text-[11px] font-mono text-zinc-500">
               Checking live hosted editions...
             </div>

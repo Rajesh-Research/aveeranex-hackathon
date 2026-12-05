@@ -17,6 +17,12 @@ export interface PublicShowcaseEvent {
   participantCount: number;
   approvedCertCount: number;
   sampleCertificateId: string | null;
+  eventKey?: string;
+  visibleOnHome?: boolean;
+  sortOrder?: number;
+  isApproved?: boolean;
+  isBaseline?: boolean;
+  hostUserId?: string;
 }
 
 export interface PublicEventOption {
