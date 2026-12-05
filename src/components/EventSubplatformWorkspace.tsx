@@ -97,6 +97,8 @@ export default function EventSubplatformWorkspace({
   const [isLeaderboardPublished, setIsLeaderboardPublished] = useState(
     Boolean(hostUser.isLeaderboardPublished)
   );
+  const [certificatesEnabled, setCertificatesEnabled] = useState(false);
+  const [togglingCerts, setTogglingCerts] = useState(false);
   const [savingEvent, setSavingEvent] = useState(false);
 
   // Extended Template Studio State (Clean Draft Default)
@@ -334,6 +336,7 @@ export default function EventSubplatformWorkspace({
           if (data.event.bannerUrl) setEventBannerUrl(data.event.bannerUrl);
           if (data.event.description) setEventDescription(data.event.description);
           setIsLeaderboardPublished(Boolean(data.event.isLeaderboardPublished));
+          setCertificatesEnabled(Boolean(data.event.certificatesEnabled));
           if (data.event.ticketConfig) {
             const tc = data.event.ticketConfig;
             if (tc.venue) setTicketVenue(tc.venue);
@@ -366,6 +369,42 @@ export default function EventSubplatformWorkspace({
   useEffect(() => {
     fetchEventData();
   }, [hostUser.id]);
+
+  const handleToggleCertificateVisibility = async () => {
+    const targetEventName = (eventTitle || hostUser.assignedEvent || '').trim();
+    if (!targetEventName) {
+      setStatusMsg('Event name is required before toggling certificate visibility.');
+      return;
+    }
+    const nextEnabled = !certificatesEnabled;
+    setTogglingCerts(true);
+    try {
+      const res = await fetch('/api/event/certificate-visibility', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          eventName: targetEventName,
+          certificatesEnabled: nextEnabled,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setStatusMsg(data.error || 'Failed to update certificate visibility.');
+        return;
+      }
+      setCertificatesEnabled(Boolean(data.certificatesEnabled));
+      setStatusMsg(
+        data.message ||
+          (nextEnabled
+            ? 'Participant certificate generation & previews enabled.'
+            : 'Participant certificate generation & previews disabled.')
+      );
+    } catch (err: any) {
+      setStatusMsg(err?.message || 'Error toggling certificate visibility.');
+    } finally {
+      setTogglingCerts(false);
+    }
+  };
 
   // Save Event Info
   const handleSaveEventInfo = async (e: React.FormEvent) => {
@@ -1264,6 +1303,56 @@ export default function EventSubplatformWorkspace({
           )}
         </div>
       </div>
+
+      {/* PARTICIPANT CERTIFICATE GENERATION & PREVIEW VISIBILITY CONTROL */}
+      {!isEvaluator && (
+        <div className="p-4 sm:p-5 rounded-2xl bg-slate-900/90 border border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-4 shadow-lg">
+          <div className="space-y-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="inline-flex items-center gap-1.5 text-xs font-extrabold uppercase tracking-wider text-white">
+                <Award className="w-4 h-4 text-purple-400" />
+                Participant Certificate Generation &amp; Preview
+              </span>
+              {certificatesEnabled ? (
+                <span className="px-2.5 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-500/40 text-emerald-300 font-mono text-[10px] font-bold uppercase">
+                  ENABLED (Open for Participants)
+                </span>
+              ) : (
+                <span className="px-2.5 py-0.5 rounded-full bg-amber-500/15 border border-amber-500/40 text-amber-300 font-mono text-[10px] font-bold uppercase">
+                  DISABLED (Hidden from Participants)
+                </span>
+              )}
+            </div>
+            <p className="text-xs text-slate-400">
+              {certificatesEnabled
+                ? 'Participants in this event can currently preview and submit certificate generation requests.'
+                : 'Certificate generation requests and certificate previews are hidden from Participants until you enable them.'}
+            </p>
+          </div>
+          <button
+            type="button"
+            disabled={togglingCerts}
+            onClick={handleToggleCertificateVisibility}
+            className={`px-4 py-2.5 rounded-xl font-bold text-xs flex items-center justify-center gap-2 whitespace-nowrap transition-all disabled:opacity-50 ${
+              certificatesEnabled
+                ? 'bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/40 text-rose-300'
+                : 'bg-gradient-to-r from-emerald-500 to-teal-500 hover:brightness-110 text-slate-950 shadow-lg shadow-emerald-950/30'
+            }`}
+          >
+            {certificatesEnabled ? (
+              <>
+                <Ban className="w-4 h-4" />
+                <span>{togglingCerts ? 'Updating...' : 'Disable Participant Certificates'}</span>
+              </>
+            ) : (
+              <>
+                <CheckCircle2 className="w-4 h-4" />
+                <span>{togglingCerts ? 'Updating...' : 'Enable Participant Certificates'}</span>
+              </>
+            )}
+          </button>
+        </div>
+      )}
 
       {/* PENDING PARTICIPANT APPROVALS OVERVIEW BAR (Host Admins & Event Coordinators) */}
       {!isEvaluator && (
@@ -3231,6 +3320,47 @@ export default function EventSubplatformWorkspace({
         {/* ======================================================== */}
         {activeTab === 'CERTIFICATES' && (
           <div className="space-y-5">
+            {/* Participant Certificate Generation & Preview Switch inside Studio */}
+            {!isEvaluator && (
+              <div className="p-3.5 sm:p-4 rounded-2xl bg-slate-900/90 border border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="flex flex-wrap items-center gap-2 text-xs">
+                  <Award className="w-4 h-4 text-purple-400 shrink-0" />
+                  <span className="font-bold text-white">Participant Certificate View:</span>
+                  {certificatesEnabled ? (
+                    <span className="px-2 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-500/40 text-emerald-300 font-mono text-[10px] font-bold uppercase">
+                      ENABLED (Open for Participants)
+                    </span>
+                  ) : (
+                    <span className="px-2 py-0.5 rounded-full bg-amber-500/15 border border-amber-500/40 text-amber-300 font-mono text-[10px] font-bold uppercase">
+                      DISABLED (Hidden from Participants)
+                    </span>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  disabled={togglingCerts}
+                  onClick={handleToggleCertificateVisibility}
+                  className={`px-3.5 py-2 rounded-xl font-bold text-xs flex items-center justify-center gap-1.5 whitespace-nowrap transition-all disabled:opacity-50 ${
+                    certificatesEnabled
+                      ? 'bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/40 text-rose-300'
+                      : 'bg-gradient-to-r from-emerald-500 to-teal-500 hover:brightness-110 text-slate-950'
+                  }`}
+                >
+                  {certificatesEnabled ? (
+                    <>
+                      <Ban className="w-3.5 h-3.5" />
+                      <span>{togglingCerts ? 'Updating...' : 'Disable Participant Certificates'}</span>
+                    </>
+                  ) : (
+                    <>
+                      <CheckCircle2 className="w-3.5 h-3.5" />
+                      <span>{togglingCerts ? 'Updating...' : 'Enable Participant Certificates'}</span>
+                    </>
+                  )}
+                </button>
+              </div>
+            )}
+
             {/* Clean Draft Instruction Banner */}
             <div className="p-4 rounded-2xl bg-gradient-to-r from-purple-950/70 via-slate-900 to-indigo-950/70 border border-purple-500/30 text-xs text-slate-300 space-y-1.5 shadow-xl">
               <div className="flex items-center gap-2 text-purple-300 font-bold font-mono uppercase tracking-wide">

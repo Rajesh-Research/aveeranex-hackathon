@@ -337,6 +337,7 @@ export interface HomeShowcaseItem {
   eventName: string;
   visibleOnHome: boolean;
   sortOrder: number;
+  certificatesEnabled?: boolean;
   updatedBy?: string;
   updatedAt?: string;
 }

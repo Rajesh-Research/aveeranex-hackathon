@@ -5,6 +5,7 @@ import Link from 'next/link';
 import {
   ArrowDown,
   ArrowUp,
+  Award,
   Building2,
   Calendar,
   CheckCircle2,
@@ -178,6 +179,45 @@ export default function HomeShowcaseManager({ onChanged }: HomeShowcaseManagerPr
       setBannerMsg({
         type: 'error',
         text: err?.message || 'Error updating visibility.',
+      });
+    } finally {
+      setSavingKey(null);
+    }
+  };
+
+  const handleToggleCertGeneration = async (item: PublicShowcaseEvent) => {
+    const key = item.eventKey || normalizeEventName(item.name);
+    const nextEnabled = !Boolean(item.certificatesEnabled);
+    setSavingKey(key);
+    setBannerMsg(null);
+    try {
+      const res = await fetch('/api/event/certificate-visibility', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          eventKey: key,
+          eventName: item.name,
+          certificatesEnabled: nextEnabled,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.error || 'Failed to update certificate visibility.');
+      }
+      setBannerMsg({
+        type: 'success',
+        text:
+          data.message ||
+          (nextEnabled
+            ? `Enabled participant certificates for "${item.name}".`
+            : `Disabled participant certificates for "${item.name}".`),
+      });
+      await fetchShowcase();
+      onChanged?.();
+    } catch (err: any) {
+      setBannerMsg({
+        type: 'error',
+        text: err?.message || 'Error updating certificate visibility.',
       });
     } finally {
       setSavingKey(null);
@@ -394,6 +434,16 @@ export default function HomeShowcaseManager({ onChanged }: HomeShowcaseManagerPr
                         <span className="px-2 py-0.5 rounded bg-cyan-500/15 border border-cyan-500/30 text-cyan-300 font-mono font-bold text-[10px] uppercase">
                           {item.eventType}
                         </span>
+                        <span
+                          className={`inline-flex items-center gap-1 px-2 py-0.5 rounded font-mono font-bold text-[10px] uppercase border ${
+                            item.certificatesEnabled
+                              ? 'bg-purple-500/15 border-purple-500/40 text-purple-300'
+                              : 'bg-slate-800/90 border-slate-700 text-slate-400'
+                          }`}
+                        >
+                          <Award className="w-3 h-3" />
+                          <span>{item.certificatesEnabled ? 'Certs: Enabled' : 'Certs: Disabled'}</span>
+                        </span>
                       </div>
 
                       <div className="text-sm sm:text-base font-extrabold text-white truncate">
@@ -452,6 +502,19 @@ export default function HomeShowcaseManager({ onChanged }: HomeShowcaseManagerPr
                       className="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 disabled:opacity-30"
                     >
                       <ArrowDown className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      disabled={isBusy}
+                      onClick={() => handleToggleCertGeneration(item)}
+                      className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold border transition-all disabled:opacity-50 ${
+                        item.certificatesEnabled
+                          ? 'bg-purple-950/70 hover:bg-purple-900 text-purple-200 border-purple-700/60'
+                          : 'bg-emerald-950/70 hover:bg-emerald-900 text-emerald-200 border-emerald-700/60'
+                      }`}
+                    >
+                      <Award className="w-3.5 h-3.5" />
+                      <span>{item.certificatesEnabled ? 'Disable Certs' : 'Enable Certs'}</span>
                     </button>
                     <button
                       type="button"
@@ -516,9 +579,21 @@ export default function HomeShowcaseManager({ onChanged }: HomeShowcaseManagerPr
                         </span>
                       )}
 
-                      <span className="px-2 py-0.5 rounded bg-cyan-500/15 border border-cyan-500/30 text-cyan-300 font-mono font-bold text-[10px] uppercase">
-                        {item.eventType}
-                      </span>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="px-2 py-0.5 rounded bg-cyan-500/15 border border-cyan-500/30 text-cyan-300 font-mono font-bold text-[10px] uppercase">
+                          {item.eventType}
+                        </span>
+                        <span
+                          className={`inline-flex items-center gap-1 px-2 py-0.5 rounded font-mono font-bold text-[10px] uppercase border ${
+                            item.certificatesEnabled
+                              ? 'bg-purple-500/15 border-purple-500/40 text-purple-300'
+                              : 'bg-slate-800/90 border-slate-700 text-slate-400'
+                          }`}
+                        >
+                          <Award className="w-3 h-3" />
+                          <span>{item.certificatesEnabled ? 'Certs: Enabled' : 'Certs: Disabled'}</span>
+                        </span>
+                      </div>
                     </div>
 
                     <div className="text-sm font-extrabold text-white">{item.name}</div>
@@ -537,30 +612,46 @@ export default function HomeShowcaseManager({ onChanged }: HomeShowcaseManagerPr
                     )}
                   </div>
 
-                  <div className="pt-2 border-t border-slate-800/80 flex items-center justify-between gap-2">
+                  <div className="pt-2 border-t border-slate-800/80 flex flex-wrap items-center justify-between gap-2">
                     <span className="text-[10px] font-mono text-slate-500">
                       {item.participantCount} Reg &bull; {item.approvedCertCount} Certs
                     </span>
 
-                    <button
-                      type="button"
-                      disabled={isBusy}
-                      onClick={() => handleToggleVisibility(item, true, !isApproved)}
-                      className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold transition-all disabled:opacity-50 ${
-                        isApproved
-                          ? 'bg-gradient-to-r from-aveeranex-teal to-aveeranex-cyan text-slate-950 hover:brightness-110'
-                          : 'bg-gradient-to-r from-emerald-600 to-teal-600 text-white hover:brightness-110'
-                      }`}
-                    >
-                      <Eye className="w-3.5 h-3.5" />
-                      <span>
-                        {savingKey === key
-                          ? 'Updating...'
-                          : isApproved
-                          ? 'Push to Home Screen'
-                          : 'Approve & Push to Home'}
-                      </span>
-                    </button>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={() => handleToggleCertGeneration(item)}
+                        className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold border transition-all disabled:opacity-50 ${
+                          item.certificatesEnabled
+                            ? 'bg-purple-950/70 hover:bg-purple-900 text-purple-200 border-purple-700/60'
+                            : 'bg-emerald-950/70 hover:bg-emerald-900 text-emerald-200 border-emerald-700/60'
+                        }`}
+                      >
+                        <Award className="w-3.5 h-3.5" />
+                        <span>{item.certificatesEnabled ? 'Disable Certs' : 'Enable Certs'}</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={() => handleToggleVisibility(item, true, !isApproved)}
+                        className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold transition-all disabled:opacity-50 ${
+                          isApproved
+                            ? 'bg-gradient-to-r from-aveeranex-teal to-aveeranex-cyan text-slate-950 hover:brightness-110'
+                            : 'bg-gradient-to-r from-emerald-600 to-teal-600 text-white hover:brightness-110'
+                        }`}
+                      >
+                        <Eye className="w-3.5 h-3.5" />
+                        <span>
+                          {savingKey === key
+                            ? 'Updating...'
+                            : isApproved
+                            ? 'Push to Home Screen'
+                            : 'Approve & Push to Home'}
+                        </span>
+                      </button>
+                    </div>
                   </div>
                 </div>
               );

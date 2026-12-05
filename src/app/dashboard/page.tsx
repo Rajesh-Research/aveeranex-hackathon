@@ -50,6 +50,7 @@ import {
   isSuperAdminUser,
   isSameEvent,
   normalizeEventName,
+  isCertGenerationEnabledForEvent,
 } from '@/lib/eventStatus';
 import CertificateCanvas, { CertificateTemplateConfig } from '@/components/CertificateCanvas';
 import SocialShareCard from '@/components/SocialShareCard';
@@ -106,6 +107,7 @@ export default function DashboardPage() {
   const [eventMsg, setEventMsg] = useState<string | null>(null);
   const [hostTicketConfig, setHostTicketConfig] = useState<TicketConfigData | undefined>(undefined);
   const [hostTicketConfigsByEvent, setHostTicketConfigsByEvent] = useState<Record<string, string>>({});
+  const [certificatesEnabledByEvent, setCertificatesEnabledByEvent] = useState<Record<string, boolean>>({});
 
   // Multi-event enrollments & self-service profile edit modal
   const [enrollments, setEnrollments] = useState<EventEnrollment[]>([]);
@@ -206,6 +208,15 @@ export default function DashboardPage() {
         setHostTicketConfigsByEvent(data.hostTicketConfigsByEvent);
       } else {
         setHostTicketConfigsByEvent({});
+      }
+
+      if (
+        data.certificatesEnabledByEvent &&
+        typeof data.certificatesEnabledByEvent === 'object'
+      ) {
+        setCertificatesEnabledByEvent(data.certificatesEnabledByEvent);
+      } else {
+        setCertificatesEnabledByEvent({});
       }
 
       let parsedUserTicketCfg: TicketConfigData = {};
@@ -983,6 +994,13 @@ export default function DashboardPage() {
     return hostTicketConfig;
   })();
 
+  const activeEventCertificatesEnabled =
+    category !== 'PARTICIPANT' ||
+    isCertGenerationEnabledForEvent(
+      effectiveRecord.assignedEvent || effectiveRecord.presentedOn,
+      certificatesEnabledByEvent
+    );
+
   const isTicketApproved = Boolean(
     effectiveRecord.ticketId &&
       (effectiveRecord.ticketStatus === 'ISSUED' || effectiveRecord.ticketStatus === 'CHECKED_IN')
@@ -1146,41 +1164,45 @@ export default function DashboardPage() {
             </button>
           )}
 
-          <div className="text-xs text-slate-400 font-mono">
-            {category === 'PARTICIPANT' && activeEnrollment
-              ? `CERTIFICATE STATUS • ${activeEnrollment.eventName}`
-              : 'CERTIFICATE STATUS'}
-          </div>
-          {effectiveRecord.certificateStatus === 'APPROVED' && (
-            <div className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-emerald-500/10 border border-emerald-500/40 text-emerald-400 font-bold text-sm">
-              <CheckCircle2 className="w-4 h-4" />
-              <span>Approved &amp; Issued</span>
-            </div>
-          )}
+          {(category !== 'PARTICIPANT' || activeEventCertificatesEnabled) && (
+            <>
+              <div className="text-xs text-slate-400 font-mono">
+                {category === 'PARTICIPANT' && activeEnrollment
+                  ? `CERTIFICATE STATUS • ${activeEnrollment.eventName}`
+                  : 'CERTIFICATE STATUS'}
+              </div>
+              {effectiveRecord.certificateStatus === 'APPROVED' && (
+                <div className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-emerald-500/10 border border-emerald-500/40 text-emerald-400 font-bold text-sm">
+                  <CheckCircle2 className="w-4 h-4" />
+                  <span>Approved &amp; Issued</span>
+                </div>
+              )}
 
-          {effectiveRecord.certificateStatus === 'PENDING_APPROVAL' && (
-            <div className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-amber-500/10 border border-amber-500/40 text-amber-400 font-bold text-sm animate-pulse">
-              <Clock className="w-4 h-4" />
-              <span>
-                {category === 'PARTICIPANT'
-                  ? 'Pending Host Admin / Coordinator Approval'
-                  : 'Pending Administrative Approval'}
-              </span>
-            </div>
-          )}
+              {effectiveRecord.certificateStatus === 'PENDING_APPROVAL' && (
+                <div className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-amber-500/10 border border-amber-500/40 text-amber-400 font-bold text-sm animate-pulse">
+                  <Clock className="w-4 h-4" />
+                  <span>
+                    {category === 'PARTICIPANT'
+                      ? 'Pending Host Admin / Coordinator Approval'
+                      : 'Pending Administrative Approval'}
+                  </span>
+                </div>
+              )}
 
-          {effectiveRecord.certificateStatus === 'NOT_REQUESTED' && (
-            <div className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-slate-800 border border-slate-700 text-slate-300 font-bold text-sm">
-              <Send className="w-4 h-4 text-cyan-400" />
-              <span>Ready to Generate</span>
-            </div>
-          )}
+              {effectiveRecord.certificateStatus === 'NOT_REQUESTED' && (
+                <div className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-slate-800 border border-slate-700 text-slate-300 font-bold text-sm">
+                  <Send className="w-4 h-4 text-cyan-400" />
+                  <span>Ready to Generate</span>
+                </div>
+              )}
 
-          {effectiveRecord.certificateStatus === 'REJECTED' && (
-            <div className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-rose-500/10 border border-rose-500/40 text-rose-400 font-bold text-sm">
-              <AlertCircle className="w-4 h-4" />
-              <span>Verification Unsuccessful</span>
-            </div>
+              {effectiveRecord.certificateStatus === 'REJECTED' && (
+                <div className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-rose-500/10 border border-rose-500/40 text-rose-400 font-bold text-sm">
+                  <AlertCircle className="w-4 h-4" />
+                  <span>Verification Unsuccessful</span>
+                </div>
+              )}
+            </>
           )}
         </div>
       </div>
@@ -1420,17 +1442,22 @@ export default function DashboardPage() {
                         >
                           Submission: {enr.submissionFileName || enr.submittedAt ? 'Uploaded' : 'Open'}
                         </span>
-                        <span
-                          className={`px-1.5 py-0.5 rounded border ${
-                            enr.certificateStatus === 'APPROVED'
-                              ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
-                              : enr.certificateStatus === 'PENDING_APPROVAL'
-                              ? 'bg-amber-500/15 text-amber-300 border-amber-500/30'
-                              : 'bg-slate-800 text-slate-400 border-slate-700'
-                          }`}
-                        >
-                          Cert: {enr.certificateStatus === 'APPROVED' ? 'Issued' : enr.certificateStatus === 'PENDING_APPROVAL' ? 'Pending' : 'Ready'}
-                        </span>
+                        {isCertGenerationEnabledForEvent(
+                          enr.eventName,
+                          certificatesEnabledByEvent
+                        ) && (
+                          <span
+                            className={`px-1.5 py-0.5 rounded border ${
+                              enr.certificateStatus === 'APPROVED'
+                                ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
+                                : enr.certificateStatus === 'PENDING_APPROVAL'
+                                ? 'bg-amber-500/15 text-amber-300 border-amber-500/30'
+                                : 'bg-slate-800 text-slate-400 border-slate-700'
+                            }`}
+                          >
+                            Cert: {enr.certificateStatus === 'APPROVED' ? 'Issued' : enr.certificateStatus === 'PENDING_APPROVAL' ? 'Pending' : 'Ready'}
+                          </span>
+                        )}
                       </div>
                     </button>
                   );
@@ -1448,14 +1475,18 @@ export default function DashboardPage() {
             Select or Apply to an Approved Event Above to Get Started
           </div>
           <p className="text-xs sm:text-sm text-slate-400 max-w-2xl mx-auto">
-            Your basic participant profile is registered! Click <strong className="text-cyan-300">&ldquo;+ Apply for Event&rdquo;</strong> on any Hackathon, Summit, Conference, or Workshop above to unlock your <strong className="text-white">Entry Ticket Generation</strong>, <strong className="text-white">Project Presentation Submission</strong>, and <strong className="text-white">Certificate Generation</strong> blocks.
+            Your basic participant profile is registered! Click <strong className="text-cyan-300">&ldquo;+ Apply for Event&rdquo;</strong> on any Hackathon, Summit, Conference, or Workshop above to unlock your <strong className="text-white">Entry Ticket Generation</strong> and <strong className="text-white">Project Presentation Submission</strong> workspaces.
           </p>
         </div>
       )}
 
-      {/* PARTICIPANT 3-BLOCK QUICK NAVIGATION STRIP */}
+      {/* PARTICIPANT QUICK NAVIGATION STRIP */}
       {category === 'PARTICIPANT' && activeEnrollment && (
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+        <div
+          className={`grid grid-cols-1 ${
+            activeEventCertificatesEnabled ? 'md:grid-cols-3' : 'md:grid-cols-2'
+          } gap-4`}
+        >
           <a
             href="#block-entry-ticket"
             className="p-4 rounded-2xl bg-slate-900/90 border border-orange-500/35 hover:border-orange-400/70 transition-all flex items-center justify-between gap-3 group"
@@ -1531,43 +1562,45 @@ export default function DashboardPage() {
             </span>
           </a>
 
-          <a
-            href="#block-certificate-generation"
-            className="p-4 rounded-2xl bg-slate-900/90 border border-emerald-500/35 hover:border-emerald-400/70 transition-all flex items-center justify-between gap-3 group"
-          >
-            <div className="flex items-center gap-3 min-w-0">
-              <div className="w-10 h-10 rounded-xl bg-emerald-500/15 border border-emerald-500/30 text-emerald-400 flex items-center justify-center shrink-0">
-                <Award className="w-5 h-5" />
-              </div>
-              <div className="min-w-0">
-                <div className="text-[10px] font-mono font-bold uppercase text-emerald-300 tracking-wider">
-                  Block 3
-                </div>
-                <div className="text-sm font-bold text-white truncate group-hover:text-emerald-200">
-                  Certificate Generation
-                </div>
-              </div>
-            </div>
-            <span
-              className={`px-2.5 py-1 rounded-full text-[10px] font-mono font-bold shrink-0 border ${
-                effectiveRecord.certificateStatus === 'APPROVED'
-                  ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
-                  : effectiveRecord.certificateStatus === 'PENDING_APPROVAL'
-                  ? 'bg-amber-500/15 text-amber-300 border-amber-500/30'
-                  : effectiveRecord.certificateStatus === 'REJECTED'
-                  ? 'bg-rose-500/15 text-rose-300 border-rose-500/30'
-                  : 'bg-slate-800 text-slate-300 border-slate-700'
-              }`}
+          {activeEventCertificatesEnabled && (
+            <a
+              href="#block-certificate-generation"
+              className="p-4 rounded-2xl bg-slate-900/90 border border-emerald-500/35 hover:border-emerald-400/70 transition-all flex items-center justify-between gap-3 group"
             >
-              {effectiveRecord.certificateStatus === 'APPROVED'
-                ? 'Issued'
-                : effectiveRecord.certificateStatus === 'PENDING_APPROVAL'
-                ? 'Pending'
-                : effectiveRecord.certificateStatus === 'REJECTED'
-                ? 'Declined'
-                : 'Ready'}
-            </span>
-          </a>
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="w-10 h-10 rounded-xl bg-emerald-500/15 border border-emerald-500/30 text-emerald-400 flex items-center justify-center shrink-0">
+                  <Award className="w-5 h-5" />
+                </div>
+                <div className="min-w-0">
+                  <div className="text-[10px] font-mono font-bold uppercase text-emerald-300 tracking-wider">
+                    Block 3
+                  </div>
+                  <div className="text-sm font-bold text-white truncate group-hover:text-emerald-200">
+                    Certificate Generation
+                  </div>
+                </div>
+              </div>
+              <span
+                className={`px-2.5 py-1 rounded-full text-[10px] font-mono font-bold shrink-0 border ${
+                  effectiveRecord.certificateStatus === 'APPROVED'
+                    ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
+                    : effectiveRecord.certificateStatus === 'PENDING_APPROVAL'
+                    ? 'bg-amber-500/15 text-amber-300 border-amber-500/30'
+                    : effectiveRecord.certificateStatus === 'REJECTED'
+                    ? 'bg-rose-500/15 text-rose-300 border-rose-500/30'
+                    : 'bg-slate-800 text-slate-300 border-slate-700'
+                }`}
+              >
+                {effectiveRecord.certificateStatus === 'APPROVED'
+                  ? 'Issued'
+                  : effectiveRecord.certificateStatus === 'PENDING_APPROVAL'
+                  ? 'Pending'
+                  : effectiveRecord.certificateStatus === 'REJECTED'
+                  ? 'Declined'
+                  : 'Ready'}
+              </span>
+            </a>
+          )}
         </div>
       )}
 
@@ -2963,7 +2996,8 @@ export default function DashboardPage() {
       {/* ===================================================================== */}
       {/* BLOCK 3: CERTIFICATE GENERATION & VERIFIED CREDENTIALS                */}
       {/* ===================================================================== */}
-      {(category !== 'PARTICIPANT' || Boolean(activeEnrollment)) && (
+      {(category !== 'PARTICIPANT' ||
+        (Boolean(activeEnrollment) && activeEventCertificatesEnabled)) && (
       <section
         id="block-certificate-generation"
         className={`scroll-mt-24 ${
@@ -3240,6 +3274,33 @@ export default function DashboardPage() {
         )}
       </section>
       )}
+
+      {isSuperAdmin &&
+        previewCategory === 'PARTICIPANT' &&
+        activeEnrollment &&
+        !activeEventCertificatesEnabled && (
+          <div className="p-5 rounded-2xl bg-slate-900/80 border border-amber-500/35 text-xs text-slate-300 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="flex items-start gap-2.5">
+              <ShieldCheck className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+              <div>
+                <div className="font-bold text-amber-300 font-mono uppercase text-[11px]">
+                  Super Admin Diagnostic Preview Notice
+                </div>
+                <p className="text-slate-300 mt-0.5">
+                  Participant Certificate Generation &amp; Preview is currently <strong className="text-white">DISABLED</strong> for{' '}
+                  <strong className="text-cyan-300">{effectiveRecord.assignedEvent || effectiveRecord.presentedOn}</strong>.
+                  Real participants do not see Block 3 or Certificate Previews until enabled by the Host Admin, Event Coordinator, or Super Admin.
+                </p>
+              </div>
+            </div>
+            <Link
+              href="/admin"
+              className="px-3.5 py-2 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/40 text-amber-200 font-bold text-xs shrink-0 transition-all"
+            >
+              Manage in Admin Console &rarr;
+            </Link>
+          </div>
+        )}
 
       {/* Profile Summary Card */}
       <div className="bg-aveeranex-card/50 border border-aveeranex-border/60 rounded-2xl p-6 sm:p-8 space-y-6">

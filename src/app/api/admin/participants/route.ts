@@ -4,6 +4,7 @@ import {
   buildEffectiveEnrollmentsForUser,
   getAllEnrollments,
   getAllUsers,
+  getCertificatesEnabledMap,
   isPostgresConnected,
   projectUserWithEnrollment,
 } from '@/lib/db';
@@ -33,9 +34,10 @@ export async function GET(request: NextRequest) {
       );
     }
 
-    const [allUsers, allEnrollments] = await Promise.all([
+    const [allUsers, allEnrollments, certificatesEnabledByEvent] = await Promise.all([
       getAllUsers(),
       getAllEnrollments(),
+      getCertificatesEnabledMap(),
     ]);
     // Exclude all Super Admins from user lists
     const nonRootUsers = allUsers.filter((u) => !isSuperAdminUser(u));
@@ -116,6 +118,7 @@ export async function GET(request: NextRequest) {
         caller: toPublicUser(caller),
         isSuperAdmin,
         hostEvent: callerEvent || null,
+        certificatesEnabledByEvent,
       },
       {
         headers: {

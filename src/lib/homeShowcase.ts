@@ -69,6 +69,7 @@ export function buildBaselineShowcaseEvent(
     eventKey: baselineKey,
     visibleOnHome: cfg ? Boolean(cfg.visibleOnHome) : true,
     sortOrder: cfg ? cfg.sortOrder : undefined,
+    certificatesEnabled: cfg ? Boolean(cfg.certificatesEnabled) : false,
     isApproved: true,
     isBaseline: true,
   };
@@ -283,6 +284,7 @@ export function buildHomeShowcaseCatalog(
       sampleCertificateId: approvedCertList[0] || null,
       visibleOnHome: rec.isApproved ? (cfg ? Boolean(cfg.visibleOnHome) : true) : false,
       sortOrder: cfg ? cfg.sortOrder : undefined,
+      certificatesEnabled: cfg ? Boolean(cfg.certificatesEnabled) : false,
       isApproved: rec.isApproved,
       isBaseline: false,
     });

@@ -3,6 +3,7 @@ import { getAuthUserFromRequest, toPublicUser } from '@/lib/auth';
 import {
   buildEffectiveEnrollmentsForUser,
   getAllUsers,
+  getCertificatesEnabledMap,
   getEnrollmentsByUserId,
 } from '@/lib/db';
 import {
@@ -20,7 +21,10 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ user: null }, { status: 401 });
     }
 
-    const userEnrollments = await getEnrollmentsByUserId(user.id);
+    const [userEnrollments, certificatesEnabledByEvent] = await Promise.all([
+      getEnrollmentsByUserId(user.id),
+      getCertificatesEnabledMap(),
+    ]);
     const enrollments = buildEffectiveEnrollmentsForUser(user, userEnrollments);
 
     let hostTicketConfig: string | null = user.ticketConfig || null;
@@ -69,6 +73,7 @@ export async function GET(request: NextRequest) {
         enrollments,
         hostTicketConfig,
         hostTicketConfigsByEvent,
+        certificatesEnabledByEvent,
       },
       {
         headers: {

@@ -140,6 +140,7 @@ function rowToHomeShowcase(row: any): HomeShowcaseItem {
     eventName: String(row.event_name || '').trim(),
     visibleOnHome: row.visible_on_home !== undefined ? Boolean(row.visible_on_home) : true,
     sortOrder: row.sort_order != null ? Number(row.sort_order) : 1000,
+    certificatesEnabled: Boolean(row.certificates_enabled),
     updatedBy: row.updated_by || undefined,
     updatedAt: row.updated_at ? new Date(row.updated_at).toISOString() : undefined,
   };
@@ -617,9 +618,11 @@ export async function initDatabase(): Promise<void> {
             event_name VARCHAR(255) NOT NULL,
             visible_on_home BOOLEAN NOT NULL DEFAULT TRUE,
             sort_order INT NOT NULL DEFAULT 1000,
+            certificates_enabled BOOLEAN NOT NULL DEFAULT FALSE,
             updated_by VARCHAR(255),
             updated_at TIMESTAMPTZ DEFAULT NOW()
           );
+          ALTER TABLE home_showcase_config ADD COLUMN IF NOT EXISTS certificates_enabled BOOLEAN NOT NULL DEFAULT FALSE;
         `);
       } catch (err) {
         console.error('Postgres initDatabase error:', err);
@@ -1890,6 +1893,8 @@ export async function upsertHomeShowcaseItem(
     ? Math.trunc(Number(item.sortOrder))
     : 1000;
   const visibleOnHome = Boolean(item.visibleOnHome);
+  const explicitCertFlag =
+    item.certificatesEnabled !== undefined ? Boolean(item.certificatesEnabled) : null;
   const updatedBy = item.updatedBy || undefined;
   const nowIso = new Date().toISOString();
 
@@ -1898,16 +1903,17 @@ export async function upsertHomeShowcaseItem(
     try {
       const res = await p.query(
         `INSERT INTO home_showcase_config (
-           event_key, event_name, visible_on_home, sort_order, updated_by, updated_at
-         ) VALUES ($1, $2, $3, $4, $5, NOW())
+           event_key, event_name, visible_on_home, sort_order, certificates_enabled, updated_by, updated_at
+         ) VALUES ($1, $2, $3, $4, COALESCE($6, FALSE), $5, NOW())
          ON CONFLICT (event_key) DO UPDATE SET
            event_name = EXCLUDED.event_name,
            visible_on_home = EXCLUDED.visible_on_home,
            sort_order = EXCLUDED.sort_order,
+           certificates_enabled = COALESCE($6, home_showcase_config.certificates_enabled),
            updated_by = EXCLUDED.updated_by,
            updated_at = NOW()
          RETURNING *`,
-        [cleanKey, cleanName, visibleOnHome, sortOrder, updatedBy || null]
+        [cleanKey, cleanName, visibleOnHome, sortOrder, updatedBy || null, explicitCertFlag]
       );
       if (res.rows.length > 0) {
         const saved = rowToHomeShowcase(res.rows[0]);
@@ -1921,19 +1927,91 @@ export async function upsertHomeShowcaseItem(
     }
   }
 
+  const existingIdx = memoryHomeShowcase.findIndex((i) => i.eventKey === cleanKey);
+  const prevItem = existingIdx >= 0 ? memoryHomeShowcase[existingIdx] : undefined;
   const savedMem: HomeShowcaseItem = {
     eventKey: cleanKey,
     eventName: cleanName,
     visibleOnHome,
     sortOrder,
+    certificatesEnabled:
+      explicitCertFlag !== null ? explicitCertFlag : Boolean(prevItem?.certificatesEnabled),
     updatedBy,
     updatedAt: nowIso,
   };
+  if (existingIdx >= 0) memoryHomeShowcase[existingIdx] = savedMem;
+  else memoryHomeShowcase.push(savedMem);
+  saveHomeShowcaseToDisk(memoryHomeShowcase);
+  return savedMem;
+}
+
+export async function setEventCertificatesEnabled(
+  eventKey: string,
+  eventName: string,
+  enabled: boolean,
+  updatedBy?: string
+): Promise<HomeShowcaseItem> {
+  await initDatabase();
+  initHomeShowcaseMemory();
+  const cleanKey = normalizeEventName(eventKey || eventName);
+  const cleanName = (eventName || cleanKey).trim();
+  const certificatesEnabled = Boolean(enabled);
+  const nowIso = new Date().toISOString();
+
+  const p = getPool();
+  if (p) {
+    try {
+      const res = await p.query(
+        `INSERT INTO home_showcase_config (
+           event_key, event_name, visible_on_home, sort_order, certificates_enabled, updated_by, updated_at
+         ) VALUES ($1, $2, TRUE, 1000, $3, $4, NOW())
+         ON CONFLICT (event_key) DO UPDATE SET
+           event_name = COALESCE(NULLIF(EXCLUDED.event_name, ''), home_showcase_config.event_name),
+           certificates_enabled = EXCLUDED.certificates_enabled,
+           updated_by = EXCLUDED.updated_by,
+           updated_at = NOW()
+         RETURNING *`,
+        [cleanKey, cleanName, certificatesEnabled, updatedBy || null]
+      );
+      if (res.rows.length > 0) {
+        const saved = rowToHomeShowcase(res.rows[0]);
+        const idx = memoryHomeShowcase.findIndex((i) => i.eventKey === cleanKey);
+        if (idx >= 0) memoryHomeShowcase[idx] = saved;
+        else memoryHomeShowcase.push(saved);
+        return saved;
+      }
+    } catch (err) {
+      console.error('Postgres setEventCertificatesEnabled error, falling back to memory:', err);
+    }
+  }
+
   const idx = memoryHomeShowcase.findIndex((i) => i.eventKey === cleanKey);
+  const existing = idx >= 0 ? memoryHomeShowcase[idx] : undefined;
+  const savedMem: HomeShowcaseItem = {
+    eventKey: cleanKey,
+    eventName: cleanName || existing?.eventName || cleanKey,
+    visibleOnHome: existing ? existing.visibleOnHome : true,
+    sortOrder: existing ? existing.sortOrder : 1000,
+    certificatesEnabled,
+    updatedBy,
+    updatedAt: nowIso,
+  };
   if (idx >= 0) memoryHomeShowcase[idx] = savedMem;
   else memoryHomeShowcase.push(savedMem);
   saveHomeShowcaseToDisk(memoryHomeShowcase);
   return savedMem;
+}
+
+export async function getCertificatesEnabledMap(): Promise<Record<string, boolean>> {
+  const items = await getHomeShowcaseConfig();
+  const map: Record<string, boolean> = {};
+  for (const item of items) {
+    const k = normalizeEventName(item.eventKey || item.eventName);
+    if (k) {
+      map[k] = Boolean(item.certificatesEnabled);
+    }
+  }
+  return map;
 }
 
 export async function saveHomeShowcaseOrder(

@@ -43,6 +43,7 @@ import {
   isEventHostOrCoordinator,
   normalizeEventName,
   inferEventType,
+  isCertGenerationEnabledForEvent,
 } from '@/lib/eventStatus';
 import EditProfileModal from '@/components/EditProfileModal';
 import HomeShowcaseManager from '@/components/HomeShowcaseManager';
@@ -101,6 +102,8 @@ export default function AdminPage() {
   const [adminPassword, setAdminPassword] = useState('');
   const [loginLoading, setLoginLoading] = useState(false);
   const [loginError, setLoginError] = useState<string | null>(null);
+  const [certificatesEnabledByEvent, setCertificatesEnabledByEvent] = useState<Record<string, boolean>>({});
+  const [togglingCertEventKey, setTogglingCertEventKey] = useState<string | null>(null);
 
   const fetchUsers = async () => {
     try {
@@ -111,6 +114,9 @@ export default function AdminPage() {
         setAllUsers(data.participants || []);
         if (data.stats) setStats(data.stats);
         if (data.caller) setCurrentUser(data.caller);
+        if (data.certificatesEnabledByEvent && typeof data.certificatesEnabledByEvent === 'object') {
+          setCertificatesEnabledByEvent(data.certificatesEnabledByEvent);
+        }
       } else if (res.status === 403 || res.status === 401) {
         setCurrentUser(null);
       }
@@ -291,6 +297,41 @@ export default function AdminPage() {
       console.error(e);
     } finally {
       setActionInProgress(null);
+    }
+  };
+
+  const handleToggleEventCertificates = async (eventName: string, nextEnabled: boolean) => {
+    const cleanName = String(eventName || '').trim();
+    if (!cleanName) {
+      alert('No event name assigned to toggle certificate visibility.');
+      return;
+    }
+    const normalizedKey = normalizeEventName(cleanName);
+    setTogglingCertEventKey(normalizedKey);
+    try {
+      const res = await fetch('/api/event/certificate-visibility', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          eventName: cleanName,
+          certificatesEnabled: nextEnabled,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        alert(data.error || 'Failed to update certificate visibility.');
+        return;
+      }
+      if (data.certificatesEnabledByEvent && typeof data.certificatesEnabledByEvent === 'object') {
+        setCertificatesEnabledByEvent(data.certificatesEnabledByEvent);
+      } else {
+        setCertificatesEnabledByEvent((prev) => ({ ...prev, [normalizedKey]: nextEnabled }));
+      }
+    } catch (e) {
+      console.error(e);
+      alert('Error toggling certificate visibility.');
+    } finally {
+      setTogglingCertEventKey(null);
     }
   };
 
@@ -829,6 +870,33 @@ export default function AdminPage() {
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+            {(() => {
+              const hostEventName = (currentUser?.assignedEvent || currentUser?.presentedOn || '').trim();
+              if (!hostEventName) return null;
+              const hostEventEnabled = isCertGenerationEnabledForEvent(hostEventName, certificatesEnabledByEvent);
+              const isToggling = togglingCertEventKey === normalizeEventName(hostEventName);
+              return (
+                <button
+                  type="button"
+                  disabled={isToggling}
+                  onClick={() => handleToggleEventCertificates(hostEventName, !hostEventEnabled)}
+                  className={`px-4 py-2.5 rounded-xl font-bold text-xs flex items-center justify-center gap-2 whitespace-nowrap transition-all border disabled:opacity-50 ${
+                    hostEventEnabled
+                      ? 'bg-rose-500/15 hover:bg-rose-500/25 border-rose-500/40 text-rose-200'
+                      : 'bg-purple-500/15 hover:bg-purple-500/25 border-purple-500/40 text-purple-200'
+                  }`}
+                >
+                  <Award className="w-4 h-4" />
+                  <span>
+                    {isToggling
+                      ? 'Updating...'
+                      : hostEventEnabled
+                      ? 'Disable Certificates'
+                      : 'Enable Certificates'}
+                  </span>
+                </button>
+              );
+            })()}
             <Link
               href="/dashboard?tab=TICKETS"
               className="px-4 py-2.5 rounded-xl bg-gradient-to-r from-[#FF5722] to-amber-500 text-white font-bold text-xs hover:brightness-110 shadow-lg flex items-center justify-center gap-2 whitespace-nowrap transition-all"
@@ -1250,6 +1318,22 @@ export default function AdminPage() {
                                   Event Pending Approval
                                 </span>
                               )}
+                              {(() => {
+                                const evName = (user.assignedEvent || user.presentedOn || '').trim();
+                                if (!evName) return null;
+                                const certsOpen = isCertGenerationEnabledForEvent(evName, certificatesEnabledByEvent);
+                                return (
+                                  <span
+                                    className={`px-2 py-0.5 rounded font-mono text-[10px] border ${
+                                      certsOpen
+                                        ? 'bg-purple-500/15 text-purple-300 border-purple-500/30'
+                                        : 'bg-slate-800/90 text-slate-400 border-slate-700'
+                                    }`}
+                                  >
+                                    {certsOpen ? 'Certs Open' : 'Certs Disabled'}
+                                  </span>
+                                );
+                              })()}
                               {user.eventRounds && (
                                 <span className="text-[10px] text-slate-400">
                                   &bull; {user.eventRounds}
@@ -1438,7 +1522,7 @@ export default function AdminPage() {
 
                         {/* Admin rights toggle & Event approval for Super Admin */}
                         {activeTab === 'ADMINS' && isSuperAdmin && (
-                          <div className="flex items-center gap-1.5">
+                          <div className="flex flex-wrap items-center justify-end gap-1.5">
                             <button
                               onClick={() => handleApproveEvent(user.id, Boolean(user.eventApproved))}
                               disabled={actionInProgress === user.id}
@@ -1450,6 +1534,27 @@ export default function AdminPage() {
                             >
                               {user.eventApproved ? 'Unpublish Event' : 'Approve Event'}
                             </button>
+                            {(() => {
+                              const evName = (user.assignedEvent || user.presentedOn || '').trim();
+                              if (!evName) return null;
+                              const certsOpen = isCertGenerationEnabledForEvent(evName, certificatesEnabledByEvent);
+                              const isTogglingCert = togglingCertEventKey === normalizeEventName(evName);
+                              return (
+                                <button
+                                  type="button"
+                                  onClick={() => handleToggleEventCertificates(evName, !certsOpen)}
+                                  disabled={isTogglingCert}
+                                  className={`px-2.5 py-1.5 rounded-lg font-semibold text-xs border transition-all disabled:opacity-50 flex items-center gap-1 ${
+                                    certsOpen
+                                      ? 'bg-purple-950/70 hover:bg-purple-900 text-purple-200 border-purple-700/60'
+                                      : 'bg-emerald-950/70 hover:bg-emerald-900 text-emerald-200 border-emerald-700/60'
+                                  }`}
+                                >
+                                  <Award className="w-3.5 h-3.5" />
+                                  <span>{isTogglingCert ? 'Updating...' : certsOpen ? 'Disable Certs' : 'Enable Certs'}</span>
+                                </button>
+                              );
+                            })()}
                             <button
                               onClick={() => handleToggleAdminRights(user.id, Boolean(user.canApproveCertificates))}
                               disabled={actionInProgress === user.id}
@@ -1475,17 +1580,40 @@ export default function AdminPage() {
                         )}
 
                         {activeTab === 'EVENT_COORDINATORS' && isSuperAdmin && (
-                          <button
-                            onClick={() => handleApproveEvent(user.id, Boolean(user.eventApproved))}
-                            disabled={actionInProgress === user.id}
-                            className={`px-2.5 py-1.5 rounded-lg font-semibold text-xs transition-all ${
-                              user.eventApproved
-                                ? 'bg-slate-800 hover:bg-slate-700 text-amber-300 border border-slate-700'
-                                : 'bg-cyan-600 hover:bg-cyan-500 text-white shadow'
-                            }`}
-                          >
-                            {user.eventApproved ? 'Unpublish Event' : 'Approve Event'}
-                          </button>
+                          <div className="flex flex-wrap items-center justify-end gap-1.5">
+                            <button
+                              onClick={() => handleApproveEvent(user.id, Boolean(user.eventApproved))}
+                              disabled={actionInProgress === user.id}
+                              className={`px-2.5 py-1.5 rounded-lg font-semibold text-xs transition-all ${
+                                user.eventApproved
+                                  ? 'bg-slate-800 hover:bg-slate-700 text-amber-300 border border-slate-700'
+                                  : 'bg-cyan-600 hover:bg-cyan-500 text-white shadow'
+                              }`}
+                            >
+                              {user.eventApproved ? 'Unpublish Event' : 'Approve Event'}
+                            </button>
+                            {(() => {
+                              const evName = (user.assignedEvent || user.presentedOn || '').trim();
+                              if (!evName) return null;
+                              const certsOpen = isCertGenerationEnabledForEvent(evName, certificatesEnabledByEvent);
+                              const isTogglingCert = togglingCertEventKey === normalizeEventName(evName);
+                              return (
+                                <button
+                                  type="button"
+                                  onClick={() => handleToggleEventCertificates(evName, !certsOpen)}
+                                  disabled={isTogglingCert}
+                                  className={`px-2.5 py-1.5 rounded-lg font-semibold text-xs border transition-all disabled:opacity-50 flex items-center gap-1 ${
+                                    certsOpen
+                                      ? 'bg-purple-950/70 hover:bg-purple-900 text-purple-200 border-purple-700/60'
+                                      : 'bg-emerald-950/70 hover:bg-emerald-900 text-emerald-200 border-emerald-700/60'
+                                  }`}
+                                >
+                                  <Award className="w-3.5 h-3.5" />
+                                  <span>{isTogglingCert ? 'Updating...' : certsOpen ? 'Disable Certs' : 'Enable Certs'}</span>
+                                </button>
+                              );
+                            })()}
+                          </div>
                         )}
 
                         {/* Participant certificate approvals: strictly Host Admin / Event Coordinator only */}

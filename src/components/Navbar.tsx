@@ -12,27 +12,54 @@ import {
   ExternalLink,
   Award,
 } from 'lucide-react';
-import { PublicParticipantInfo } from '@/lib/types';
-import { isSuperAdminUser, isEventHostOrCoordinator } from '@/lib/eventStatus';
+import { PublicParticipantInfo, EventEnrollment } from '@/lib/types';
+import {
+  isSuperAdminUser,
+  isEventHostOrCoordinator,
+  isCertGenerationEnabledForEvent,
+} from '@/lib/eventStatus';
 
 export default function Navbar() {
   const pathname = usePathname();
   const router = useRouter();
   const [currentUser, setCurrentUser] = useState<PublicParticipantInfo | null>(null);
+  const [hasEnabledParticipantCerts, setHasEnabledParticipantCerts] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [loading, setLoading] = useState(true);
 
   const fetchUser = async () => {
     try {
-      const res = await fetch('/api/auth/me');
+      const res = await fetch('/api/auth/me', { cache: 'no-store' });
       if (res.ok) {
         const data = await res.json();
         setCurrentUser(data.user);
+        if (data.user) {
+          const cat = data.user.category || 'PARTICIPANT';
+          if (cat !== 'PARTICIPANT') {
+            setHasEnabledParticipantCerts(true);
+          } else {
+            const certMap = data.certificatesEnabledByEvent || {};
+            const enrs: EventEnrollment[] = Array.isArray(data.enrollments)
+              ? data.enrollments
+              : [];
+            const enabled =
+              enrs.some((e) => isCertGenerationEnabledForEvent(e.eventName, certMap)) ||
+              isCertGenerationEnabledForEvent(
+                data.user.assignedEvent || data.user.presentedOn,
+                certMap
+              );
+            setHasEnabledParticipantCerts(enabled);
+          }
+        } else {
+          setHasEnabledParticipantCerts(false);
+        }
       } else {
         setCurrentUser(null);
+        setHasEnabledParticipantCerts(false);
       }
     } catch (e) {
       setCurrentUser(null);
+      setHasEnabledParticipantCerts(false);
     } finally {
       setLoading(false);
     }
@@ -89,7 +116,12 @@ export default function Navbar() {
                 }`}
               >
                 <Award className="w-4 h-4 text-aveeranex-teal" />
-                <span>My Portal & Certificate</span>
+                <span>
+                  {(currentUser.category || 'PARTICIPANT') === 'PARTICIPANT' &&
+                  !hasEnabledParticipantCerts
+                    ? 'My Portal'
+                    : 'My Portal & Certificate'}
+                </span>
               </Link>
             )}
 
@@ -198,7 +230,10 @@ export default function Navbar() {
               onClick={() => setMobileMenuOpen(false)}
               className="block px-3 py-2 rounded-lg text-base font-medium text-aveeranex-cyan hover:bg-zinc-900"
             >
-              My Portal & Certificate
+              {(currentUser.category || 'PARTICIPANT') === 'PARTICIPANT' &&
+              !hasEnabledParticipantCerts
+                ? 'My Portal'
+                : 'My Portal & Certificate'}
             </Link>
           )}
           <Link

@@ -1,7 +1,9 @@
 'use client';
 
 import React, { useEffect, useState } from 'react';
+import Link from 'next/link';
 import CertificateCanvas from '@/components/CertificateCanvas';
+import { isSuperAdminUser, isEventHostOrCoordinator } from '@/lib/eventStatus';
 
 const MODELS = [
   {
@@ -176,6 +178,8 @@ const MODELS = [
 export default function ModelsPreviewPage() {
   const [exportStatus, setExportStatus] = useState<string>('Initializing...');
   const [exportedCount, setExportedCount] = useState<number>(0);
+  const [authLoading, setAuthLoading] = useState<boolean>(true);
+  const [isAuthorized, setIsAuthorized] = useState<boolean>(false);
 
   const exportAllCanvases = async () => {
     setExportStatus('Scanning canvas elements on page...');
@@ -213,12 +217,83 @@ export default function ModelsPreviewPage() {
   };
 
   useEffect(() => {
+    let active = true;
+    const verifyAccess = async () => {
+      try {
+        const res = await fetch('/api/auth/me', { cache: 'no-store' });
+        if (res.ok) {
+          const data = await res.json();
+          if (
+            active &&
+            data.user &&
+            (isSuperAdminUser(data.user) || isEventHostOrCoordinator(data.user))
+          ) {
+            setIsAuthorized(true);
+            return;
+          }
+        }
+        if (active) setIsAuthorized(false);
+      } catch {
+        if (active) setIsAuthorized(false);
+      } finally {
+        if (active) setAuthLoading(false);
+      }
+    };
+    verifyAccess();
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!isAuthorized) return;
     // Wait 3.5s for fonts, QR codes, logos, stamps and signatures to finish rendering on canvases
     const timer = setTimeout(() => {
       exportAllCanvases();
     }, 3500);
     return () => clearTimeout(timer);
-  }, []);
+  }, [isAuthorized]);
+
+  if (authLoading) {
+    return (
+      <div className="min-h-screen bg-black text-white flex flex-col items-center justify-center p-8">
+        <div className="w-10 h-10 border-4 border-cyan-400 border-t-transparent rounded-full animate-spin mb-4" />
+        <p className="text-sm text-zinc-400">Verifying authorization for Certificate Model Previews...</p>
+      </div>
+    );
+  }
+
+  if (!isAuthorized) {
+    return (
+      <div className="min-h-screen bg-black text-white flex items-center justify-center p-8">
+        <div className="max-w-lg w-full p-8 rounded-3xl bg-zinc-950 border border-zinc-800 text-center space-y-4 shadow-2xl">
+          <div className="w-12 h-12 rounded-2xl bg-amber-500/15 border border-amber-500/40 text-amber-400 flex items-center justify-center mx-auto font-mono font-bold text-lg">
+            🔒
+          </div>
+          <h1 className="text-xl font-extrabold text-white">
+            Certificate Model Previews Disabled
+          </h1>
+          <p className="text-sm text-zinc-400 leading-relaxed">
+            Certificate Model Previews are restricted to <strong className="text-white">Event Host Admins</strong>, <strong className="text-white">Event Coordinators</strong>, and <strong className="text-white">Super Admins</strong>.
+          </p>
+          <div className="pt-2 flex flex-wrap justify-center gap-3">
+            <Link
+              href="/dashboard"
+              className="px-5 py-2.5 rounded-xl bg-gradient-to-r from-aveeranex-teal to-aveeranex-cyan text-slate-950 font-bold text-xs hover:brightness-110 transition-all"
+            >
+              Return to Portal
+            </Link>
+            <Link
+              href="/"
+              className="px-5 py-2.5 rounded-xl bg-zinc-900 border border-zinc-700 text-zinc-300 font-semibold text-xs hover:text-white transition-all"
+            >
+              Home Screen
+            </Link>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="min-h-screen bg-black text-white p-8">

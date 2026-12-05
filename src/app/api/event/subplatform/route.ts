@@ -18,6 +18,7 @@ import {
   issueEventTicket,
   issueEnrollmentTicket,
   projectUserWithEnrollment,
+  getCertificatesEnabledMap,
 } from '@/lib/db';
 import {
   User,
@@ -31,6 +32,7 @@ import {
   isSuperAdminUser,
   isEventHostOrCoordinator,
   isSameEvent,
+  isCertGenerationEnabledForEvent,
 } from '@/lib/eventStatus';
 
 export const dynamic = 'force-dynamic';
@@ -53,9 +55,10 @@ export async function GET(request: NextRequest) {
     }
 
     const eventScope = (caller.assignedEvent || caller.presentedOn || '').trim();
-    const [allUsers, allEnrollments] = await Promise.all([
+    const [allUsers, allEnrollments, enabledMap] = await Promise.all([
       getAllUsers(),
       getAllEnrollments(),
+      getCertificatesEnabledMap(),
     ]);
     const userById = new Map(allUsers.map((u) => [u.id, u]));
 
@@ -109,6 +112,7 @@ export async function GET(request: NextRequest) {
         description: caller.eventDescription || '',
         approved: Boolean(caller.eventApproved),
         isLeaderboardPublished: Boolean(caller.isLeaderboardPublished),
+        certificatesEnabled: isCertGenerationEnabledForEvent(eventScope, enabledMap),
         ticketConfig: {
           ...parsedTicketConfig,
           venue: caller.ticketVenue || 'Main Auditorium / Online Event Space',

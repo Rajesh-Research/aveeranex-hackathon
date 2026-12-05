@@ -2,13 +2,14 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getAuthUserFromRequest, toPublicUser } from '@/lib/auth';
 import {
   buildEffectiveEnrollmentsForUser,
+  getCertificatesEnabledMap,
   getEnrollmentById,
   getEnrollmentsByUserId,
   getUserById,
   requestCertificate,
   updateEventEnrollment,
 } from '@/lib/db';
-import { isSameEvent } from '@/lib/eventStatus';
+import { isCertGenerationEnabledForEvent, isSameEvent } from '@/lib/eventStatus';
 
 export const dynamic = 'force-dynamic';
 
@@ -42,6 +43,18 @@ export async function POST(request: NextRequest) {
       if (enr.userId !== user.id) {
         return NextResponse.json({ error: 'Forbidden.' }, { status: 403 });
       }
+      if (isParticipant) {
+        const enabledMap = await getCertificatesEnabledMap();
+        if (!isCertGenerationEnabledForEvent(enr.eventName, enabledMap)) {
+          return NextResponse.json(
+            {
+              error:
+                'Certificate generation is currently disabled for this event. It will open once enabled by the Event Host Admin, Event Coordinator, or Super Admin.',
+            },
+            { status: 403 }
+          );
+        }
+      }
       if (enr.certificateStatus === 'APPROVED') {
         const rows = await getEnrollmentsByUserId(user.id);
         return NextResponse.json({
@@ -67,6 +80,20 @@ export async function POST(request: NextRequest) {
         enrollment: updatedEnr,
         enrollments: buildEffectiveEnrollmentsForUser(refreshedUser, rows),
       });
+    }
+
+    if (isParticipant) {
+      const targetEventName = (user.assignedEvent || user.presentedOn || '').trim();
+      const enabledMap = await getCertificatesEnabledMap();
+      if (!isCertGenerationEnabledForEvent(targetEventName, enabledMap)) {
+        return NextResponse.json(
+          {
+            error:
+              'Certificate generation is currently disabled for this event. It will open once enabled by the Event Host Admin, Event Coordinator, or Super Admin.',
+          },
+          { status: 403 }
+        );
+      }
     }
 
     if (user.certificateStatus === 'APPROVED') {

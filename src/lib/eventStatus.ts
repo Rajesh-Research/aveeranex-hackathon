@@ -20,6 +20,7 @@ export interface PublicShowcaseEvent {
   eventKey?: string;
   visibleOnHome?: boolean;
   sortOrder?: number;
+  certificatesEnabled?: boolean;
   isApproved?: boolean;
   isBaseline?: boolean;
   hostUserId?: string;
@@ -314,6 +315,22 @@ export function isSameEvent(
   if (a === b) return true;
   if (a.includes('aveeranex innovate') && b.includes('aveeranex innovate')) {
     return true;
+  }
+  return false;
+}
+
+export function isCertGenerationEnabledForEvent(
+  eventName: string | undefined | null,
+  enabledMap?: Record<string, boolean> | null
+): boolean {
+  if (!eventName || !enabledMap) return false;
+  const norm = normalizeEventName(eventName);
+  if (!norm) return false;
+  if (Object.prototype.hasOwnProperty.call(enabledMap, norm)) {
+    return Boolean(enabledMap[norm]);
+  }
+  for (const [key, val] of Object.entries(enabledMap)) {
+    if (val && isSameEvent(key, norm)) return true;
   }
   return false;
 }
