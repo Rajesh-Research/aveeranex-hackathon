@@ -1,8 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getAuthUserFromRequest } from '@/lib/auth';
 import {
-  getAllEnrollments,
-  getAllUsers,
+  getAllEnrollmentsLightweight,
+  getAllUsersLightweight,
   getHomeShowcaseConfig,
   saveHomeShowcaseOrder,
   updateUser,
@@ -18,8 +18,8 @@ export const dynamic = 'force-dynamic';
 
 async function buildAdminPayload() {
   const [allUsers, allEnrollments, showcaseConfig] = await Promise.all([
-    getAllUsers(),
-    getAllEnrollments(),
+    getAllUsersLightweight(),
+    getAllEnrollmentsLightweight(),
     getHomeShowcaseConfig(),
   ]);
 

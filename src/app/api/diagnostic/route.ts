@@ -1,53 +1,52 @@
 import { NextResponse } from 'next/server';
-import { Pool } from '@neondatabase/serverless';
+import { getPool, getPostgresHostSummary, initDatabase } from '@/lib/db';
 
 export const dynamic = 'force-dynamic';
 
 export async function GET() {
-  const url = process.env.POSTGRES_URL || process.env.DATABASE_URL;
-  if (!url) {
-    return NextResponse.json({ error: 'No POSTGRES_URL configured' });
+  const hostSummary = getPostgresHostSummary();
+  const pool = getPool();
+
+  if (!pool) {
+    return NextResponse.json(
+      { ok: false, database: hostSummary, error: 'No Postgres URL configured' },
+      { status: 503 }
+    );
   }
 
-  const pool = new Pool({ connectionString: url });
   try {
-    // 1. Get columns of users table
-    const colsRes = await pool.query(`
-      SELECT column_name, data_type 
-      FROM information_schema.columns 
-      WHERE table_name = 'users'
-      ORDER BY ordinal_position;
-    `);
+    await initDatabase();
 
-    // 2. Try a test insert with try-catch to see exact error
-    let testInsertError = null;
-    try {
-      await pool.query(`
-        INSERT INTO users (
-          id, name, email, contact, presented_on, password_hash, role, category,
-          organization, designation, assigned_event, event_rounds
-        ) VALUES (
-          'test_diag_1', 'Diag User', 'diag_test@example.com', '1234567890',
-          'Test Event', 'hash', 'user', 'ADMIN', 'Org', 'Desig', 'Event', '3 Rounds'
-        ) ON CONFLICT (email) DO NOTHING;
-      `);
-      await pool.query(`DELETE FROM users WHERE id = 'test_diag_1';`);
-    } catch (e: any) {
-      testInsertError = {
-        message: e.message,
-        code: e.code,
-        detail: e.detail,
-      };
-    }
+    const [pingRes, colsRes, countsRes] = await Promise.all([
+      pool.query('SELECT 1 AS ok'),
+      pool.query(`
+        SELECT column_name
+        FROM information_schema.columns
+        WHERE table_schema = 'public' AND table_name = 'users'
+        ORDER BY ordinal_position
+      `),
+      pool.query(`
+        SELECT
+          (SELECT COUNT(*)::int FROM public.users) AS users,
+          (SELECT COUNT(*)::int FROM public.event_enrollments) AS event_enrollments,
+          (SELECT COUNT(*)::int FROM public.home_showcase_config) AS home_showcase_config
+      `),
+    ]);
 
     return NextResponse.json({
-      columns: colsRes.rows.map((r: any) => r.column_name),
-      testInsertError,
+      ok: Boolean(pingRes.rows[0]?.ok === 1),
+      database: hostSummary,
+      counts: countsRes.rows[0],
+      userColumnsCount: colsRes.rows.length,
     });
   } catch (err: any) {
-    return NextResponse.json({
-      error: err.message,
-      stack: err.stack,
-    });
+    return NextResponse.json(
+      {
+        ok: false,
+        database: hostSummary,
+        error: err?.message || 'Database health check failed',
+      },
+      { status: 503 }
+    );
   }
 }

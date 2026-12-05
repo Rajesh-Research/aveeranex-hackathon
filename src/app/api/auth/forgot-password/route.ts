@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { createPasswordResetToken } from '@/lib/db';
+import { DatabaseUnavailableError, createPasswordResetToken } from '@/lib/db';
 import { sendPasswordResetEmail } from '@/lib/notifications';
 
 export const dynamic = 'force-dynamic';
@@ -36,8 +36,14 @@ export async function POST(request: NextRequest) {
       message: 'Password reset link generated successfully.',
       debugResetLink: resetLink,
     });
-  } catch (error) {
+  } catch (error: any) {
     console.error('Forgot password error:', error);
+    if (error instanceof DatabaseUnavailableError || error?.statusCode === 503) {
+      return NextResponse.json(
+        { error: 'Database is temporarily unavailable. Your account data is safe — please try again shortly.' },
+        { status: 503 }
+      );
+    }
     return NextResponse.json({ error: 'Failed to process password reset request.' }, { status: 500 });
   }
 }

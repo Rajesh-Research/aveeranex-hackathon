@@ -1,5 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getAllUsers, createPasswordResetToken } from '@/lib/db';
+import {
+  DatabaseUnavailableError,
+  createPasswordResetToken,
+  getAllUsersLightweight,
+} from '@/lib/db';
 
 export const dynamic = 'force-dynamic';
 
@@ -17,7 +21,7 @@ export async function POST(request: NextRequest) {
     const cleanQuery = query.trim().toLowerCase();
     const cleanDigits = query.replace(/\D/g, '');
 
-    const users = await getAllUsers();
+    const users = await getAllUsersLightweight();
 
     const matches = users.filter((u) => {
       // 1. Phone match (if at least 6 digits provided)
@@ -88,6 +92,12 @@ export async function POST(request: NextRequest) {
     });
   } catch (error: any) {
     console.error('Find account error:', error);
+    if (error instanceof DatabaseUnavailableError || error?.statusCode === 503) {
+      return NextResponse.json(
+        { error: 'Database is temporarily unavailable. Your account data is safe — please try again shortly.' },
+        { status: 503 }
+      );
+    }
     return NextResponse.json(
       { error: 'An error occurred while searching for your account.' },
       { status: 500 }

@@ -1,6 +1,11 @@
 import { NextRequest, NextResponse } from 'next/server';
 import bcrypt from 'bcryptjs';
-import { getUserByEmail, createUser, createEventEnrollment } from '@/lib/db';
+import {
+  DatabaseUnavailableError,
+  getUserByEmail,
+  createUser,
+  createEventEnrollment,
+} from '@/lib/db';
 import { signToken, toPublicUser } from '@/lib/auth';
 import { inferEventType } from '@/lib/eventStatus';
 import {
@@ -207,6 +212,12 @@ export async function POST(request: NextRequest) {
     return response;
   } catch (error: any) {
     console.error('Signup error:', error);
+    if (error instanceof DatabaseUnavailableError || error?.statusCode === 503) {
+      return NextResponse.json(
+        { error: 'Database is temporarily unavailable. Your account data is safe — please try again shortly.' },
+        { status: 503 }
+      );
+    }
     return NextResponse.json(
       { error: error?.message || 'An error occurred during registration. Please try again.' },
       { status: 400 }

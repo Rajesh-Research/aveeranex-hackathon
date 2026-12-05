@@ -1,7 +1,7 @@
 import fs from 'fs';
 import path from 'path';
 import bcrypt from 'bcryptjs';
-import { Pool } from '@neondatabase/serverless';
+import { Pool } from 'pg';
 import {
   User,
   EventEnrollment,
@@ -21,7 +21,42 @@ const DB_FILE = path.join(DB_DIR, 'db.json');
 const ENROLLMENTS_FILE = path.join(DB_DIR, 'enrollments.json');
 const HOME_SHOWCASE_FILE = path.join(DB_DIR, 'home-showcase.json');
 
-// In-memory cache for fast reads and fallback
+export class DatabaseUnavailableError extends Error {
+  public readonly statusCode = 503;
+
+  constructor(message = 'Database temporarily unavailable. Please try again shortly.') {
+    super(message);
+    this.name = 'DatabaseUnavailableError';
+  }
+}
+
+export interface HostTicketConfigSummary {
+  id: string;
+  name: string;
+  role: 'user' | 'admin' | 'super_admin';
+  category: UserCategory;
+  assignedEvent?: string;
+  presentedOn: string;
+  ticketConfig?: string;
+}
+
+export interface PublicApprovedRecord {
+  id: string;
+  name: string;
+  category: UserCategory;
+  awardLevel: AwardLevel;
+  teamName?: string;
+  college: string;
+  organization: string;
+  designation: string;
+  specialization: string;
+  topicTitle: string;
+  presentedOn: string;
+  certificateId: string;
+  approvedAt: string;
+}
+
+// In-memory cache for fast reads and fallback (local dev without Postgres only)
 let memoryUsers: User[] = [];
 let memoryInitialized = false;
 let memoryEnrollments: EventEnrollment[] = [];
@@ -33,14 +68,74 @@ let homeShowcaseMemoryInitialized = false;
 let pool: Pool | null = null;
 let initPromise: Promise<void> | null = null;
 
-function getPool(): Pool | null {
-  const url = process.env.POSTGRES_URL || process.env.DATABASE_URL;
-  if (!url) return null;
+export function resolvePostgresUrl(): string | null {
+  const candidates = [
+    process.env.SUPABASE_POSTGRES_URL,
+    process.env.POSTGRES_URL,
+    process.env.DATABASE_URL,
+    process.env.POSTGRES_PRISMA_URL,
+    process.env.POSTGRES_URL_NON_POOLING,
+  ];
+  for (const candidate of candidates) {
+    if (candidate && candidate.trim()) {
+      return candidate.trim();
+    }
+  }
+  return null;
+}
+
+export function getPostgresHostSummary(): {
+  configured: boolean;
+  host?: string;
+  port?: string;
+  provider?: string;
+} {
+  const rawUrl = resolvePostgresUrl();
+  if (!rawUrl) return { configured: false };
+  try {
+    const parsed = new URL(rawUrl);
+    const host = parsed.hostname;
+    const port = parsed.port || '5432';
+    let provider = 'postgres';
+    if (host.includes('supabase.co') || host.includes('supabase.com')) {
+      provider = 'supabase';
+    } else if (host.includes('neon.tech')) {
+      provider = 'neon';
+    } else if (host === 'localhost' || host === '127.0.0.1') {
+      provider = 'local';
+    }
+    return { configured: true, host, port, provider };
+  } catch {
+    return { configured: true, provider: 'unknown' };
+  }
+}
+
+export function getPool(): Pool | null {
+  const rawUrl = resolvePostgresUrl();
+  if (!rawUrl) return null;
   if (!pool) {
     try {
-      pool = new Pool({ connectionString: url });
+      const parsed = new URL(rawUrl);
+      ['sslmode', 'workaround', 'pgbouncer', 'supa'].forEach((param) =>
+        parsed.searchParams.delete(param)
+      );
+      const isLocal = parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1';
+      pool = new Pool({
+        connectionString: parsed.toString(),
+        ssl: isLocal ? false : { rejectUnauthorized: false },
+        max: 3,
+        idleTimeoutMillis: 10000,
+        connectionTimeoutMillis: 10000,
+        allowExitOnIdle: true,
+      });
+      pool.on('error', (err) => {
+        console.error('Unexpected Postgres pool error:', err);
+        pool = null;
+        initPromise = null;
+      });
     } catch (err) {
       console.error('Error creating Postgres pool:', err);
+      pool = null;
     }
   }
   return pool;
@@ -70,6 +165,7 @@ function loadUsersFromDisk(): User[] {
 }
 
 function saveUsersToDisk(users: User[]) {
+  if (process.env.VERCEL) return;
   try {
     ensureDataDirectory();
     fs.writeFileSync(DB_FILE, JSON.stringify(users, null, 2), 'utf-8');
@@ -92,6 +188,7 @@ function loadEnrollmentsFromDisk(): EventEnrollment[] {
 }
 
 function saveEnrollmentsToDisk(enrollments: EventEnrollment[]) {
+  if (process.env.VERCEL) return;
   try {
     ensureDataDirectory();
     fs.writeFileSync(ENROLLMENTS_FILE, JSON.stringify(enrollments, null, 2), 'utf-8');
@@ -121,6 +218,7 @@ function loadHomeShowcaseFromDisk(): HomeShowcaseItem[] {
 }
 
 function saveHomeShowcaseToDisk(items: HomeShowcaseItem[]) {
+  if (process.env.VERCEL) return;
   try {
     ensureDataDirectory();
     fs.writeFileSync(HOME_SHOWCASE_FILE, JSON.stringify(items, null, 2), 'utf-8');
@@ -367,6 +465,32 @@ export async function initDatabase(): Promise<void> {
   if (!initPromise) {
     initPromise = (async () => {
       try {
+        // Fast-path: 1 lightweight query per cold start when schema is already initialized
+        const probeRes = await p.query(`
+          SELECT
+            to_regclass('public.users') IS NOT NULL AS has_users,
+            to_regclass('public.event_enrollments') IS NOT NULL AS has_enrollments,
+            to_regclass('public.home_showcase_config') IS NOT NULL AS has_showcase,
+            EXISTS (
+              SELECT 1 FROM information_schema.columns
+              WHERE table_schema = 'public' AND table_name = 'users' AND column_name = 'ticket_remarks'
+            ) AS has_latest_user_col,
+            EXISTS (
+              SELECT 1 FROM information_schema.columns
+              WHERE table_schema = 'public' AND table_name = 'home_showcase_config' AND column_name = 'social_instagram_url'
+            ) AS has_latest_showcase_col
+        `);
+        const flags = probeRes.rows[0];
+        if (
+          flags?.has_users &&
+          flags?.has_enrollments &&
+          flags?.has_showcase &&
+          flags?.has_latest_user_col &&
+          flags?.has_latest_showcase_col
+        ) {
+          return;
+        }
+
         await p.query(`
           CREATE TABLE IF NOT EXISTS users (
             id VARCHAR(255) PRIMARY KEY,
@@ -562,7 +686,7 @@ export async function initDatabase(): Promise<void> {
           }
         }
 
-        // Create multi-event enrollments table for participants applying to multiple approved events
+        // Create multi-event enrollments table, home showcase config, indexes & RLS lockdown
         await p.query(`
           CREATE TABLE IF NOT EXISTS event_enrollments (
             id VARCHAR(255) PRIMARY KEY,
@@ -614,7 +738,15 @@ export async function initDatabase(): Promise<void> {
             created_at TIMESTAMPTZ DEFAULT NOW(),
             updated_at TIMESTAMPTZ DEFAULT NOW()
           );
-          CREATE INDEX IF NOT EXISTS idx_event_enrollments_user_id ON event_enrollments(user_id);
+
+          CREATE INDEX IF NOT EXISTS idx_users_lower_email ON public.users (LOWER(email));
+          CREATE INDEX IF NOT EXISTS idx_users_category ON public.users (category);
+          CREATE INDEX IF NOT EXISTS idx_users_assigned_event ON public.users (assigned_event);
+          CREATE INDEX IF NOT EXISTS idx_users_upper_certificate_id ON public.users (UPPER(certificate_id));
+          CREATE INDEX IF NOT EXISTS idx_users_upper_ticket_id ON public.users (UPPER(ticket_id));
+          CREATE INDEX IF NOT EXISTS idx_event_enrollments_user_id ON public.event_enrollments (user_id);
+          CREATE INDEX IF NOT EXISTS idx_event_enrollments_upper_cert_id ON public.event_enrollments (UPPER(certificate_id));
+          CREATE INDEX IF NOT EXISTS idx_event_enrollments_upper_ticket_id ON public.event_enrollments (UPPER(ticket_id));
 
           CREATE TABLE IF NOT EXISTS home_showcase_config (
             event_key VARCHAR(255) PRIMARY KEY,
@@ -631,8 +763,23 @@ export async function initDatabase(): Promise<void> {
           ALTER TABLE home_showcase_config ADD COLUMN IF NOT EXISTS social_linkedin_url TEXT;
           ALTER TABLE home_showcase_config ADD COLUMN IF NOT EXISTS social_instagram_url TEXT;
         `);
-      } catch (err) {
+
+        try {
+          await p.query(`
+            ALTER TABLE public.users ENABLE ROW LEVEL SECURITY;
+            ALTER TABLE public.event_enrollments ENABLE ROW LEVEL SECURITY;
+            ALTER TABLE public.home_showcase_config ENABLE ROW LEVEL SECURITY;
+            REVOKE ALL ON TABLE public.users, public.event_enrollments, public.home_showcase_config FROM anon, authenticated;
+          `);
+        } catch (rlsErr) {
+          console.error('RLS lockdown note:', rlsErr);
+        }
+      } catch (err: any) {
+        initPromise = null;
         console.error('Postgres initDatabase error:', err);
+        throw new DatabaseUnavailableError(
+          'Database connection error: ' + (err?.message || 'Unable to connect')
+        );
       }
     })();
   }
@@ -641,8 +788,29 @@ export async function initDatabase(): Promise<void> {
 }
 
 export function isPostgresConnected(): boolean {
-  return Boolean(process.env.POSTGRES_URL || process.env.DATABASE_URL);
+  return Boolean(resolvePostgresUrl());
 }
+
+const LIGHTWEIGHT_USER_COLUMNS = `
+  id, name, team_name, email, contact, college, location, state, country, pincode,
+  topic_title, topic_domain, presented_on, ''::text AS password_hash, role, category, award_level,
+  award_orientation, runner_theme, organization, designation, specialization,
+  technical_responsibility, committee_role, linkedin_url, can_approve_certificates,
+  assigned_event, event_rounds, event_dates, event_prizes, event_banner_url, event_description, event_approved,
+  cert_orientation, cert_bg_style, cert_font_style, cert_accent_color, cert_custom_title,
+  cert_host_signatory, NULL::text AS cert_custom_logo_url, cert_logo_position,
+  cert_custom_ribbon_text, cert_custom_body_text, NULL::text AS cert_signatures,
+  NULL::text AS submission_file_url, submission_file_name, submission_file_size, submission_file_type,
+  submission_github_url, submission_notes, submission_round, submission_status, submission_feedback,
+  score_innovation, score_technical, score_presentation, score_impact,
+  leaderboard_score, leaderboard_rank, is_finalist, is_leaderboard_published,
+  submitted_at, created_at, certificate_status, certificate_id, participation_certificate_id,
+  certificate_approved_at, certificate_approved_by, rejection_reason,
+  NULL::text AS reset_password_token, NULL::timestamptz AS reset_password_expires,
+  ticket_id, ticket_status, ticket_issued_at, ticket_issued_by, ticket_pass_type,
+  ticket_venue, ticket_event_date, ticket_gate, ticket_theme, event_type,
+  ticket_config, ticket_attendance_mode, ticket_remarks
+`;
 
 export async function getAllUsers(): Promise<User[]> {
   await initDatabase();
@@ -653,11 +821,144 @@ export async function getAllUsers(): Promise<User[]> {
       const users = res.rows.map(rowToUser);
       memoryUsers = users;
       return users;
-    } catch (err) {
-      console.error('Postgres getAllUsers error, falling back to memory:', err);
+    } catch (err: any) {
+      console.error('Postgres getAllUsers error:', err);
+      throw new DatabaseUnavailableError(
+        'Database read error: ' + (err?.message || 'Unable to load users')
+      );
     }
   }
   return memoryUsers;
+}
+
+export async function getAllUsersLightweight(): Promise<User[]> {
+  await initDatabase();
+  const p = getPool();
+  if (p) {
+    try {
+      const res = await p.query(
+        `SELECT ${LIGHTWEIGHT_USER_COLUMNS} FROM users ORDER BY created_at DESC`
+      );
+      return res.rows.map(rowToUser);
+    } catch (err: any) {
+      console.error('Postgres getAllUsersLightweight error:', err);
+      throw new DatabaseUnavailableError(
+        'Database read error: ' + (err?.message || 'Unable to load users')
+      );
+    }
+  }
+  return memoryUsers.map((u) => ({
+    ...u,
+    submissionFileUrl: undefined,
+    certCustomLogoUrl: undefined,
+    certSignatures: undefined,
+  }));
+}
+
+export async function getHostTicketConfigs(): Promise<HostTicketConfigSummary[]> {
+  await initDatabase();
+  const p = getPool();
+  if (p) {
+    try {
+      const res = await p.query(
+        `SELECT id, name, role, category, assigned_event, presented_on, ticket_config
+         FROM users
+         WHERE category IN ('ADMIN', 'EVENT_COORDINATOR') AND ticket_config IS NOT NULL`
+      );
+      return res.rows.map((row: any) => ({
+        id: row.id,
+        name: row.name,
+        role: (row.role || 'user') as 'user' | 'admin' | 'super_admin',
+        category: (row.category || 'ADMIN') as UserCategory,
+        assignedEvent: row.assigned_event || undefined,
+        presentedOn: row.presented_on || '',
+        ticketConfig: row.ticket_config || undefined,
+      }));
+    } catch (err: any) {
+      console.error('Postgres getHostTicketConfigs error:', err);
+      throw new DatabaseUnavailableError(
+        'Database read error: ' + (err?.message || 'Unable to load host ticket configs')
+      );
+    }
+  }
+  return memoryUsers
+    .filter(
+      (u) =>
+        (u.category === 'ADMIN' || u.category === 'EVENT_COORDINATOR') &&
+        Boolean(u.ticketConfig)
+    )
+    .map((u) => ({
+      id: u.id,
+      name: u.name,
+      role: u.role,
+      category: u.category || 'ADMIN',
+      assignedEvent: u.assignedEvent,
+      presentedOn: u.presentedOn,
+      ticketConfig: u.ticketConfig,
+    }));
+}
+
+export async function getApprovedUsersPublic(): Promise<PublicApprovedRecord[]> {
+  await initDatabase();
+  const p = getPool();
+  if (p) {
+    try {
+      const res = await p.query(
+        `SELECT id, name, category, award_level, team_name, college, organization,
+                designation, specialization, topic_title, assigned_event, presented_on,
+                certificate_id, certificate_approved_at, created_at
+         FROM users
+         WHERE certificate_status = 'APPROVED' AND LOWER(email) <> 'info@aveeranex.com'
+         ORDER BY COALESCE(certificate_approved_at, created_at) DESC`
+      );
+      return res.rows.map((row: any) => {
+        const category = (row.category || 'PARTICIPANT') as UserCategory;
+        return {
+          id: row.id,
+          name: row.name,
+          category,
+          awardLevel: (row.award_level || 'PARTICIPATION') as AwardLevel,
+          teamName: category === 'MENTOR_JURY' ? undefined : row.team_name || undefined,
+          college: row.college || row.organization || '',
+          organization: row.organization || row.college || '',
+          designation: row.designation || '',
+          specialization: row.specialization || '',
+          topicTitle: row.topic_title || '',
+          presentedOn: row.assigned_event || row.presented_on || "AVEERANEX INNOVATE - NOV'26",
+          certificateId: row.certificate_id || '',
+          approvedAt: row.certificate_approved_at
+            ? new Date(row.certificate_approved_at).toISOString()
+            : row.created_at
+            ? new Date(row.created_at).toISOString()
+            : new Date().toISOString(),
+        };
+      });
+    } catch (err: any) {
+      console.error('Postgres getApprovedUsersPublic error:', err);
+      throw new DatabaseUnavailableError(
+        'Database read error: ' + (err?.message || 'Unable to load approved list')
+      );
+    }
+  }
+  return memoryUsers
+    .filter(
+      (u) => u.certificateStatus === 'APPROVED' && u.email.toLowerCase() !== 'info@aveeranex.com'
+    )
+    .map((u) => ({
+      id: u.id,
+      name: u.name,
+      category: (u.category || 'PARTICIPANT') as UserCategory,
+      awardLevel: (u.awardLevel || 'PARTICIPATION') as AwardLevel,
+      teamName: u.category === 'MENTOR_JURY' ? undefined : u.teamName,
+      college: u.college || u.organization || '',
+      organization: u.organization || u.college || '',
+      designation: u.designation || '',
+      specialization: u.specialization || '',
+      topicTitle: u.topicTitle || '',
+      presentedOn: u.assignedEvent || u.presentedOn || "AVEERANEX INNOVATE - NOV'26",
+      certificateId: u.certificateId || '',
+      approvedAt: u.certificateApprovedAt || u.createdAt,
+    }));
 }
 
 export async function getUserByEmail(email: string): Promise<User | undefined> {
@@ -672,8 +973,11 @@ export async function getUserByEmail(email: string): Promise<User | undefined> {
         return rowToUser(res.rows[0]);
       }
       return undefined;
-    } catch (err) {
-      console.error('Postgres getUserByEmail error, falling back to memory:', err);
+    } catch (err: any) {
+      console.error('Postgres getUserByEmail error:', err);
+      throw new DatabaseUnavailableError(
+        'Database read error: ' + (err?.message || 'Unable to look up email')
+      );
     }
   }
   return memoryUsers.find((u) => u.email.toLowerCase() === cleanEmail);
@@ -690,8 +994,11 @@ export async function getUserById(id: string): Promise<User | undefined> {
         return rowToUser(res.rows[0]);
       }
       return undefined;
-    } catch (err) {
-      console.error('Postgres getUserById error, falling back to memory:', err);
+    } catch (err: any) {
+      console.error('Postgres getUserById error:', err);
+      throw new DatabaseUnavailableError(
+        'Database read error: ' + (err?.message || 'Unable to look up user')
+      );
     }
   }
   return memoryUsers.find((u) => u.id === id);
@@ -721,8 +1028,11 @@ export async function getUserByCertificateId(certId: string): Promise<User | und
         if (parent) return projectUserWithEnrollment(parent, enr);
       }
       return undefined;
-    } catch (err) {
-      console.error('Postgres getUserByCertificateId error, falling back to memory:', err);
+    } catch (err: any) {
+      console.error('Postgres getUserByCertificateId error:', err);
+      throw new DatabaseUnavailableError(
+        'Database read error: ' + (err?.message || 'Unable to verify certificate')
+      );
     }
   }
   const directMem = memoryUsers.find(
@@ -768,8 +1078,11 @@ export async function getUserByTicketId(ticketId: string): Promise<User | undefi
         if (parent) return projectUserWithEnrollment(parent, enr);
       }
       return undefined;
-    } catch (err) {
-      console.error('Postgres getUserByTicketId error, falling back to memory:', err);
+    } catch (err: any) {
+      console.error('Postgres getUserByTicketId error:', err);
+      throw new DatabaseUnavailableError(
+        'Database read error: ' + (err?.message || 'Unable to verify ticket')
+      );
     }
   }
   const directMem = memoryUsers.find((u) => u.ticketId?.toUpperCase() === normalized);
@@ -878,11 +1191,13 @@ export async function createUser(
       );
     } catch (err: any) {
       console.error('Postgres createUser error:', err);
-      throw new Error('Database write error: ' + (err?.message || 'Database insert failed'));
+      throw new DatabaseUnavailableError(
+        'Database write error: ' + (err?.message || 'Database insert failed')
+      );
     }
   }
 
-  // Update memory and disk
+  // Update memory and disk (local fallback only)
   const existingIdx = memoryUsers.findIndex((u) => u.email.toLowerCase() === newUser.email.toLowerCase());
   if (existingIdx !== -1) {
     memoryUsers[existingIdx] = newUser;
@@ -1083,8 +1398,12 @@ export async function updateUser(id: string, updates: Partial<User>): Promise<Us
       }
       saveUsersToDisk(memoryUsers);
       return merged;
-    } catch (err) {
+    } catch (err: any) {
+      if (err instanceof DatabaseUnavailableError) throw err;
       console.error('Postgres updateUser error:', err);
+      throw new DatabaseUnavailableError(
+        'Database write error: ' + (err?.message || 'Database update failed')
+      );
     }
   }
 
@@ -1334,8 +1653,11 @@ export async function getUserByResetToken(token: string): Promise<User | null> {
         return rowToUser(res.rows[0]);
       }
       return null;
-    } catch (err) {
+    } catch (err: any) {
       console.error('Postgres getUserByResetToken error:', err);
+      throw new DatabaseUnavailableError(
+        'Database read error: ' + (err?.message || 'Unable to verify reset token')
+      );
     }
   }
 
@@ -1366,6 +1688,21 @@ export async function resetPasswordWithToken(
 // MULTI-EVENT ENROLLMENTS CRUD & PROJECTION HELPERS
 // =========================================================================
 
+const LIGHTWEIGHT_ENROLLMENT_COLUMNS = `
+  id, user_id, event_name, event_type, team_name, topic_title, topic_domain, contact,
+  ticket_id, ticket_status, ticket_issued_at, ticket_issued_by, ticket_pass_type,
+  ticket_venue, ticket_event_date, ticket_gate, ticket_theme, ticket_config,
+  ticket_attendance_mode, ticket_remarks,
+  NULL::text AS submission_file_url, submission_file_name, submission_file_size,
+  submission_file_type, submission_github_url, submission_notes, submission_round,
+  submission_status, submission_feedback, submitted_at,
+  score_innovation, score_technical, score_presentation, score_impact,
+  leaderboard_score, leaderboard_rank, is_finalist,
+  certificate_status, certificate_id, participation_certificate_id,
+  certificate_approved_at, certificate_approved_by, rejection_reason,
+  award_level, award_orientation, runner_theme, created_at, updated_at
+`;
+
 export async function getAllEnrollments(): Promise<EventEnrollment[]> {
   await initDatabase();
   const p = getPool();
@@ -1375,11 +1712,36 @@ export async function getAllEnrollments(): Promise<EventEnrollment[]> {
       const rows = res.rows.map(rowToEnrollment);
       memoryEnrollments = rows;
       return rows;
-    } catch (err) {
-      console.error('Postgres getAllEnrollments error, falling back to memory:', err);
+    } catch (err: any) {
+      console.error('Postgres getAllEnrollments error:', err);
+      throw new DatabaseUnavailableError(
+        'Database read error: ' + (err?.message || 'Unable to load enrollments')
+      );
     }
   }
   return memoryEnrollments;
+}
+
+export async function getAllEnrollmentsLightweight(): Promise<EventEnrollment[]> {
+  await initDatabase();
+  const p = getPool();
+  if (p) {
+    try {
+      const res = await p.query(
+        `SELECT ${LIGHTWEIGHT_ENROLLMENT_COLUMNS} FROM event_enrollments ORDER BY created_at DESC`
+      );
+      return res.rows.map(rowToEnrollment);
+    } catch (err: any) {
+      console.error('Postgres getAllEnrollmentsLightweight error:', err);
+      throw new DatabaseUnavailableError(
+        'Database read error: ' + (err?.message || 'Unable to load enrollments')
+      );
+    }
+  }
+  return memoryEnrollments.map((e) => ({
+    ...e,
+    submissionFileUrl: undefined,
+  }));
 }
 
 export async function getEnrollmentsByUserId(userId: string): Promise<EventEnrollment[]> {
@@ -1393,8 +1755,11 @@ export async function getEnrollmentsByUserId(userId: string): Promise<EventEnrol
         [userId]
       );
       return res.rows.map(rowToEnrollment);
-    } catch (err) {
-      console.error('Postgres getEnrollmentsByUserId error, falling back to memory:', err);
+    } catch (err: any) {
+      console.error('Postgres getEnrollmentsByUserId error:', err);
+      throw new DatabaseUnavailableError(
+        'Database read error: ' + (err?.message || 'Unable to load user enrollments')
+      );
     }
   }
   return memoryEnrollments.filter((e) => e.userId === userId);
@@ -1411,8 +1776,11 @@ export async function getEnrollmentById(id: string): Promise<EventEnrollment | u
         return rowToEnrollment(res.rows[0]);
       }
       return undefined;
-    } catch (err) {
-      console.error('Postgres getEnrollmentById error, falling back to memory:', err);
+    } catch (err: any) {
+      console.error('Postgres getEnrollmentById error:', err);
+      throw new DatabaseUnavailableError(
+        'Database read error: ' + (err?.message || 'Unable to load enrollment')
+      );
     }
   }
   return memoryEnrollments.find((e) => e.id === id);
@@ -1472,7 +1840,9 @@ export async function createEventEnrollment(data: {
       );
     } catch (err: any) {
       console.error('Postgres createEventEnrollment error:', err);
-      throw new Error('Database write error: ' + (err?.message || 'Enrollment insert failed'));
+      throw new DatabaseUnavailableError(
+        'Database write error: ' + (err?.message || 'Enrollment insert failed')
+      );
     }
   }
 
@@ -1595,9 +1965,11 @@ export async function updateEventEnrollment(
           id,
         ]
       );
-    } catch (err) {
+    } catch (err: any) {
       console.error('Postgres updateEventEnrollment error:', err);
-      throw err;
+      throw new DatabaseUnavailableError(
+        'Database write error: ' + (err?.message || 'Enrollment update failed')
+      );
     }
   }
 
@@ -1894,8 +2266,11 @@ export async function getHomeShowcaseConfig(): Promise<HomeShowcaseItem[]> {
       const items = res.rows.map(rowToHomeShowcase);
       memoryHomeShowcase = items;
       return items;
-    } catch (err) {
-      console.error('Postgres getHomeShowcaseConfig error, falling back to memory:', err);
+    } catch (err: any) {
+      console.error('Postgres getHomeShowcaseConfig error:', err);
+      throw new DatabaseUnavailableError(
+        'Database read error: ' + (err?.message || 'Unable to load showcase configuration')
+      );
     }
   }
   return [...memoryHomeShowcase].sort(
@@ -1943,8 +2318,12 @@ export async function upsertHomeShowcaseItem(
         else memoryHomeShowcase.push(saved);
         return saved;
       }
-    } catch (err) {
-      console.error('Postgres upsertHomeShowcaseItem error, falling back to memory:', err);
+      throw new Error('Failed to persist showcase configuration');
+    } catch (err: any) {
+      console.error('Postgres upsertHomeShowcaseItem error:', err);
+      throw new DatabaseUnavailableError(
+        'Database write error: ' + (err?.message || 'Unable to save showcase configuration')
+      );
     }
   }
 
@@ -2005,8 +2384,12 @@ export async function setEventCertificatesEnabled(
         else memoryHomeShowcase.push(saved);
         return saved;
       }
-    } catch (err) {
-      console.error('Postgres setEventCertificatesEnabled error, falling back to memory:', err);
+      throw new Error('Failed to persist certificate visibility');
+    } catch (err: any) {
+      console.error('Postgres setEventCertificatesEnabled error:', err);
+      throw new DatabaseUnavailableError(
+        'Database write error: ' + (err?.message || 'Unable to update certificate visibility')
+      );
     }
   }
 
@@ -2068,8 +2451,12 @@ export async function setEventSocialLinks(
         else memoryHomeShowcase.push(saved);
         return saved;
       }
-    } catch (err) {
-      console.error('Postgres setEventSocialLinks error, falling back to memory:', err);
+      throw new Error('Failed to persist social links');
+    } catch (err: any) {
+      console.error('Postgres setEventSocialLinks error:', err);
+      throw new DatabaseUnavailableError(
+        'Database write error: ' + (err?.message || 'Unable to update social links')
+      );
     }
   }
 

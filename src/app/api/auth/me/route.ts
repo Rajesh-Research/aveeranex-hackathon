@@ -2,10 +2,10 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getAuthUserFromRequest, toPublicUser } from '@/lib/auth';
 import {
   buildEffectiveEnrollmentsForUser,
-  getAllUsers,
   getCertificatesEnabledMap,
   getEnrollmentsByUserId,
   getEventSocialLinksMap,
+  getHostTicketConfigs,
 } from '@/lib/db';
 import {
   isEventHostOrCoordinator,
@@ -33,7 +33,7 @@ export async function GET(request: NextRequest) {
     const hostTicketConfigsByEvent: Record<string, string> = {};
 
     try {
-      const allUsers = await getAllUsers();
+      const allUsers = await getHostTicketConfigs();
       for (const u of allUsers) {
         if (!isEventHostOrCoordinator(u) || !u.ticketConfig) continue;
         const evKey = normalizeEventName(u.assignedEvent || u.presentedOn);

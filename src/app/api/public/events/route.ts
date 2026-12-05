@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import {
-  getAllEnrollments,
-  getAllUsers,
+  getAllEnrollmentsLightweight,
+  getAllUsersLightweight,
   getHomeShowcaseConfig,
 } from '@/lib/db';
 import {
@@ -20,8 +20,8 @@ export async function GET() {
   try {
     const now = new Date();
     const [allUsers, allEnrollments, showcaseConfig] = await Promise.all([
-      getAllUsers(),
-      getAllEnrollments(),
+      getAllUsersLightweight(),
+      getAllEnrollmentsLightweight(),
       getHomeShowcaseConfig(),
     ]);
 

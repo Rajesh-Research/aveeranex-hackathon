@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getAuthUserFromRequest, toPublicUser } from '@/lib/auth';
 import {
   buildEffectiveEnrollmentsForUser,
-  getAllUsers,
+  getAllUsersLightweight,
   getEnrollmentById,
   getEnrollmentsByUserId,
   getUserById,
@@ -159,7 +159,7 @@ export async function POST(request: NextRequest) {
     }
 
     // Determine target Event Host Admin & Event Coordinator emails for this event (never route to Super Admin)
-    const allUsers = await getAllUsers();
+    const allUsers = await getAllUsersLightweight();
     const hostAdmins = allUsers
       .filter(
         (u) =>

@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getAuthUserFromRequest, toPublicUser } from '@/lib/auth';
 import {
   buildEffectiveEnrollmentsForUser,
-  getAllUsers,
+  getAllUsersLightweight,
   getEnrollmentById,
   getEnrollmentsByUserId,
   getUserById,
@@ -107,7 +107,7 @@ export async function POST(request: NextRequest) {
     let hostScheduleDate = '';
     let hostOfflineVenue = '';
     try {
-      const allUsers = await getAllUsers();
+      const allUsers = await getAllUsersLightweight();
       const matchingHost =
         allUsers.find(
           (u) =>

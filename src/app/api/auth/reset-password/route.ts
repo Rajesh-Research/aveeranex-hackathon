@@ -1,6 +1,10 @@
 import { NextRequest, NextResponse } from 'next/server';
 import bcrypt from 'bcryptjs';
-import { resetPasswordWithToken, getUserByResetToken } from '@/lib/db';
+import {
+  DatabaseUnavailableError,
+  resetPasswordWithToken,
+  getUserByResetToken,
+} from '@/lib/db';
 
 export const dynamic = 'force-dynamic';
 
@@ -38,8 +42,14 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({
       message: 'Your password has been reset successfully. You can now sign in with your new password.',
     });
-  } catch (error) {
+  } catch (error: any) {
     console.error('Reset password error:', error);
+    if (error instanceof DatabaseUnavailableError || error?.statusCode === 503) {
+      return NextResponse.json(
+        { error: 'Database is temporarily unavailable. Your account data is safe — please try again shortly.' },
+        { status: 503 }
+      );
+    }
     return NextResponse.json({ error: 'Internal server error.' }, { status: 500 });
   }
 }
