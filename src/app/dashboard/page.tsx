@@ -41,6 +41,7 @@ import {
   EventType,
   TicketConfigData,
   TicketAttendanceMode,
+  EventSocialLinks,
 } from '@/lib/types';
 import {
   PublicEventOption,
@@ -52,10 +53,12 @@ import {
   normalizeEventName,
   isCertGenerationEnabledForEvent,
 } from '@/lib/eventStatus';
+import { resolveEventSocialLinks } from '@/lib/ticketBulkUtils';
 import CertificateCanvas, { CertificateTemplateConfig } from '@/components/CertificateCanvas';
 import SocialShareCard from '@/components/SocialShareCard';
 import EventSubplatformWorkspace from '@/components/EventSubplatformWorkspace';
 import EventTicketCanvas from '@/components/EventTicketCanvas';
+import TicketSocialShareCard from '@/components/TicketSocialShareCard';
 import EditProfileModal from '@/components/EditProfileModal';
 
 const ONGOING_EVENTS = [
@@ -108,6 +111,7 @@ export default function DashboardPage() {
   const [hostTicketConfig, setHostTicketConfig] = useState<TicketConfigData | undefined>(undefined);
   const [hostTicketConfigsByEvent, setHostTicketConfigsByEvent] = useState<Record<string, string>>({});
   const [certificatesEnabledByEvent, setCertificatesEnabledByEvent] = useState<Record<string, boolean>>({});
+  const [eventSocialLinksByEvent, setEventSocialLinksByEvent] = useState<Record<string, EventSocialLinks>>({});
 
   // Multi-event enrollments & self-service profile edit modal
   const [enrollments, setEnrollments] = useState<EventEnrollment[]>([]);
@@ -217,6 +221,15 @@ export default function DashboardPage() {
         setCertificatesEnabledByEvent(data.certificatesEnabledByEvent);
       } else {
         setCertificatesEnabledByEvent({});
+      }
+
+      if (
+        data.eventSocialLinksByEvent &&
+        typeof data.eventSocialLinksByEvent === 'object'
+      ) {
+        setEventSocialLinksByEvent(data.eventSocialLinksByEvent);
+      } else {
+        setEventSocialLinksByEvent({});
       }
 
       let parsedUserTicketCfg: TicketConfigData = {};
@@ -1000,6 +1013,12 @@ export default function DashboardPage() {
       effectiveRecord.assignedEvent || effectiveRecord.presentedOn,
       certificatesEnabledByEvent
     );
+
+  const activeEventSocialLinks = resolveEventSocialLinks(
+    effectiveRecord.assignedEvent || effectiveRecord.presentedOn,
+    eventSocialLinksByEvent,
+    resolvedHostTicketConfig
+  );
 
   const isTicketApproved = Boolean(
     effectiveRecord.ticketId &&
@@ -1940,6 +1959,25 @@ export default function DashboardPage() {
                     confetti({ particleCount: 60, spread: 70, origin: { y: 0.6 } });
                   }}
                 />
+
+                <TicketSocialShareCard
+                  attendeeName={effectiveRecord.name}
+                  eventName={effectiveRecord.assignedEvent || effectiveRecord.presentedOn}
+                  passType={
+                    effectiveRecord.ticketPassType ||
+                    (category === 'MENTOR_JURY'
+                      ? 'MENTOR / JURY PASS'
+                      : 'TECHNICAL COORDINATOR PASS')
+                  }
+                  ticketId={effectiveRecord.ticketId}
+                  eventDate={
+                    effectiveRecord.ticketEventDate ||
+                    effectiveRecord.eventDates ||
+                    'Scheduled Event Date'
+                  }
+                  linkedinUrl={activeEventSocialLinks.linkedinUrl}
+                  instagramUrl={activeEventSocialLinks.instagramUrl}
+                />
               </div>
             ) : isTicketPending && !editingTicketRequest ? (
               <div className="p-6 rounded-2xl bg-amber-950/20 border border-amber-500/40 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
@@ -2259,6 +2297,16 @@ export default function DashboardPage() {
                     origin: { y: 0.6 },
                   });
                 }}
+              />
+
+              <TicketSocialShareCard
+                attendeeName={effectiveRecord.name}
+                eventName={effectiveRecord.assignedEvent || effectiveRecord.presentedOn}
+                passType={effectiveRecord.ticketPassType || 'PARTICIPANT PASS'}
+                ticketId={effectiveRecord.ticketId}
+                eventDate={effectiveRecord.ticketEventDate || effectiveRecord.eventDates || 'Scheduled Event Date'}
+                linkedinUrl={activeEventSocialLinks.linkedinUrl}
+                instagramUrl={activeEventSocialLinks.instagramUrl}
               />
             </div>
           ) : isTicketPending && !editingTicketRequest ? (

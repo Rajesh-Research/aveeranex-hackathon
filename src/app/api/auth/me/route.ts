@@ -5,6 +5,7 @@ import {
   getAllUsers,
   getCertificatesEnabledMap,
   getEnrollmentsByUserId,
+  getEventSocialLinksMap,
 } from '@/lib/db';
 import {
   isEventHostOrCoordinator,
@@ -21,9 +22,10 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ user: null }, { status: 401 });
     }
 
-    const [userEnrollments, certificatesEnabledByEvent] = await Promise.all([
+    const [userEnrollments, certificatesEnabledByEvent, eventSocialLinksByEvent] = await Promise.all([
       getEnrollmentsByUserId(user.id),
       getCertificatesEnabledMap(),
+      getEventSocialLinksMap(),
     ]);
     const enrollments = buildEffectiveEnrollmentsForUser(user, userEnrollments);
 
@@ -74,6 +76,7 @@ export async function GET(request: NextRequest) {
         hostTicketConfig,
         hostTicketConfigsByEvent,
         certificatesEnabledByEvent,
+        eventSocialLinksByEvent,
       },
       {
         headers: {

@@ -19,6 +19,8 @@ import {
   issueEnrollmentTicket,
   projectUserWithEnrollment,
   getCertificatesEnabledMap,
+  getEventSocialLinksMap,
+  setEventSocialLinks,
 } from '@/lib/db';
 import {
   User,
@@ -33,7 +35,9 @@ import {
   isEventHostOrCoordinator,
   isSameEvent,
   isCertGenerationEnabledForEvent,
+  normalizeEventName,
 } from '@/lib/eventStatus';
+import { normalizeSocialLink, resolveEventSocialLinks } from '@/lib/ticketBulkUtils';
 
 export const dynamic = 'force-dynamic';
 
@@ -55,10 +59,11 @@ export async function GET(request: NextRequest) {
     }
 
     const eventScope = (caller.assignedEvent || caller.presentedOn || '').trim();
-    const [allUsers, allEnrollments, enabledMap] = await Promise.all([
+    const [allUsers, allEnrollments, enabledMap, socialLinksMap] = await Promise.all([
       getAllUsers(),
       getAllEnrollments(),
       getCertificatesEnabledMap(),
+      getEventSocialLinksMap(),
     ]);
     const userById = new Map(allUsers.map((u) => [u.id, u]));
 
@@ -113,6 +118,7 @@ export async function GET(request: NextRequest) {
         approved: Boolean(caller.eventApproved),
         isLeaderboardPublished: Boolean(caller.isLeaderboardPublished),
         certificatesEnabled: isCertGenerationEnabledForEvent(eventScope, enabledMap),
+        socialLinks: resolveEventSocialLinks(eventScope, socialLinksMap, parsedTicketConfig),
         ticketConfig: {
           ...parsedTicketConfig,
           venue: caller.ticketVenue || 'Main Auditorium / Online Event Space',
@@ -663,6 +669,51 @@ export async function POST(request: NextRequest) {
       }
     };
 
+    const syncEventSocialLinksFromTicketPayload = async (
+      rawTicketConfig: unknown,
+      explicitLi: unknown,
+      explicitIg: unknown,
+      allowClear: boolean = false
+    ) => {
+      let liRaw: unknown = explicitLi;
+      let igRaw: unknown = explicitIg;
+      if (rawTicketConfig) {
+        try {
+          const obj =
+            typeof rawTicketConfig === 'string'
+              ? JSON.parse(rawTicketConfig)
+              : (rawTicketConfig as Record<string, unknown>);
+          if (liRaw === undefined && obj && 'socialLinkedinUrl' in obj) {
+            liRaw = obj.socialLinkedinUrl;
+          }
+          if (igRaw === undefined && obj && 'socialInstagramUrl' in obj) {
+            igRaw = obj.socialInstagramUrl;
+          }
+        } catch {}
+      }
+      const hasAnyInput = liRaw !== undefined || igRaw !== undefined;
+      if (!hasAnyInput) return;
+      const liNorm =
+        typeof liRaw === 'string' && liRaw.trim()
+          ? normalizeSocialLink('linkedin', liRaw)?.url
+          : undefined;
+      const igNorm =
+        typeof igRaw === 'string' && igRaw.trim()
+          ? normalizeSocialLink('instagram', igRaw)?.url
+          : undefined;
+      if (!allowClear && !liNorm && !igNorm) return;
+
+      const existingMap = await getEventSocialLinksMap();
+      const existingLinks = resolveEventSocialLinks(hostEventName, existingMap);
+      await setEventSocialLinks(
+        normalizeEventName(hostEventName),
+        hostEventName,
+        liRaw !== undefined ? liNorm : existingLinks.linkedinUrl,
+        igRaw !== undefined ? igNorm : existingLinks.instagramUrl,
+        caller.email
+      ).catch(() => {});
+    };
+
     const saveCallerTicketDefaults = async (cfg: {
       passType?: string;
       venue?: string;
@@ -672,6 +723,9 @@ export async function POST(request: NextRequest) {
       eventType?: string;
       hostTicketConfigStr?: string;
     }) => {
+      if (cfg.hostTicketConfigStr) {
+        await syncEventSocialLinksFromTicketPayload(cfg.hostTicketConfigStr, undefined, undefined, false);
+      }
       if (
         cfg.passType ||
         cfg.venue ||
@@ -697,7 +751,7 @@ export async function POST(request: NextRequest) {
 
     // 10. UPDATE DEFAULT EVENT TICKET CONFIGURATION
     if (action === 'UPDATE_TICKET_CONFIG') {
-      const { venue, eventDate, passType, gate, theme, eventType, ticketConfig } = body;
+      const { venue, eventDate, passType, gate, theme, eventType, ticketConfig, socialLinkedinUrl, socialInstagramUrl } = body;
       const { hostTicketConfigStr } = buildTicketConfigStrings(ticketConfig, eventType);
       const updatedCaller = await updateUser(caller.id, {
         ticketVenue: venue?.trim() || caller.ticketVenue || 'Main Auditorium / Online Event Space',
@@ -709,6 +763,12 @@ export async function POST(request: NextRequest) {
         ticketConfig:
           hostTicketConfigStr !== undefined ? hostTicketConfigStr : caller.ticketConfig,
       });
+      await syncEventSocialLinksFromTicketPayload(
+        ticketConfig,
+        socialLinkedinUrl,
+        socialInstagramUrl,
+        true
+      );
       return NextResponse.json({
         message: 'Event ticket settings and template saved successfully!',
         user: updatedCaller ? toPublicUser(updatedCaller) : null,

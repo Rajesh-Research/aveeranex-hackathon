@@ -47,6 +47,7 @@ import {
 } from '@/lib/eventStatus';
 import EditProfileModal from '@/components/EditProfileModal';
 import HomeShowcaseManager from '@/components/HomeShowcaseManager';
+import BulkTicketGeneratorPanel from '@/components/BulkTicketGeneratorPanel';
 
 export default function AdminPage() {
   const router = useRouter();
@@ -68,8 +69,8 @@ export default function AdminPage() {
     isPostgres: false,
   });
 
-  // Active Category Tab: 'PARTICIPANTS' | 'MENTORS' | 'TECH_COORDINATORS' | 'EVENT_COORDINATORS' | 'ADMINS' | 'HOME_SHOWCASE'
-  const [activeTab, setActiveTab] = useState<'PARTICIPANTS' | 'MENTORS' | 'TECH_COORDINATORS' | 'EVENT_COORDINATORS' | 'ADMINS' | 'HOME_SHOWCASE'>('PARTICIPANTS');
+  // Active Category Tab: 'PARTICIPANTS' | 'MENTORS' | 'TECH_COORDINATORS' | 'EVENT_COORDINATORS' | 'ADMINS' | 'HOME_SHOWCASE' | 'BULK_TICKETS'
+  const [activeTab, setActiveTab] = useState<'PARTICIPANTS' | 'MENTORS' | 'TECH_COORDINATORS' | 'EVENT_COORDINATORS' | 'ADMINS' | 'HOME_SHOWCASE' | 'BULK_TICKETS'>('PARTICIPANTS');
 
   const [syncingSheets, setSyncingSheets] = useState(false);
   const [syncMessage, setSyncMessage] = useState<string | null>(null);
@@ -778,7 +779,7 @@ export default function AdminPage() {
             </button>
           )}
 
-          {activeTab !== 'HOME_SHOWCASE' && (
+          {activeTab !== 'HOME_SHOWCASE' && activeTab !== 'BULK_TICKETS' && (
             <button
               onClick={handleExportCSV}
               className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold border border-slate-700 transition-all"
@@ -790,6 +791,7 @@ export default function AdminPage() {
           )}
 
           {activeTab !== 'HOME_SHOWCASE' &&
+            activeTab !== 'BULK_TICKETS' &&
             ((activeTab === 'PARTICIPANTS' && canManageParticipants) ||
               (activeTab !== 'PARTICIPANTS' && activeTab !== 'ADMINS' && canApproveStakeholders)) && (
             <button
@@ -852,6 +854,18 @@ export default function AdminPage() {
             >
               <LayoutGrid className="w-3.5 h-3.5" />
               <span>Manage Home Screen Boxes</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setActiveTab('BULK_TICKETS');
+                setStatusFilter('ALL');
+                setEventFilter('ALL');
+              }}
+              className="px-4 py-2 rounded-xl bg-cyan-600/20 hover:bg-cyan-600/30 border border-cyan-500/40 text-cyan-200 font-bold text-xs transition-all inline-flex items-center gap-1.5"
+            >
+              <Ticket className="w-3.5 h-3.5" />
+              <span>Bulk Tickets &amp; Social</span>
             </button>
           </div>
         </div>
@@ -1051,10 +1065,37 @@ export default function AdminPage() {
             </button>
           </>
         )}
+
+        {(isSuperAdmin || canManageParticipants) && (
+          <button
+            onClick={() => { setActiveTab('BULK_TICKETS'); setStatusFilter('ALL'); setEventFilter('ALL'); }}
+            className={`flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs font-bold transition-all ${
+              activeTab === 'BULK_TICKETS'
+                ? 'bg-gradient-to-r from-[#FF5722] to-rose-500 text-white shadow-lg shadow-orange-950'
+                : 'bg-slate-900/80 text-slate-400 hover:text-white border border-slate-800'
+            }`}
+          >
+            <Ticket className="w-4 h-4 text-orange-400" />
+            <span>Bulk Tickets &amp; Social</span>
+          </button>
+        )}
       </div>
 
       {activeTab === 'HOME_SHOWCASE' && isSuperAdmin ? (
         <HomeShowcaseManager onChanged={fetchUsers} />
+      ) : activeTab === 'BULK_TICKETS' && (isSuperAdmin || canManageParticipants) ? (
+        <BulkTicketGeneratorPanel
+          mode={isSuperAdmin ? 'SUPER_ADMIN' : 'HOST'}
+          fixedEventName={
+            isSuperAdmin
+              ? undefined
+              : currentUser?.assignedEvent || currentUser?.presentedOn || ''
+          }
+          fixedEventType={
+            isSuperAdmin ? undefined : currentUser?.eventType || undefined
+          }
+          onGenerated={fetchUsers}
+        />
       ) : (
         <>
       {/* Filter and Search Bar */}

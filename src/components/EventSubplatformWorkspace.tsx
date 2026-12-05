@@ -41,6 +41,8 @@ import {
   Ban,
   Copy,
   Clock,
+  Linkedin,
+  Instagram,
 } from 'lucide-react';
 import confetti from 'canvas-confetti';
 import {
@@ -57,6 +59,7 @@ import CertificateCanvas, {
   CertificateSignatureItem,
 } from '@/components/CertificateCanvas';
 import EventTicketCanvas, { DEFAULT_TICKET_FIELDS } from '@/components/EventTicketCanvas';
+import BulkTicketGeneratorPanel from '@/components/BulkTicketGeneratorPanel';
 
 interface EventSubplatformWorkspaceProps {
   hostUser: PublicParticipantInfo;
@@ -310,6 +313,12 @@ export default function EventSubplatformWorkspace({
     hostUser.organization || hostUser.college || 'National Institute of Technology'
   );
   const [guestTicketTeam, setGuestTicketTeam] = useState('Team Innovators');
+  const [ticketSocialLinkedin, setTicketSocialLinkedin] = useState<string>(
+    savedTicketCfg.socialLinkedinUrl || ''
+  );
+  const [ticketSocialInstagram, setTicketSocialInstagram] = useState<string>(
+    savedTicketCfg.socialInstagramUrl || ''
+  );
 
   useEffect(() => {
     if (typeof window !== 'undefined' && !isEvaluator) {
@@ -337,6 +346,16 @@ export default function EventSubplatformWorkspace({
           if (data.event.description) setEventDescription(data.event.description);
           setIsLeaderboardPublished(Boolean(data.event.isLeaderboardPublished));
           setCertificatesEnabled(Boolean(data.event.certificatesEnabled));
+          const evLi =
+            data.event.socialLinks?.linkedinUrl ||
+            data.event.ticketConfig?.socialLinkedinUrl ||
+            '';
+          const evIg =
+            data.event.socialLinks?.instagramUrl ||
+            data.event.ticketConfig?.socialInstagramUrl ||
+            '';
+          setTicketSocialLinkedin(evLi);
+          setTicketSocialInstagram(evIg);
           if (data.event.ticketConfig) {
             const tc = data.event.ticketConfig;
             if (tc.venue) setTicketVenue(tc.venue);
@@ -718,6 +737,8 @@ export default function EventSubplatformWorkspace({
     selectedFields: ticketSelectedFields,
     customNote: ticketCustomNote || undefined,
     eventType,
+    socialLinkedinUrl: ticketSocialLinkedin.trim() || undefined,
+    socialInstagramUrl: ticketSocialInstagram.trim() || undefined,
   };
 
   const toggleTicketField = (fieldKey: TicketFieldKey) => {
@@ -753,6 +774,8 @@ export default function EventSubplatformWorkspace({
           theme: ticketTheme,
           eventType,
           ticketConfig: JSON.stringify(currentTicketConfig),
+          socialLinkedinUrl: ticketSocialLinkedin.trim(),
+          socialInstagramUrl: ticketSocialInstagram.trim(),
           remarks: ticketApprovalRemarks.trim() || undefined,
         }),
       });
@@ -2324,6 +2347,14 @@ export default function EventSubplatformWorkspace({
                 <span>{copiedRegLink ? 'Copied Reg Link!' : `Copy ${eventType} Reg Link`}</span>
               </button>
 
+              <a
+                href="#bulk-ticket-generator-section"
+                className="px-3.5 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-orange-300 border border-orange-500/35 text-xs font-bold flex items-center gap-1.5 transition-all"
+              >
+                <FileSpreadsheet className="w-3.5 h-3.5" />
+                <span>Bulk Upload Excel / CSV</span>
+              </a>
+
               <button
                 type="button"
                 disabled={ticketActionId === 'bulk' || pendingTicketsCount === 0}
@@ -2904,6 +2935,38 @@ export default function EventSubplatformWorkspace({
                 </div>
               )}
 
+              <div className="space-y-2.5 pt-2 border-t border-slate-800">
+                <div className="text-[11px] font-bold text-cyan-300 uppercase tracking-wider font-mono">
+                  Event Social Handles (Optional — Shared with Tickets)
+                </div>
+                <div>
+                  <label className="text-[11px] font-semibold text-slate-300 mb-1 flex items-center gap-1.5">
+                    <Linkedin className="w-3.5 h-3.5 text-[#38bdf8]" />
+                    <span>LinkedIn Page URL or @handle (Optional)</span>
+                  </label>
+                  <input
+                    type="text"
+                    value={ticketSocialLinkedin}
+                    onChange={(e) => setTicketSocialLinkedin(e.target.value)}
+                    placeholder="e.g. https://linkedin.com/company/aveeranex or @aveeranex"
+                    className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-white text-xs outline-none focus:border-[#38bdf8]"
+                  />
+                </div>
+                <div>
+                  <label className="text-[11px] font-semibold text-slate-300 mb-1 flex items-center gap-1.5">
+                    <Instagram className="w-3.5 h-3.5 text-[#fb7185]" />
+                    <span>Instagram Handle or URL (Optional)</span>
+                  </label>
+                  <input
+                    type="text"
+                    value={ticketSocialInstagram}
+                    onChange={(e) => setTicketSocialInstagram(e.target.value)}
+                    placeholder="e.g. @aveeranex or https://instagram.com/aveeranex"
+                    className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-white text-xs outline-none focus:border-[#fb7185]"
+                  />
+                </div>
+              </div>
+
               <div className="space-y-1.5 pt-1 border-t border-slate-800">
                 <label className="block text-[11px] font-semibold text-slate-300">
                   Host Approval / Entry Remarks <span className="text-slate-500">(Optional — sent to participant)</span>
@@ -3312,6 +3375,17 @@ export default function EventSubplatformWorkspace({
               </div>
             </div>
           </div>
+
+          <BulkTicketGeneratorPanel
+            mode="HOST"
+            fixedEventName={eventTitle || hostUser.assignedEvent}
+            fixedEventType={eventType}
+            defaultVenue={ticketVenue}
+            defaultEventDate={ticketEventDate}
+            defaultGate={ticketGate}
+            defaultTheme={ticketTheme}
+            onGenerated={fetchEventData}
+          />
         </div>
       )}
 

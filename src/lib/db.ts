@@ -6,6 +6,7 @@ import {
   User,
   EventEnrollment,
   HomeShowcaseItem,
+  EventSocialLinks,
   CertificateStatus,
   UserCategory,
   AwardLevel,
@@ -141,6 +142,8 @@ function rowToHomeShowcase(row: any): HomeShowcaseItem {
     visibleOnHome: row.visible_on_home !== undefined ? Boolean(row.visible_on_home) : true,
     sortOrder: row.sort_order != null ? Number(row.sort_order) : 1000,
     certificatesEnabled: Boolean(row.certificates_enabled),
+    socialLinkedinUrl: row.social_linkedin_url ? String(row.social_linkedin_url).trim() : undefined,
+    socialInstagramUrl: row.social_instagram_url ? String(row.social_instagram_url).trim() : undefined,
     updatedBy: row.updated_by || undefined,
     updatedAt: row.updated_at ? new Date(row.updated_at).toISOString() : undefined,
   };
@@ -619,10 +622,14 @@ export async function initDatabase(): Promise<void> {
             visible_on_home BOOLEAN NOT NULL DEFAULT TRUE,
             sort_order INT NOT NULL DEFAULT 1000,
             certificates_enabled BOOLEAN NOT NULL DEFAULT FALSE,
+            social_linkedin_url TEXT,
+            social_instagram_url TEXT,
             updated_by VARCHAR(255),
             updated_at TIMESTAMPTZ DEFAULT NOW()
           );
           ALTER TABLE home_showcase_config ADD COLUMN IF NOT EXISTS certificates_enabled BOOLEAN NOT NULL DEFAULT FALSE;
+          ALTER TABLE home_showcase_config ADD COLUMN IF NOT EXISTS social_linkedin_url TEXT;
+          ALTER TABLE home_showcase_config ADD COLUMN IF NOT EXISTS social_instagram_url TEXT;
         `);
       } catch (err) {
         console.error('Postgres initDatabase error:', err);
@@ -1201,7 +1208,21 @@ export function resolveRoleAwarePassType(
       : 'TECHNICAL COORDINATOR PASS';
   }
 
+  if (category === 'EVENT_COORDINATOR') {
+    if (!isGenericOption) return trimmedOption;
+    if (effectiveMode === 'ONLINE') return 'ONLINE EVENT COORDINATOR PASS';
+    if (effectiveMode === 'OFFLINE') return 'OFFLINE EVENT COORDINATOR PASS';
+    return trimmedExisting && trimmedExisting.toUpperCase() !== 'PARTICIPANT PASS'
+      ? trimmedExisting
+      : 'EVENT COORDINATOR PASS';
+  }
+
   if (effectiveMode === 'ONLINE') {
+    if (!isGenericOption && trimmedOption) {
+      return trimmedOption.toUpperCase().includes('ONLINE')
+        ? trimmedOption
+        : `ONLINE ${trimmedOption}`;
+    }
     return trimmedOption && trimmedOption.toUpperCase().includes('ONLINE')
       ? trimmedOption
       : 'ONLINE PARTICIPANT PASS';
@@ -1936,6 +1957,10 @@ export async function upsertHomeShowcaseItem(
     sortOrder,
     certificatesEnabled:
       explicitCertFlag !== null ? explicitCertFlag : Boolean(prevItem?.certificatesEnabled),
+    socialLinkedinUrl:
+      item.socialLinkedinUrl !== undefined ? item.socialLinkedinUrl : prevItem?.socialLinkedinUrl,
+    socialInstagramUrl:
+      item.socialInstagramUrl !== undefined ? item.socialInstagramUrl : prevItem?.socialInstagramUrl,
     updatedBy,
     updatedAt: nowIso,
   };
@@ -1993,6 +2018,8 @@ export async function setEventCertificatesEnabled(
     visibleOnHome: existing ? existing.visibleOnHome : true,
     sortOrder: existing ? existing.sortOrder : 1000,
     certificatesEnabled,
+    socialLinkedinUrl: existing?.socialLinkedinUrl,
+    socialInstagramUrl: existing?.socialInstagramUrl,
     updatedBy,
     updatedAt: nowIso,
   };
@@ -2000,6 +2027,83 @@ export async function setEventCertificatesEnabled(
   else memoryHomeShowcase.push(savedMem);
   saveHomeShowcaseToDisk(memoryHomeShowcase);
   return savedMem;
+}
+
+export async function setEventSocialLinks(
+  eventKey: string,
+  eventName: string,
+  socialLinkedinUrl: string | undefined,
+  socialInstagramUrl: string | undefined,
+  updatedBy?: string
+): Promise<HomeShowcaseItem> {
+  await initDatabase();
+  initHomeShowcaseMemory();
+  const cleanKey = normalizeEventName(eventKey || eventName);
+  const cleanName = (eventName || cleanKey).trim();
+  const linkedinVal = socialLinkedinUrl?.trim() ? socialLinkedinUrl.trim() : null;
+  const instagramVal = socialInstagramUrl?.trim() ? socialInstagramUrl.trim() : null;
+  const nowIso = new Date().toISOString();
+
+  const p = getPool();
+  if (p) {
+    try {
+      const res = await p.query(
+        `INSERT INTO home_showcase_config (
+           event_key, event_name, visible_on_home, sort_order, certificates_enabled,
+           social_linkedin_url, social_instagram_url, updated_by, updated_at
+         ) VALUES ($1, $2, TRUE, 1000, FALSE, $3, $4, $5, NOW())
+         ON CONFLICT (event_key) DO UPDATE SET
+           event_name = COALESCE(NULLIF(EXCLUDED.event_name, ''), home_showcase_config.event_name),
+           social_linkedin_url = EXCLUDED.social_linkedin_url,
+           social_instagram_url = EXCLUDED.social_instagram_url,
+           updated_by = EXCLUDED.updated_by,
+           updated_at = NOW()
+         RETURNING *`,
+        [cleanKey, cleanName, linkedinVal, instagramVal, updatedBy || null]
+      );
+      if (res.rows.length > 0) {
+        const saved = rowToHomeShowcase(res.rows[0]);
+        const idx = memoryHomeShowcase.findIndex((i) => i.eventKey === cleanKey);
+        if (idx >= 0) memoryHomeShowcase[idx] = saved;
+        else memoryHomeShowcase.push(saved);
+        return saved;
+      }
+    } catch (err) {
+      console.error('Postgres setEventSocialLinks error, falling back to memory:', err);
+    }
+  }
+
+  const idx = memoryHomeShowcase.findIndex((i) => i.eventKey === cleanKey);
+  const existing = idx >= 0 ? memoryHomeShowcase[idx] : undefined;
+  const savedMem: HomeShowcaseItem = {
+    eventKey: cleanKey,
+    eventName: cleanName || existing?.eventName || cleanKey,
+    visibleOnHome: existing ? existing.visibleOnHome : true,
+    sortOrder: existing ? existing.sortOrder : 1000,
+    certificatesEnabled: existing ? Boolean(existing.certificatesEnabled) : false,
+    socialLinkedinUrl: linkedinVal || undefined,
+    socialInstagramUrl: instagramVal || undefined,
+    updatedBy,
+    updatedAt: nowIso,
+  };
+  if (idx >= 0) memoryHomeShowcase[idx] = savedMem;
+  else memoryHomeShowcase.push(savedMem);
+  saveHomeShowcaseToDisk(memoryHomeShowcase);
+  return savedMem;
+}
+
+export async function getEventSocialLinksMap(): Promise<Record<string, EventSocialLinks>> {
+  const items = await getHomeShowcaseConfig();
+  const map: Record<string, EventSocialLinks> = {};
+  for (const item of items) {
+    const k = normalizeEventName(item.eventKey || item.eventName);
+    const linkedinUrl = item.socialLinkedinUrl?.trim() || undefined;
+    const instagramUrl = item.socialInstagramUrl?.trim() || undefined;
+    if (k && (linkedinUrl || instagramUrl)) {
+      map[k] = { linkedinUrl, instagramUrl };
+    }
+  }
+  return map;
 }
 
 export async function getCertificatesEnabledMap(): Promise<Record<string, boolean>> {

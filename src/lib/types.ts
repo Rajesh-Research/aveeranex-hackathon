@@ -69,6 +69,8 @@ export interface TicketConfigData {
   requestedStartDate?: string;
   requestedEndDate?: string;
   attendanceMode?: TicketAttendanceMode;
+  socialLinkedinUrl?: string;
+  socialInstagramUrl?: string;
 }
 
 export interface User {
@@ -332,12 +334,19 @@ export interface PublicParticipantInfo {
   enrollments?: EventEnrollment[];
 }
 
+export interface EventSocialLinks {
+  linkedinUrl?: string;
+  instagramUrl?: string;
+}
+
 export interface HomeShowcaseItem {
   eventKey: string;
   eventName: string;
   visibleOnHome: boolean;
   sortOrder: number;
   certificatesEnabled?: boolean;
+  socialLinkedinUrl?: string;
+  socialInstagramUrl?: string;
   updatedBy?: string;
   updatedAt?: string;
 }
