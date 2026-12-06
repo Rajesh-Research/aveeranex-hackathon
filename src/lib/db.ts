@@ -155,6 +155,57 @@ export function resolvePostgresUrl(): string | null {
   return candidates.length > 0 ? candidates[0].url : null;
 }
 
+export function resolveSourceMigrationUrl(): {
+  envKey: string;
+  host?: string;
+  port?: string;
+  provider: string;
+  url: string;
+} | null {
+  const candidates = collectPostgresEnvCandidates();
+  const primary = candidates[0];
+  if (!primary) return null;
+
+  const secondary =
+    candidates.find((c) => c.provider === 'neon') ||
+    candidates.find(
+      (c) =>
+        c.provider !== 'supabase' &&
+        (c.host !== primary.host || c.port !== primary.port)
+    );
+
+  if (!secondary) return null;
+  return {
+    envKey: secondary.envKey,
+    host: secondary.host,
+    port: secondary.port,
+    provider: secondary.provider,
+    url: secondary.url,
+  };
+}
+
+export function createPoolForPostgresUrl(rawUrl: string, maxConnections = 3): Pool | null {
+  try {
+    const parsed = new URL(rawUrl);
+    ['sslmode', 'workaround', 'pgbouncer', 'supa'].forEach((param) =>
+      parsed.searchParams.delete(param)
+    );
+    const isLocal = parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1';
+    const created = new Pool({
+      connectionString: parsed.toString(),
+      ssl: isLocal ? false : { rejectUnauthorized: false },
+      max: maxConnections,
+      idleTimeoutMillis: 10000,
+      connectionTimeoutMillis: 15000,
+      allowExitOnIdle: true,
+    });
+    return created;
+  } catch (err) {
+    console.error('Error creating Postgres pool:', err);
+    return null;
+  }
+}
+
 export function getPostgresEnvDiagnostics(): Array<{
   envKey: string;
   host?: string;
@@ -202,28 +253,13 @@ export function getPool(): Pool | null {
   const rawUrl = resolvePostgresUrl();
   if (!rawUrl) return null;
   if (!pool) {
-    try {
-      const parsed = new URL(rawUrl);
-      ['sslmode', 'workaround', 'pgbouncer', 'supa'].forEach((param) =>
-        parsed.searchParams.delete(param)
-      );
-      const isLocal = parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1';
-      pool = new Pool({
-        connectionString: parsed.toString(),
-        ssl: isLocal ? false : { rejectUnauthorized: false },
-        max: 3,
-        idleTimeoutMillis: 10000,
-        connectionTimeoutMillis: 10000,
-        allowExitOnIdle: true,
-      });
+    pool = createPoolForPostgresUrl(rawUrl, 3);
+    if (pool) {
       pool.on('error', (err) => {
         console.error('Unexpected Postgres pool error:', err);
         pool = null;
         initPromise = null;
       });
-    } catch (err) {
-      console.error('Error creating Postgres pool:', err);
-      pool = null;
     }
   }
   return pool;
