@@ -16,6 +16,8 @@ import {
   Phone,
   User as UserIcon,
   Sparkles,
+  Eye,
+  EyeOff,
 } from 'lucide-react';
 
 function SigninForm() {
@@ -48,6 +50,7 @@ function SigninForm() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
+  const [showPassword, setShowPassword] = useState(false);
 
   const handleChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     setFormData((prev) => ({
@@ -63,16 +66,23 @@ function SigninForm() {
     'kvrkkumarphd@gmail.com',
   ].includes(formData.email.trim().toLowerCase());
 
-  const handleSubmit = async (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     setError(null);
     setLoading(true);
+
+    // Read live DOM values so browser autofill never submits stale React state
+    const fd = new FormData(e.currentTarget);
+    const payload = {
+      email: String(fd.get('email') ?? formData.email).trim(),
+      password: String(fd.get('password') ?? formData.password),
+    };
 
     try {
       const res = await fetch('/api/auth/signin', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(formData),
+        body: JSON.stringify(payload),
       });
 
       const data = await res.json();
@@ -183,6 +193,17 @@ function SigninForm() {
                   </div>
                 </div>
               )}
+              {!isSuperAdminEmail && (
+                <div className="mt-2 pt-2 border-t border-rose-500/20 text-xs text-rose-200/90 flex flex-wrap items-center justify-between gap-2">
+                  <span>Passwords are case-sensitive — click the eye icon below to verify.</span>
+                  <Link
+                    href="/forgot-password"
+                    className="px-2.5 py-1 rounded-lg bg-aveeranex-teal/20 border border-aveeranex-cyan/40 text-aveeranex-cyan font-semibold hover:bg-aveeranex-teal/30 transition-all text-[11px]"
+                  >
+                    Reset Password in 1 Click →
+                  </Link>
+                </div>
+              )}
             </div>
           )}
 
@@ -203,11 +224,12 @@ function SigninForm() {
                 <input
                   type="email"
                   name="email"
+                  autoComplete="email"
                   required
                   placeholder="name@example.com (or info@aveeranex.com)"
                   value={formData.email}
                   onChange={handleChange}
-                  className="w-full pl-10 pr-4 py-2.5 rounded-xl bg-zinc-900 border border-zinc-700 text-white placeholder-zinc-500 text-sm focus:border-aveeranex-cyan focus:ring-1 focus:ring-aveeranex-cyan outline-none transition-all"
+                  className="w-full pl-10 pr-4 py-2.5 rounded-xl bg-zinc-900 border border-zinc-700 text-white placeholder-zinc-500 text-sm focus:border-aveeranex-cyan focus:ring-1 focus:ring-aveeranex-cyan outline-none transition-all [color-scheme:dark]"
                 />
               </div>
             </div>
@@ -227,14 +249,23 @@ function SigninForm() {
               <div className="relative">
                 <Lock className="w-4 h-4 text-slate-500 absolute left-3.5 top-3.5 pointer-events-none" />
                 <input
-                  type="password"
+                  type={showPassword ? 'text' : 'password'}
                   name="password"
+                  autoComplete="current-password"
                   required
                   placeholder="••••••••••••"
                   value={formData.password}
                   onChange={handleChange}
-                  className="w-full pl-10 pr-4 py-2.5 rounded-xl bg-zinc-900 border border-zinc-700 text-white placeholder-zinc-500 text-sm focus:border-aveeranex-cyan focus:ring-1 focus:ring-aveeranex-cyan outline-none transition-all"
+                  className="w-full pl-10 pr-11 py-2.5 rounded-xl bg-zinc-900 border border-zinc-700 text-white placeholder-zinc-500 text-sm focus:border-aveeranex-cyan focus:ring-1 focus:ring-aveeranex-cyan outline-none transition-all [color-scheme:dark] [&::-ms-reveal]:hidden [&::-ms-clear]:hidden"
                 />
+                <button
+                  type="button"
+                  onClick={() => setShowPassword((prev) => !prev)}
+                  aria-label={showPassword ? 'Hide password' : 'Show password'}
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1.5 rounded-lg text-slate-400 hover:text-aveeranex-cyan hover:bg-zinc-800/80 transition-colors cursor-pointer"
+                >
+                  {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                </button>
               </div>
             </div>
 
