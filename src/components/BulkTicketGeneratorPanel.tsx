@@ -128,6 +128,7 @@ export default function BulkTicketGeneratorPanel({
   // Result & Feedback
   const [banner, setBanner] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
   const [generatedTickets, setGeneratedTickets] = useState<GeneratedTicketResult[]>([]);
+  const [persistedIssuedTickets, setPersistedIssuedTickets] = useState<GeneratedTicketResult[]>([]);
   const [generationSummary, setGenerationSummary] = useState<{
     totalRows: number;
     issuedCount: number;
@@ -162,6 +163,7 @@ export default function BulkTicketGeneratorPanel({
 
       setEvents(loadedEvents);
       setSocialLinksByEvent(loadedSocial);
+      setPersistedIssuedTickets(Array.isArray(data.issuedTickets) ? data.issuedTickets : []);
 
       const initialEvent =
         (mode === 'HOST' ? fixedEventName : '') ||
@@ -362,6 +364,7 @@ export default function BulkTicketGeneratorPanel({
         type: 'success',
         text: data.message || `Issued ${data.summary?.issuedCount || 0} tickets!`,
       });
+      await loadPanelData();
       onGenerated?.();
     } catch (err: any) {
       setBanner({
@@ -373,8 +376,28 @@ export default function BulkTicketGeneratorPanel({
     }
   };
 
+  const normalizedTargetEvent = effectiveEventName ? normalizeEventName(effectiveEventName) : '';
+  const filteredPersistedTickets = normalizedTargetEvent
+    ? persistedIssuedTickets.filter(
+        (t) => normalizeEventName(t.eventName) === normalizedTargetEvent
+      )
+    : persistedIssuedTickets;
+
+  const displayedGeneratedTickets: GeneratedTicketResult[] = (() => {
+    const merged: GeneratedTicketResult[] = [...generatedTickets];
+    const seen = new Set(generatedTickets.map((t) => t.ticketId.trim().toUpperCase()));
+    for (const t of filteredPersistedTickets) {
+      const key = t.ticketId.trim().toUpperCase();
+      if (!seen.has(key)) {
+        seen.add(key);
+        merged.push(t);
+      }
+    }
+    return merged;
+  })();
+
   const handleExportGeneratedCsv = () => {
-    if (generatedTickets.length === 0) return;
+    if (displayedGeneratedTickets.length === 0) return;
     const headers = [
       'Ticket ID',
       'Attendee Name',
@@ -395,7 +418,7 @@ export default function BulkTicketGeneratorPanel({
     const esc = (v: unknown) => `"${String(v ?? '').replace(/"/g, '""')}"`;
     const lines = [
       headers.join(','),
-      ...generatedTickets.map((t) =>
+      ...displayedGeneratedTickets.map((t) =>
         [
           esc(t.ticketId),
           esc(t.name),
@@ -941,13 +964,17 @@ export default function BulkTicketGeneratorPanel({
       </div>
 
       {/* CARD 3: GENERATED TICKETS RESULTS & PREVIEW */}
-      {generatedTickets.length > 0 && (
+      {displayedGeneratedTickets.length > 0 && (
         <div className="p-5 sm:p-6 rounded-2xl bg-slate-900/90 border border-emerald-500/35 space-y-4 shadow-xl">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-800 pb-3">
             <div className="space-y-1">
               <h4 className="text-sm sm:text-base font-extrabold text-white flex items-center gap-2">
                 <CheckCircle2 className="w-4 h-4 text-emerald-400" />
-                <span>Generated &amp; Issued Bulk Tickets ({generatedTickets.length})</span>
+                <span>
+                  {generatedTickets.length > 0
+                    ? `Generated & Issued Bulk Tickets (${displayedGeneratedTickets.length})`
+                    : `Generated & Issued Tickets Registry (${displayedGeneratedTickets.length})`}
+                </span>
               </h4>
               {generationSummary && (
                 <p className="text-xs text-slate-400 font-mono">
@@ -990,7 +1017,7 @@ export default function BulkTicketGeneratorPanel({
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-800/70">
-                {generatedTickets.map((t) => (
+                {displayedGeneratedTickets.map((t) => (
                   <tr key={t.ticketId} className="hover:bg-slate-800/40">
                     <td className="px-3 py-2.5 font-mono text-emerald-300 font-bold">{t.ticketId}</td>
                     <td className="px-3 py-2.5">

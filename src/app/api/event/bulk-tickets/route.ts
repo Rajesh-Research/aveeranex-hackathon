@@ -11,6 +11,7 @@ import {
   getHomeShowcaseConfig,
   getUserByEmail,
   issueEnrollmentTicket,
+  projectUserWithEnrollment,
   setEventSocialLinks,
   updateEventEnrollment,
   updateUser,
@@ -23,8 +24,8 @@ import {
   isSuperAdminUser,
   normalizeEventName,
 } from '@/lib/eventStatus';
-import { normalizeSocialLink, resolveBulkTicketRole } from '@/lib/ticketBulkUtils';
-import { TicketAttendanceMode, TicketTheme } from '@/lib/types';
+import { BULK_TICKET_ROLES, normalizeSocialLink, resolveBulkTicketRole } from '@/lib/ticketBulkUtils';
+import { EventEnrollment, TicketAttendanceMode, TicketTheme, User } from '@/lib/types';
 
 export const dynamic = 'force-dynamic';
 
@@ -43,6 +44,71 @@ function parseOptionalSocialInput(
     };
   }
   return { provided: true, url: normalized.url };
+}
+
+function formatBulkRoleLabel(category?: string): string {
+  const cat = category || 'PARTICIPANT';
+  return BULK_TICKET_ROLES.find((r) => r.category === cat)?.label || 'Participant';
+}
+
+function buildPersistedIssuedTickets(
+  allUsers: User[],
+  allEnrollments: EventEnrollment[],
+  isSuperAdmin: boolean,
+  callerScope: string
+) {
+  const userById = new Map(allUsers.map((u) => [u.id, u]));
+  const byTicketId = new Map<string, Record<string, unknown>>();
+
+  const maybeAdd = (rec: User, enrollmentId?: string) => {
+    const ticketId = (rec.ticketId || '').trim();
+    if (!ticketId) return;
+    if (rec.ticketStatus !== 'ISSUED' && rec.ticketStatus !== 'CHECKED_IN') return;
+    if (isSuperAdminUser(rec)) return;
+    const eventName = (rec.assignedEvent || rec.presentedOn || '').trim();
+    if (!eventName) return;
+    if (!isSuperAdmin && (!callerScope || !isSameEvent(callerScope, eventName))) return;
+
+    const key = ticketId.toUpperCase();
+    if (byTicketId.has(key)) return;
+    const cat = rec.category || 'PARTICIPANT';
+    byTicketId.set(key, {
+      userId: rec.id,
+      enrollmentId: enrollmentId || rec.id,
+      name: rec.name,
+      email: rec.email,
+      organization: rec.organization || rec.college || 'Registered Institution',
+      teamName: rec.teamName,
+      contact: rec.contact || '',
+      roleLabel: formatBulkRoleLabel(cat),
+      category: cat,
+      passType: rec.ticketPassType || 'PARTICIPANT PASS',
+      ticketId,
+      ticketStatus: rec.ticketStatus,
+      eventName,
+      eventType: inferEventType(rec.eventType, eventName),
+      eventDate: rec.ticketEventDate || rec.eventDates || 'Upcoming Event Date',
+      venue: rec.ticketVenue || 'Main Auditorium / Online Event Space',
+      gate: rec.ticketGate || 'Gate A • Main Entry',
+      attendanceMode: rec.ticketAttendanceMode,
+      theme: rec.ticketTheme || 'riseup',
+      isNewUser: false,
+      issuedAt: rec.ticketIssuedAt || rec.createdAt || '',
+    });
+  };
+
+  for (const enr of allEnrollments) {
+    const parent = userById.get(enr.userId);
+    if (!parent) continue;
+    maybeAdd(projectUserWithEnrollment(parent, enr), enr.id);
+  }
+  for (const u of allUsers) {
+    maybeAdd(u, u.id);
+  }
+
+  return Array.from(byTicketId.values()).sort((a, b) =>
+    String(b.issuedAt || '').localeCompare(String(a.issuedAt || ''))
+  );
 }
 
 export async function GET(request: NextRequest) {
@@ -97,10 +163,19 @@ export async function GET(request: NextRequest) {
           ];
         })();
 
+    const callerScope = (caller.assignedEvent || caller.presentedOn || '').trim();
+    const issuedTickets = buildPersistedIssuedTickets(
+      allUsers,
+      allEnrollments,
+      isSuperAdmin,
+      callerScope
+    );
+
     return NextResponse.json(
       {
         events,
         socialLinksByEvent,
+        issuedTickets,
         callerRole: isSuperAdmin ? 'SUPER_ADMIN' : 'HOST',
         defaults: {
           venue: caller.ticketVenue || 'Main Auditorium / Online Event Space',
