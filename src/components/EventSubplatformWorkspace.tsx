@@ -55,6 +55,8 @@ import {
   TicketFieldKey,
 } from '@/lib/types';
 import CertificateCanvas, {
+  CertificateLogoItem,
+  CertificateLogoPlacement,
   CertificateTemplateConfig,
   CertificateSignatureItem,
 } from '@/components/CertificateCanvas';
@@ -184,11 +186,23 @@ export default function EventSubplatformWorkspace({
   const [secondaryLogoUrl, setSecondaryLogoUrl] = useState<string>(
     savedConfig.secondaryLogoUrl || ''
   );
-  const [secondaryLogoPosition, setSecondaryLogoPosition] = useState<'top-left' | 'top-center' | 'top-right' | 'left' | 'center' | 'right'>(
+  const [secondaryLogoPosition, setSecondaryLogoPosition] = useState<CertificateLogoPlacement>(
     savedConfig.secondaryLogoPosition || 'top-right'
+  );
+  const [secondaryLogoXOffset, setSecondaryLogoXOffset] = useState<number>(
+    savedConfig.secondaryLogoXOffset || 0
+  );
+  const [secondaryLogoYOffset, setSecondaryLogoYOffset] = useState<number>(
+    savedConfig.secondaryLogoYOffset || 0
   );
   const [secondaryLogoScale, setSecondaryLogoScale] = useState<number>(
     savedConfig.secondaryLogoScale || 1.0
+  );
+
+  // Additional Logos State (Up to 6 extra partner/sponsor/department logos)
+  const MAX_EXTRA_LOGOS = 6;
+  const [extraLogos, setExtraLogos] = useState<CertificateLogoItem[]>(() =>
+    Array.isArray(savedConfig.extraLogos) ? savedConfig.extraLogos : []
   );
 
   // Clean Draft Signatures: Default to empty array! No pre-set director names!
@@ -1041,6 +1055,79 @@ export default function EventSubplatformWorkspace({
     setSignatures((prev) => prev.filter((_, idx) => idx !== index));
   };
 
+  const suggestExtraLogoLayout = (index: number): Pick<CertificateLogoItem, 'position' | 'xOffset'> => {
+    const presets: Array<Pick<CertificateLogoItem, 'position' | 'xOffset'>> = [
+      { position: 'top-left', xOffset: 0 },
+      { position: 'top-center', xOffset: 0 },
+      { position: 'top-right', xOffset: 0 },
+      { position: 'top-left', xOffset: 360 },
+      { position: 'top-right', xOffset: -360 },
+      { position: 'top-center', xOffset: 240 },
+    ];
+    return presets[index % presets.length];
+  };
+
+  const handleAddExtraLogo = () => {
+    if (extraLogos.length >= MAX_EXTRA_LOGOS) {
+      setStatusMsg(`You can add up to ${MAX_EXTRA_LOGOS} additional logos (${MAX_EXTRA_LOGOS + 2} total).`);
+      return;
+    }
+    const preset = suggestExtraLogoLayout(extraLogos.length);
+    setExtraLogos((prev) => [
+      ...prev,
+      {
+        id: `logo_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        label: `Partner / Sponsor #${prev.length + 3}`,
+        imageUrl: '',
+        position: preset.position,
+        xOffset: preset.xOffset,
+        yOffset: 0,
+        scale: 0.9,
+      },
+    ]);
+  };
+
+  const handleUploadMultipleExtraLogos = async (fileList: FileList | null) => {
+    if (!fileList || fileList.length === 0) return;
+    const remaining = MAX_EXTRA_LOGOS - extraLogos.length;
+    if (remaining <= 0) {
+      setStatusMsg(`Maximum ${MAX_EXTRA_LOGOS} additional logos reached.`);
+      return;
+    }
+    const files = Array.from(fileList).slice(0, remaining);
+    const compressedUrls = await Promise.all(
+      files.map((f) => compressImageToDataUrl(f, 600))
+    );
+    const startIndex = extraLogos.length;
+    const nextItems: CertificateLogoItem[] = compressedUrls
+      .filter(Boolean)
+      .map((imageUrl, idx) => {
+        const preset = suggestExtraLogoLayout(startIndex + idx);
+        return {
+          id: `logo_${Date.now()}_${idx}_${Math.random().toString(36).slice(2, 6)}`,
+          label: files[idx]?.name?.replace(/\.[^.]+$/, '') || `Partner / Sponsor #${startIndex + idx + 3}`,
+          imageUrl,
+          position: preset.position,
+          xOffset: preset.xOffset,
+          yOffset: 0,
+          scale: 0.9,
+        };
+      });
+    if (nextItems.length > 0) {
+      setExtraLogos((prev) => [...prev, ...nextItems]);
+    }
+  };
+
+  const handleUpdateExtraLogo = (index: number, updates: Partial<CertificateLogoItem>) => {
+    setExtraLogos((prev) =>
+      prev.map((item, idx) => (idx === index ? { ...item, ...updates } : item))
+    );
+  };
+
+  const handleRemoveExtraLogo = (index: number) => {
+    setExtraLogos((prev) => prev.filter((_, idx) => idx !== index));
+  };
+
   const handleResetToCleanDraft = () => {
     if (!confirm('Reset template to clean draft? All custom logos, signatures, and custom styling will be cleared.')) return;
     setOrientation('landscape');
@@ -1063,7 +1150,10 @@ export default function EventSubplatformWorkspace({
     setLogoScale(1.0);
     setSecondaryLogoUrl('');
     setSecondaryLogoPosition('top-right');
+    setSecondaryLogoXOffset(0);
+    setSecondaryLogoYOffset(0);
     setSecondaryLogoScale(1.0);
+    setExtraLogos([]);
     setSignatures([]);
     setStatusMsg('Template reset to clean empty draft.');
   };
@@ -1073,11 +1163,15 @@ export default function EventSubplatformWorkspace({
     setSavingTemplate(true);
     setStatusMsg(null);
     try {
+      const persistedExtraLogos = extraLogos.filter((l) => Boolean(l.imageUrl));
       const extendedPayload = {
         signatures,
         secondaryLogoUrl,
         secondaryLogoPosition,
+        secondaryLogoXOffset,
+        secondaryLogoYOffset,
         secondaryLogoScale,
+        extraLogos: persistedExtraLogos,
         logoXOffset,
         logoYOffset,
         logoScale,
@@ -1131,7 +1225,10 @@ export default function EventSubplatformWorkspace({
     logoScale,
     secondaryLogoUrl: secondaryLogoUrl || undefined,
     secondaryLogoPosition,
+    secondaryLogoXOffset,
+    secondaryLogoYOffset,
     secondaryLogoScale,
+    extraLogos: extraLogos.filter((l) => Boolean(l.imageUrl)),
     customRibbonText: customRibbonText || undefined,
     customBodyText: customBodyText || undefined,
     customFooterText: customFooterText || undefined,
@@ -1141,6 +1238,97 @@ export default function EventSubplatformWorkspace({
     textOffsetY,
     signatures,
     isCleanDraft: true,
+  };
+
+  const renderLogoPositionControls = ({
+    position,
+    onPositionChange,
+    xOffset,
+    onXOffsetChange,
+    yOffset,
+    onYOffsetChange,
+    scale,
+    onScaleChange,
+    accentClass = 'cyan',
+  }: {
+    position: CertificateLogoPlacement;
+    onPositionChange: (pos: CertificateLogoPlacement) => void;
+    xOffset: number;
+    onXOffsetChange: (val: number) => void;
+    yOffset: number;
+    onYOffsetChange: (val: number) => void;
+    scale: number;
+    onScaleChange: (val: number) => void;
+    accentClass?: 'cyan' | 'purple';
+  }) => {
+    const activeBtnCls =
+      accentClass === 'purple'
+        ? 'bg-purple-600/30 border-purple-400 text-white'
+        : 'bg-cyan-600/30 border-cyan-400 text-white';
+    const rangeCls = accentClass === 'purple' ? 'w-32 accent-purple-400' : 'w-32 accent-cyan-400';
+
+    return (
+      <div className="space-y-2 pt-1 text-xs">
+        <div>
+          <span className="text-[11px] text-slate-400 block mb-1">Logo Placement Alignment</span>
+          <div className="grid grid-cols-3 gap-1">
+            {(['top-left', 'top-center', 'top-right'] as const).map((pos) => (
+              <button
+                key={pos}
+                type="button"
+                onClick={() => onPositionChange(pos)}
+                className={`py-1 rounded text-[10px] font-bold capitalize border ${
+                  position === pos || position === pos.replace('top-', '')
+                    ? activeBtnCls
+                    : 'bg-slate-900 border-slate-800 text-slate-400'
+                }`}
+              >
+                {pos.replace('-', ' ')}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="flex items-center justify-between text-slate-400 text-[11px]">
+          <span>X-Offset ({xOffset}px)</span>
+          <input
+            type="range"
+            min="-600"
+            max="600"
+            step="10"
+            value={xOffset}
+            onChange={(e) => onXOffsetChange(Number(e.target.value))}
+            className={rangeCls}
+          />
+        </div>
+
+        <div className="flex items-center justify-between text-slate-400 text-[11px]">
+          <span>Y-Offset ({yOffset}px)</span>
+          <input
+            type="range"
+            min="-80"
+            max="160"
+            step="5"
+            value={yOffset}
+            onChange={(e) => onYOffsetChange(Number(e.target.value))}
+            className={rangeCls}
+          />
+        </div>
+
+        <div className="flex items-center justify-between text-slate-400 text-[11px]">
+          <span>Scale ({scale.toFixed(1)}x)</span>
+          <input
+            type="range"
+            min="0.4"
+            max="1.8"
+            step="0.1"
+            value={scale}
+            onChange={(e) => onScaleChange(Number(e.target.value))}
+            className={rangeCls}
+          />
+        </div>
+      </div>
+    );
   };
 
   // Filtered participants, stakeholders & submissions
@@ -3765,68 +3953,17 @@ export default function EventSubplatformWorkspace({
                         )}
                       </div>
 
-                      {/* Position Placement */}
-                      <div>
-                        <span className="text-[11px] text-slate-400 block mb-1">Logo Placement Alignment</span>
-                        <div className="grid grid-cols-3 gap-1">
-                          {(['top-left', 'top-center', 'top-right'] as const).map((pos) => (
-                            <button
-                              key={pos}
-                              type="button"
-                              onClick={() => setLogoPosition(pos)}
-                              className={`py-1 rounded text-[10px] font-bold capitalize border ${
-                                logoPosition === pos
-                                  ? 'bg-cyan-600/30 border-cyan-400 text-white'
-                                  : 'bg-slate-900 border-slate-800 text-slate-400'
-                              }`}
-                            >
-                              {pos.replace('-', ' ')}
-                            </button>
-                          ))}
-                        </div>
-                      </div>
-
-                      {/* Position Offsets & Scale */}
-                      <div className="space-y-2 pt-1 text-xs">
-                        <div className="flex items-center justify-between text-slate-400 text-[11px]">
-                          <span>X-Offset ({logoXOffset}px)</span>
-                          <input
-                            type="range"
-                            min="-250"
-                            max="250"
-                            step="10"
-                            value={logoXOffset}
-                            onChange={(e) => setLogoXOffset(Number(e.target.value))}
-                            className="w-32 accent-cyan-400"
-                          />
-                        </div>
-
-                        <div className="flex items-center justify-between text-slate-400 text-[11px]">
-                          <span>Y-Offset ({logoYOffset}px)</span>
-                          <input
-                            type="range"
-                            min="-80"
-                            max="80"
-                            step="5"
-                            value={logoYOffset}
-                            onChange={(e) => setLogoYOffset(Number(e.target.value))}
-                            className="w-32 accent-cyan-400"
-                          />
-                        </div>
-
-                        <div className="flex items-center justify-between text-slate-400 text-[11px]">
-                          <span>Scale ({logoScale.toFixed(1)}x)</span>
-                          <input
-                            type="range"
-                            min="0.5"
-                            max="1.8"
-                            step="0.1"
-                            value={logoScale}
-                            onChange={(e) => setLogoScale(Number(e.target.value))}
-                            className="w-32 accent-cyan-400"
-                          />
-                        </div>
-                      </div>
+                      {renderLogoPositionControls({
+                        position: logoPosition,
+                        onPositionChange: setLogoPosition,
+                        xOffset: logoXOffset,
+                        onXOffsetChange: setLogoXOffset,
+                        yOffset: logoYOffset,
+                        onYOffsetChange: setLogoYOffset,
+                        scale: logoScale,
+                        onScaleChange: setLogoScale,
+                        accentClass: 'cyan',
+                      })}
                     </div>
 
                     {/* Secondary Logo (Sponsors / Partners) */}
@@ -3873,40 +4010,159 @@ export default function EventSubplatformWorkspace({
                         )}
                       </div>
 
-                      {secondaryLogoUrl && (
-                        <div className="space-y-2 pt-1 text-xs">
-                          <div>
-                            <span className="text-[11px] text-slate-400 block mb-1">Placement Alignment</span>
-                            <div className="grid grid-cols-2 gap-1">
-                              {(['top-right', 'top-left'] as const).map((pos) => (
-                                <button
-                                  key={pos}
-                                  type="button"
-                                  onClick={() => setSecondaryLogoPosition(pos)}
-                                  className={`py-1 rounded text-[10px] font-bold capitalize border ${
-                                    secondaryLogoPosition === pos
-                                      ? 'bg-purple-600/30 border-purple-400 text-white'
-                                      : 'bg-slate-900 border-slate-800 text-slate-400'
-                                  }`}
-                                >
-                                  {pos.replace('-', ' ')}
-                                </button>
-                              ))}
-                            </div>
-                          </div>
+                      {secondaryLogoUrl &&
+                        renderLogoPositionControls({
+                          position: secondaryLogoPosition,
+                          onPositionChange: setSecondaryLogoPosition,
+                          xOffset: secondaryLogoXOffset,
+                          onXOffsetChange: setSecondaryLogoXOffset,
+                          yOffset: secondaryLogoYOffset,
+                          onYOffsetChange: setSecondaryLogoYOffset,
+                          scale: secondaryLogoScale,
+                          onScaleChange: setSecondaryLogoScale,
+                          accentClass: 'purple',
+                        })}
+                    </div>
 
-                          <div className="flex items-center justify-between text-slate-400 text-[11px]">
-                            <span>Sponsor Scale ({secondaryLogoScale.toFixed(1)}x)</span>
+                    {/* Additional Logos (Co-Hosts / Sponsors / Departments) */}
+                    <div className="p-3.5 rounded-xl bg-slate-950 border border-slate-800 space-y-3">
+                      <div className="flex items-center justify-between gap-2 flex-wrap">
+                        <div>
+                          <span className="text-xs font-bold text-white flex items-center gap-1.5">
+                            <Layers className="w-3.5 h-3.5 text-cyan-400" />
+                            <span>More Logos ({extraLogos.length}/{MAX_EXTRA_LOGOS})</span>
+                          </span>
+                          <p className="text-[10px] text-slate-400 mt-0.5">
+                            Add extra partner, department, club, or sponsor logos.
+                          </p>
+                        </div>
+
+                        {extraLogos.length < MAX_EXTRA_LOGOS && (
+                          <div className="flex items-center gap-1.5">
                             <input
-                              type="range"
-                              min="0.5"
-                              max="1.8"
-                              step="0.1"
-                              value={secondaryLogoScale}
-                              onChange={(e) => setSecondaryLogoScale(Number(e.target.value))}
-                              className="w-32 accent-purple-400"
+                              type="file"
+                              id="multiExtraLogoInput"
+                              accept="image/*"
+                              multiple
+                              className="hidden"
+                              onChange={async (e) => {
+                                await handleUploadMultipleExtraLogos(e.target.files);
+                                e.target.value = '';
+                              }}
                             />
+                            <label
+                              htmlFor="multiExtraLogoInput"
+                              className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-cyan-300 border border-slate-700 text-[11px] font-bold cursor-pointer inline-flex items-center gap-1"
+                              title="Select multiple logo image files at once"
+                            >
+                              <Upload className="w-3 h-3" />
+                              <span>Upload Multiple</span>
+                            </label>
+                            <button
+                              type="button"
+                              onClick={handleAddExtraLogo}
+                              className="px-2.5 py-1 rounded-lg bg-purple-600 hover:bg-purple-500 text-white text-[11px] font-bold inline-flex items-center gap-1 shadow"
+                            >
+                              <Plus className="w-3 h-3" />
+                              <span>Add Logo</span>
+                            </button>
                           </div>
+                        )}
+                      </div>
+
+                      {extraLogos.length === 0 ? (
+                        <div className="p-3 rounded-lg bg-slate-900/60 border border-dashed border-slate-800 text-center text-[11px] text-slate-400">
+                          Need 3+ logos? Click <strong className="text-purple-300">+ Add Logo</strong> or{' '}
+                          <strong className="text-cyan-300">Upload Multiple</strong> to place co-host, IEEE/club, or sponsor logos anywhere along the certificate header.
+                        </div>
+                      ) : (
+                        <div className="space-y-3">
+                          {extraLogos.map((logoItem, idx) => (
+                            <div
+                              key={logoItem.id}
+                              className="p-3 rounded-xl bg-slate-900/80 border border-slate-800 space-y-2.5"
+                            >
+                              <div className="flex items-center justify-between gap-2">
+                                <div className="flex items-center gap-2 min-w-0 flex-1">
+                                  <span className="text-[10px] font-mono font-bold px-1.5 py-0.5 rounded bg-purple-950 text-purple-300 border border-purple-800 shrink-0">
+                                    Logo #{idx + 3}
+                                  </span>
+                                  <input
+                                    type="text"
+                                    value={logoItem.label || ''}
+                                    onChange={(e) =>
+                                      handleUpdateExtraLogo(idx, { label: e.target.value })
+                                    }
+                                    placeholder={`Partner / Sponsor #${idx + 3}`}
+                                    className="min-w-0 flex-1 px-2 py-1 rounded bg-slate-950 border border-slate-800 text-white text-[11px] outline-none focus:border-purple-400"
+                                  />
+                                </div>
+                                <button
+                                  type="button"
+                                  onClick={() => handleRemoveExtraLogo(idx)}
+                                  className="text-slate-500 hover:text-rose-400 p-1 shrink-0"
+                                  title="Remove logo"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              </div>
+
+                              <div className="flex items-center justify-between gap-2">
+                                <div className="flex items-center gap-2.5">
+                                  <input
+                                    type="file"
+                                    id={`extraLogoFile_${logoItem.id}`}
+                                    accept="image/*"
+                                    className="hidden"
+                                    onChange={async (e) => {
+                                      const file = e.target.files?.[0];
+                                      if (file) {
+                                        const url = await compressImageToDataUrl(file, 600);
+                                        handleUpdateExtraLogo(idx, { imageUrl: url });
+                                      }
+                                    }}
+                                  />
+                                  <label
+                                    htmlFor={`extraLogoFile_${logoItem.id}`}
+                                    className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-cyan-300 border border-slate-700 text-[11px] font-semibold cursor-pointer inline-flex items-center gap-1"
+                                  >
+                                    <Upload className="w-3 h-3" />
+                                    <span>{logoItem.imageUrl ? 'Change Image' : 'Upload Image'}</span>
+                                  </label>
+                                  {logoItem.imageUrl && (
+                                    <span className="text-[10px] text-emerald-400 font-mono font-bold">
+                                      ✓ Loaded
+                                    </span>
+                                  )}
+                                </div>
+
+                                {logoItem.imageUrl && (
+                                  <img
+                                    src={logoItem.imageUrl}
+                                    alt={logoItem.label || `Logo ${idx + 3}`}
+                                    className="h-7 max-w-[72px] object-contain rounded bg-white/95 px-1 py-0.5 border border-slate-700"
+                                  />
+                                )}
+                              </div>
+
+                              {logoItem.imageUrl &&
+                                renderLogoPositionControls({
+                                  position: logoItem.position || 'top-center',
+                                  onPositionChange: (pos) =>
+                                    handleUpdateExtraLogo(idx, { position: pos }),
+                                  xOffset: logoItem.xOffset || 0,
+                                  onXOffsetChange: (val) =>
+                                    handleUpdateExtraLogo(idx, { xOffset: val }),
+                                  yOffset: logoItem.yOffset || 0,
+                                  onYOffsetChange: (val) =>
+                                    handleUpdateExtraLogo(idx, { yOffset: val }),
+                                  scale: logoItem.scale ?? 0.9,
+                                  onScaleChange: (val) =>
+                                    handleUpdateExtraLogo(idx, { scale: val }),
+                                  accentClass: 'purple',
+                                })}
+                            </div>
+                          ))}
                         </div>
                       )}
                     </div>

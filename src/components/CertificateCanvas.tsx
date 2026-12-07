@@ -14,6 +14,24 @@ export interface CertificateSignatureItem {
   position: 'left' | 'center' | 'right';
 }
 
+export type CertificateLogoPlacement =
+  | 'left'
+  | 'center'
+  | 'right'
+  | 'top-left'
+  | 'top-center'
+  | 'top-right';
+
+export interface CertificateLogoItem {
+  id: string;
+  label?: string;
+  imageUrl: string;
+  position: CertificateLogoPlacement;
+  xOffset?: number;
+  yOffset?: number;
+  scale?: number;
+}
+
 export interface CertificateTemplateConfig {
   orientation?: 'landscape' | 'portrait';
   bgStyle?: 'classic' | 'gold' | 'silver' | 'bronze' | 'dark' | 'white' | 'custom';
@@ -25,13 +43,16 @@ export interface CertificateTemplateConfig {
   customTitle?: string;
   hostSignatory?: string;
   customLogoUrl?: string;
-  logoPosition?: 'left' | 'center' | 'right' | 'top-left' | 'top-center' | 'top-right';
+  logoPosition?: CertificateLogoPlacement;
   logoXOffset?: number;
   logoYOffset?: number;
   logoScale?: number;
   secondaryLogoUrl?: string;
-  secondaryLogoPosition?: 'left' | 'center' | 'right' | 'top-left' | 'top-center' | 'top-right';
+  secondaryLogoPosition?: CertificateLogoPlacement;
+  secondaryLogoXOffset?: number;
+  secondaryLogoYOffset?: number;
   secondaryLogoScale?: number;
+  extraLogos?: CertificateLogoItem[];
   customRibbonText?: string;
   customBodyText?: string;
   customFooterText?: string;
@@ -326,6 +347,8 @@ export default function CertificateCanvas({
       .catch((err) => console.error('Error generating QR code', err));
   }, [certificateId, bgStyle]);
 
+  const extraLogosKey = JSON.stringify(template?.extraLogos || []);
+
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
@@ -369,7 +392,27 @@ export default function CertificateCanvas({
         : (isDarkBg ? '/assets/logo.png' : '/assets/logo-dark-text.png');
 
       const secondaryLogoSrc = template?.secondaryLogoUrl || null;
+      const extraLogoDefs: CertificateLogoItem[] = (template?.extraLogos || []).filter(
+        (item) => Boolean(item?.imageUrl)
+      );
       const aveeranexBottomLogoSrc = isDarkBg ? '/assets/logo.png' : '/assets/logo-dark-text.png';
+
+      const [coreImgs, loadedSigImgs, loadedExtraLogoImgs] = await Promise.all([
+        Promise.all([
+          bgStyle === 'classic' && !isPortrait && !isHostConsole
+            ? loadImage('/assets/certificate-template.png')
+            : Promise.resolve(null),
+          logoSrc ? loadImage(logoSrc) : Promise.resolve(null),
+          secondaryLogoSrc ? loadImage(secondaryLogoSrc) : Promise.resolve(null),
+          !isHostConsole || (template?.signatures && template.signatures.length > 0)
+            ? loadImage('/assets/seal.png')
+            : Promise.resolve(null),
+          qrDataUrl ? loadImage(qrDataUrl) : Promise.resolve(null),
+          loadImage(aveeranexBottomLogoSrc),
+        ]),
+        Promise.all(sigList.map((s) => loadImage(s.imageUrl || '/assets/signature.png'))),
+        Promise.all(extraLogoDefs.map((l) => loadImage(l.imageUrl))),
+      ]);
 
       const [
         baseTemplateImg,
@@ -378,20 +421,10 @@ export default function CertificateCanvas({
         sealImg,
         qrImg,
         aveeranexBottomImg,
-        ...loadedSigImgs
-      ] = await Promise.all([
-        bgStyle === 'classic' && !isPortrait && !isHostConsole
-          ? loadImage('/assets/certificate-template.png')
-          : Promise.resolve(null),
-        logoSrc ? loadImage(logoSrc) : Promise.resolve(null),
-        secondaryLogoSrc ? loadImage(secondaryLogoSrc) : Promise.resolve(null),
-        !isHostConsole || (template?.signatures && template.signatures.length > 0)
-          ? loadImage('/assets/seal.png')
-          : Promise.resolve(null),
-        qrDataUrl ? loadImage(qrDataUrl) : Promise.resolve(null),
-        loadImage(aveeranexBottomLogoSrc),
-        ...sigList.map((s) => loadImage(s.imageUrl || '/assets/signature.png')),
-      ]);
+      ] = coreImgs;
+      const hasAnyCustomHeaderLogo = Boolean(
+        logoImg || secondaryLogoImg || loadedExtraLogoImgs.some(Boolean)
+      );
 
       const centerX = certWidth / 2;
       const isMetallicBg = bgStyle === 'gold' || bgStyle === 'silver' || bgStyle === 'bronze';
@@ -553,45 +586,91 @@ export default function CertificateCanvas({
         });
       };
 
+      const drawPlacedLogo = (
+        img: HTMLImageElement | null,
+        opts: {
+          position?: CertificateLogoPlacement;
+          xOffset?: number;
+          yOffset?: number;
+          scale?: number;
+          maxW: number;
+          maxH: number;
+          marginX: number;
+          baseY: number;
+        }
+      ) => {
+        if (!img) return;
+        const trimmed = createTrimmedLogo(img);
+        const scaleFactor = opts.scale || 1.0;
+        const scaledMaxW = opts.maxW * scaleFactor;
+        const scaledMaxH = opts.maxH * scaleFactor;
+        const fitScale = Math.min(scaledMaxW / trimmed.width, scaledMaxH / trimmed.height);
+        const drawW = trimmed.width * fitScale;
+        const drawH = trimmed.height * fitScale;
+        let drawX = centerX - drawW / 2;
+        if (opts.position === 'left' || opts.position === 'top-left') {
+          drawX = opts.marginX;
+        } else if (opts.position === 'right' || opts.position === 'top-right') {
+          drawX = certWidth - opts.marginX - drawW;
+        }
+        drawX += opts.xOffset || 0;
+        const drawY = opts.baseY + (opts.yOffset || 0) + (scaledMaxH - drawH) / 2;
+        ctx.drawImage(trimmed, drawX, drawY, drawW, drawH);
+      };
+
+      const drawAllHeaderLogos = (
+        marginX: number,
+        baseY: number,
+        primaryMaxW: number,
+        secondaryMaxW: number,
+        extraMaxW: number
+      ) => {
+        drawPlacedLogo(logoImg, {
+          position: template?.logoPosition || 'top-center',
+          xOffset: template?.logoXOffset || 0,
+          yOffset: template?.logoYOffset || 0,
+          scale: template?.logoScale || 1.0,
+          maxW: primaryMaxW,
+          maxH: 215,
+          marginX,
+          baseY,
+        });
+
+        const fallbackSecPos: CertificateLogoPlacement =
+          template?.logoPosition === 'right' || template?.logoPosition === 'top-right'
+            ? 'top-left'
+            : 'top-right';
+        drawPlacedLogo(secondaryLogoImg, {
+          position: template?.secondaryLogoPosition || fallbackSecPos,
+          xOffset: template?.secondaryLogoXOffset || 0,
+          yOffset: template?.secondaryLogoYOffset ?? template?.logoYOffset ?? 0,
+          scale: template?.secondaryLogoScale || template?.logoScale || 1.0,
+          maxW: secondaryMaxW,
+          maxH: 200,
+          marginX,
+          baseY,
+        });
+
+        extraLogoDefs.forEach((logoItem, idx) => {
+          drawPlacedLogo(loadedExtraLogoImgs[idx] || null, {
+            position: logoItem.position || 'top-center',
+            xOffset: logoItem.xOffset || 0,
+            yOffset: logoItem.yOffset || 0,
+            scale: logoItem.scale || 1.0,
+            maxW: extraMaxW,
+            maxH: 190,
+            marginX,
+            baseY,
+          });
+        });
+      };
+
       // 2. DRAW CONTENT BASED ON ORIENTATION
       if (isPortrait) {
         // ==================== VERTICAL PORTRAIT LAYOUT (2400 x 3000) ====================
         const textOffsetY = template?.textOffsetY || 0;
 
-        if (logoImg) {
-          const trimmed = createTrimmedLogo(logoImg);
-          const scaleFactor = template?.logoScale || 1.0;
-          const maxLogoW = 980 * scaleFactor;
-          const maxLogoH = 215 * scaleFactor;
-          const scale = Math.min(maxLogoW / trimmed.width, maxLogoH / trimmed.height);
-          const logoW = trimmed.width * scale;
-          const logoH = trimmed.height * scale;
-          let logoX = centerX - logoW / 2;
-          if (template?.logoPosition === 'left' || template?.logoPosition === 'top-left') {
-            logoX = 200;
-          } else if (template?.logoPosition === 'right' || template?.logoPosition === 'top-right') {
-            logoX = certWidth - 200 - logoW;
-          }
-          logoX += template?.logoXOffset || 0;
-          const logoY = 160 + (template?.logoYOffset || 0) + (maxLogoH - logoH) / 2;
-          ctx.drawImage(trimmed, logoX, logoY, logoW, logoH);
-        }
-
-        if (secondaryLogoImg) {
-          const trimmedSec = createTrimmedLogo(secondaryLogoImg);
-          const secScale = template?.secondaryLogoScale || template?.logoScale || 1.0;
-          const maxSecW = 750 * secScale;
-          const maxSecH = 200 * secScale;
-          const sScale = Math.min(maxSecW / trimmedSec.width, maxSecH / trimmedSec.height);
-          const secW = trimmedSec.width * sScale;
-          const secH = trimmedSec.height * sScale;
-          let secX = certWidth - 200 - secW;
-          if (template?.secondaryLogoPosition === 'left' || template?.logoPosition === 'right') {
-            secX = 200;
-          }
-          const secY = 160 + (template?.logoYOffset || 0) + (maxSecH - secH) / 2;
-          ctx.drawImage(trimmedSec, secX, secY, secW, secH);
-        }
+        drawAllHeaderLogos(200, 160, 980, 750, 650);
 
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
@@ -874,47 +953,15 @@ export default function CertificateCanvas({
         }
       } else {
         // ==================== HORIZONTAL LANDSCAPE LAYOUT (3508 x 2479) ====================
-        if (bgStyle !== 'classic' || template?.customLogoUrl) {
+        if (bgStyle !== 'classic' || hasAnyCustomHeaderLogo) {
           const textOffsetY = template?.textOffsetY || 0;
 
-          if (logoImg) {
-            const trimmed = createTrimmedLogo(logoImg);
-            const scaleFactor = template?.logoScale || 1.0;
-            const maxLogoW = 1060 * scaleFactor;
-            const maxLogoH = 215 * scaleFactor;
-            const scale = Math.min(maxLogoW / trimmed.width, maxLogoH / trimmed.height);
-            const logoW = trimmed.width * scale;
-            const logoH = trimmed.height * scale;
-            let logoX = centerX - logoW / 2;
-            if (template?.logoPosition === 'left' || template?.logoPosition === 'top-left') {
-              logoX = 240;
-            } else if (template?.logoPosition === 'right' || template?.logoPosition === 'top-right') {
-              logoX = certWidth - 240 - logoW;
-            }
-            logoX += template?.logoXOffset || 0;
-            const logoY = 135 + (template?.logoYOffset || 0) + (maxLogoH - logoH) / 2;
-            if (bgStyle === 'classic' && template?.customLogoUrl) {
-              ctx.fillStyle = '#FFFFFF';
-              ctx.fillRect(centerX - 550, 120, 1100, 230);
-            }
-            ctx.drawImage(trimmed, logoX, logoY, logoW, logoH);
+          if (bgStyle === 'classic' && hasAnyCustomHeaderLogo) {
+            ctx.fillStyle = '#FFFFFF';
+            ctx.fillRect(centerX - 550, 120, 1100, 230);
           }
 
-          if (secondaryLogoImg) {
-            const trimmedSec = createTrimmedLogo(secondaryLogoImg);
-            const secScale = template?.secondaryLogoScale || template?.logoScale || 1.0;
-            const maxSecW = 800 * secScale;
-            const maxSecH = 200 * secScale;
-            const sScale = Math.min(maxSecW / trimmedSec.width, maxSecH / trimmedSec.height);
-            const secW = trimmedSec.width * sScale;
-            const secH = trimmedSec.height * sScale;
-            let secX = certWidth - 240 - secW;
-            if (template?.secondaryLogoPosition === 'left' || template?.logoPosition === 'right') {
-              secX = 240;
-            }
-            const secY = 135 + (template?.logoYOffset || 0) + (maxSecH - secH) / 2;
-            ctx.drawImage(trimmedSec, secX, secY, secW, secH);
-          }
+          drawAllHeaderLogos(240, 135, 1060, 800, 720);
 
           if (bgStyle !== 'classic') {
             const customHead =
@@ -1360,7 +1407,10 @@ export default function CertificateCanvas({
     template?.logoScale,
     template?.secondaryLogoUrl,
     template?.secondaryLogoPosition,
+    template?.secondaryLogoXOffset,
+    template?.secondaryLogoYOffset,
     template?.secondaryLogoScale,
+    extraLogosKey,
     template?.customFooterText,
     template?.textOffsetY,
     template?.isCleanDraft,
