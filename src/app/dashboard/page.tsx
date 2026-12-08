@@ -112,6 +112,7 @@ export default function DashboardPage() {
   const [eventMsg, setEventMsg] = useState<string | null>(null);
   const [hostTicketConfig, setHostTicketConfig] = useState<TicketConfigData | undefined>(undefined);
   const [hostTicketConfigsByEvent, setHostTicketConfigsByEvent] = useState<Record<string, string>>({});
+  const [hostCertTemplatesByEvent, setHostCertTemplatesByEvent] = useState<Record<string, CertificateTemplateConfig>>({});
   const [certificatesEnabledByEvent, setCertificatesEnabledByEvent] = useState<Record<string, boolean>>({});
   const [eventSocialLinksByEvent, setEventSocialLinksByEvent] = useState<Record<string, EventSocialLinks>>({});
 
@@ -214,6 +215,12 @@ export default function DashboardPage() {
         setHostTicketConfigsByEvent(data.hostTicketConfigsByEvent);
       } else {
         setHostTicketConfigsByEvent({});
+      }
+
+      if (data.hostCertTemplatesByEvent && typeof data.hostCertTemplatesByEvent === 'object') {
+        setHostCertTemplatesByEvent(data.hostCertTemplatesByEvent);
+      } else {
+        setHostCertTemplatesByEvent({});
       }
 
       if (
@@ -3347,39 +3354,67 @@ export default function DashboardPage() {
               )}
 
               {/* Dynamic Certificate Renderer supporting all categories & award levels */}
-              <CertificateCanvas
-                participantName={effectiveRecord.name}
-                teamName={effectiveRecord.teamName}
-                certificateId={
-                  certTab === 'PARTICIPATION' && effectiveRecord.participationCertificateId
-                    ? effectiveRecord.participationCertificateId
-                    : effectiveRecord.certificateId
-                }
-                topicTitle={effectiveRecord.topicTitle}
-                college={effectiveRecord.college}
-                category={effectiveRecord.category}
-                awardLevel={
-                  certTab === 'PARTICIPATION' && effectiveRecord.participationCertificateId
-                    ? 'PARTICIPATION'
-                    : effectiveRecord.awardLevel
-                }
-                awardOrientation={
-                  certTab === 'PARTICIPATION' && effectiveRecord.participationCertificateId
-                    ? 'landscape'
-                    : effectiveRecord.awardOrientation
-                }
-                runnerTheme={effectiveRecord.runnerTheme}
-                organization={effectiveRecord.organization}
-                specialization={effectiveRecord.specialization}
-                presentedOn={effectiveRecord.assignedEvent || effectiveRecord.presentedOn}
-                onDownloadSuccess={() => {
-                  confetti({
-                    particleCount: 70,
-                    spread: 80,
-                    origin: { y: 0.6 },
-                  });
-                }}
-              />
+              {(() => {
+                const certEventName = (
+                  effectiveRecord.assignedEvent ||
+                  effectiveRecord.presentedOn ||
+                  ''
+                ).trim();
+                const certEventKey = normalizeEventName(certEventName);
+                const resolvedHostCertTemplate =
+                  hostCertTemplatesByEvent[certEventKey] || undefined;
+                const matchedEventOption = publicEventOptions.find((ev) =>
+                  isSameEvent(ev.name, certEventName)
+                );
+                const resolvedCertDates =
+                  (effectiveRecord.eventDates && effectiveRecord.eventDates !== 'Upcoming'
+                    ? effectiveRecord.eventDates
+                    : '') ||
+                  (matchedEventOption?.dates && matchedEventOption.dates !== 'Upcoming'
+                    ? matchedEventOption.dates
+                    : '');
+
+                return (
+                  <CertificateCanvas
+                    participantName={effectiveRecord.name}
+                    teamName={effectiveRecord.teamName}
+                    certificateId={
+                      certTab === 'PARTICIPATION' && effectiveRecord.participationCertificateId
+                        ? effectiveRecord.participationCertificateId
+                        : effectiveRecord.certificateId
+                    }
+                    topicTitle={effectiveRecord.topicTitle}
+                    college={effectiveRecord.college}
+                    category={effectiveRecord.category}
+                    awardLevel={
+                      certTab === 'PARTICIPATION' && effectiveRecord.participationCertificateId
+                        ? 'PARTICIPATION'
+                        : effectiveRecord.awardLevel
+                    }
+                    awardOrientation={
+                      resolvedHostCertTemplate?.orientation ||
+                      (certTab === 'PARTICIPATION' && effectiveRecord.participationCertificateId
+                        ? 'landscape'
+                        : effectiveRecord.awardOrientation)
+                    }
+                    runnerTheme={effectiveRecord.runnerTheme}
+                    organization={effectiveRecord.organization}
+                    designation={effectiveRecord.designation}
+                    specialization={effectiveRecord.specialization}
+                    eventDates={resolvedCertDates || undefined}
+                    issueDate={resolvedCertDates || undefined}
+                    presentedOn={certEventName}
+                    template={resolvedHostCertTemplate}
+                    onDownloadSuccess={() => {
+                      confetti({
+                        particleCount: 70,
+                        spread: 80,
+                        origin: { y: 0.6 },
+                      });
+                    }}
+                  />
+                );
+              })()}
             </div>
 
             {/* Social Share & Tagging Card */}

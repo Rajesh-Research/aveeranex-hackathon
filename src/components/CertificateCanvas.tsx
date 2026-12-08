@@ -20,7 +20,10 @@ export type CertificateLogoPlacement =
   | 'right'
   | 'top-left'
   | 'top-center'
-  | 'top-right';
+  | 'top-right'
+  | 'bottom-left'
+  | 'bottom-center'
+  | 'bottom-right';
 
 export interface CertificateLogoItem {
   id: string;
@@ -53,6 +56,11 @@ export interface CertificateTemplateConfig {
   secondaryLogoYOffset?: number;
   secondaryLogoScale?: number;
   extraLogos?: CertificateLogoItem[];
+  bottomLogos?: CertificateLogoItem[];
+  bottomLogosLabel?: string;
+  showBottomLogoDivider?: boolean;
+  presentedToLabel?: string;
+  showTeamLine?: boolean;
   customRibbonText?: string;
   customBodyText?: string;
   customFooterText?: string;
@@ -70,6 +78,7 @@ interface CertificateCanvasProps {
   awardOrientation?: 'landscape' | 'portrait';
   runnerTheme?: 'white' | 'black';
   issueDate?: string;
+  eventDates?: string;
   topicTitle?: string;
   college?: string;
   organization?: string;
@@ -118,6 +127,41 @@ function fitFontSize(
 /**
  * Wraps and draws centered multi-line text, returning the Y coordinate after the last line.
  */
+function wrapTextLines(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  maxWidth: number,
+  font: string
+): string[] {
+  ctx.font = font;
+  const paragraphs = text.replace(/\r\n/g, '\n').split('\n');
+  const lines: string[] = [];
+
+  for (const para of paragraphs) {
+    const trimmed = para.trim();
+    if (!trimmed) {
+      lines.push('');
+      continue;
+    }
+
+    const words = trimmed.split(/\s+/);
+    let currentLine = '';
+
+    for (const word of words) {
+      const testLine = currentLine ? `${currentLine} ${word}` : word;
+      if (ctx.measureText(testLine).width > maxWidth && currentLine) {
+        lines.push(currentLine);
+        currentLine = word;
+      } else {
+        currentLine = testLine;
+      }
+    }
+    if (currentLine) lines.push(currentLine);
+  }
+
+  return lines;
+}
+
 function drawWrappedText(
   ctx: CanvasRenderingContext2D,
   text: string,
@@ -128,32 +172,48 @@ function drawWrappedText(
   font: string,
   color: string
 ): number {
+  const lines = wrapTextLines(ctx, text, maxWidth, font);
   ctx.font = font;
   ctx.fillStyle = color;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
 
-  const words = text.split(/\s+/).filter(Boolean);
-  const lines: string[] = [];
-  let currentLine = '';
-
-  for (const word of words) {
-    const testLine = currentLine ? `${currentLine} ${word}` : word;
-    if (ctx.measureText(testLine).width > maxWidth && currentLine) {
-      lines.push(currentLine);
-      currentLine = word;
-    } else {
-      currentLine = testLine;
-    }
-  }
-  if (currentLine) lines.push(currentLine);
-
   let y = startY;
   for (const line of lines) {
+    if (line === '') {
+      y += Math.round(lineHeight * 0.55);
+      continue;
+    }
     ctx.fillText(line, x, y);
     y += lineHeight;
   }
   return y;
+}
+
+function resolveCertificateTokens(
+  text: string,
+  tokens: {
+    name: string;
+    college: string;
+    organization: string;
+    team: string;
+    event: string;
+    dates: string;
+  }
+): string {
+  if (!text) return '';
+  const orgCombined = tokens.college || tokens.organization || '';
+  return text
+    .replace(/\{name\}|\{participant\}|\[Participant Name\]|\[Name\]/gi, tokens.name)
+    .replace(/\{college\}|\[College\]|\[University\]/gi, tokens.college || orgCombined)
+    .replace(/\{organization\}|\{org\}|\{affiliation\}|\[Organization\]/gi, tokens.organization || orgCombined)
+    .replace(/\{team\}|\[Team Name\]|\[Team\]/gi, tokens.team)
+    .replace(/\{event\}|\[Event Name\]|\[Event\]/gi, tokens.event)
+    .replace(/\{dates\}|\{date\}|\[Workshop Date\]|\[Event Date\]|\[Date\]/gi, tokens.dates);
+}
+
+function normalizeAlnum(value: string): string {
+  return value.toLowerCase().replace(/[^a-z0-9]/g, '');
 }
 
 /**
@@ -265,6 +325,7 @@ export default function CertificateCanvas({
   awardOrientation,
   runnerTheme = 'white',
   issueDate = '22 November 2026',
+  eventDates,
   topicTitle,
   college,
   organization,
@@ -348,6 +409,7 @@ export default function CertificateCanvas({
   }, [certificateId, bgStyle]);
 
   const extraLogosKey = JSON.stringify(template?.extraLogos || []);
+  const bottomLogosKey = JSON.stringify(template?.bottomLogos || []);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -392,12 +454,17 @@ export default function CertificateCanvas({
         : (isDarkBg ? '/assets/logo.png' : '/assets/logo-dark-text.png');
 
       const secondaryLogoSrc = template?.secondaryLogoUrl || null;
-      const extraLogoDefs: CertificateLogoItem[] = (template?.extraLogos || []).filter(
+      const allExtraDefs: CertificateLogoItem[] = (template?.extraLogos || []).filter(
         (item) => Boolean(item?.imageUrl)
       );
+      const extraLogoDefs = allExtraDefs.filter((item) => !item.position?.startsWith('bottom'));
+      const bottomLogoDefs: CertificateLogoItem[] = [
+        ...(template?.bottomLogos || []).filter((item) => Boolean(item?.imageUrl)),
+        ...allExtraDefs.filter((item) => item.position?.startsWith('bottom')),
+      ];
       const aveeranexBottomLogoSrc = isDarkBg ? '/assets/logo.png' : '/assets/logo-dark-text.png';
 
-      const [coreImgs, loadedSigImgs, loadedExtraLogoImgs] = await Promise.all([
+      const [coreImgs, loadedSigImgs, loadedExtraLogoImgs, loadedBottomLogoImgs] = await Promise.all([
         Promise.all([
           bgStyle === 'classic' && !isPortrait && !isHostConsole
             ? loadImage('/assets/certificate-template.png')
@@ -412,6 +479,7 @@ export default function CertificateCanvas({
         ]),
         Promise.all(sigList.map((s) => loadImage(s.imageUrl || '/assets/signature.png'))),
         Promise.all(extraLogoDefs.map((l) => loadImage(l.imageUrl))),
+        Promise.all(bottomLogoDefs.map((l) => loadImage(l.imageUrl))),
       ]);
 
       const [
@@ -428,6 +496,7 @@ export default function CertificateCanvas({
 
       const centerX = certWidth / 2;
       const isMetallicBg = bgStyle === 'gold' || bgStyle === 'silver' || bgStyle === 'bronze';
+      const hasPreprintedBackdrop = Boolean(baseTemplateImg);
 
       // 1. DRAW BACKGROUND
       if (template?.customBgColor) {
@@ -502,7 +571,7 @@ export default function CertificateCanvas({
         ctx.strokeRect(80, 80, certWidth - 160, certHeight - 160);
         ctx.lineWidth = 3;
         ctx.strokeRect(112, 112, certWidth - 224, certHeight - 224);
-      } else if (bgStyle === 'white' || (bgStyle === 'classic' && isPortrait)) {
+      } else if (bgStyle === 'white' || (bgStyle === 'classic' && (isPortrait || isHostConsole))) {
         ctx.fillStyle = '#FFFFFF';
         ctx.fillRect(0, 0, certWidth, certHeight);
 
@@ -539,8 +608,8 @@ export default function CertificateCanvas({
         if (sigList.length === 0) {
           if (isHostConsole) {
             ctx.textAlign = 'center';
-            ctx.fillStyle = isDarkBg ? 'rgba(255, 255, 255, 0.45)' : 'rgba(15, 23, 42, 0.45)';
-            ctx.font = `600 24px ${bodyFont}`;
+            ctx.fillStyle = isDarkBg ? 'rgba(255, 255, 255, 0.48)' : 'rgba(15, 23, 42, 0.45)';
+            ctx.font = `600 28px ${bodyFont}`;
             ctx.fillText('[ + Add Authorized Director & Faculty Signatures in Studio Panel ]', centerX, sigBaseY + 185);
           }
           return;
@@ -568,11 +637,11 @@ export default function CertificateCanvas({
 
           ctx.textAlign = 'center';
           ctx.fillStyle = primaryText;
-          ctx.font = `700 34px ${displayFont}`;
+          ctx.font = `700 36px ${displayFont}`;
           ctx.fillText(sig.name || 'Authorized Signatory', sx, sigBaseY + 230);
 
           ctx.fillStyle = mutedText;
-          ctx.font = `500 27px ${bodyFont}`;
+          ctx.font = `500 28px ${bodyFont}`;
           ctx.fillText(sig.title || 'Event Host', sx, sigBaseY + 278);
 
           // Move Round Stamp slightly inward towards the signature line & designation
@@ -665,6 +734,306 @@ export default function CertificateCanvas({
         });
       };
 
+      const orgDisplay =
+        college && organization && college.toLowerCase().trim() !== organization.toLowerCase().trim()
+          ? `${college} • ${organization}`
+          : college || organization || '';
+      const tokenMap = {
+        name: participantName || 'Recipient Name',
+        college: college || organization || '',
+        organization: organization || college || '',
+        team: teamName || 'Individual',
+        event: presentedOn || '',
+        dates: eventDates || issueDate || '',
+      };
+
+      const resolvedCustomTitle = template?.customTitle
+        ? resolveCertificateTokens(template.customTitle, tokenMap)
+        : '';
+      const resolvedPresentedTo =
+        template?.presentedToLabel !== undefined
+          ? resolveCertificateTokens(template.presentedToLabel, tokenMap).trim()
+          : isHostConsole
+          ? 'This certificate is presented to'
+          : isPortrait
+          ? 'THIS CERTIFICATE IS PROUDLY PRESENTED TO'
+          : 'PROUDLY PRESENTED TO';
+      const resolvedCustomRibbon = template?.customRibbonText
+        ? resolveCertificateTokens(template.customRibbonText, tokenMap)
+        : '';
+      const resolvedCustomBody = template?.customBodyText
+        ? resolveCertificateTokens(template.customBodyText, tokenMap)
+        : '';
+      const resolvedCustomFooter = template?.customFooterText
+        ? resolveCertificateTokens(template.customFooterText, tokenMap)
+        : '';
+
+      const bodyMentionsEvent = Boolean(
+        template?.customBodyText &&
+          (/\{event\}|\[Event Name\]|\[Event\]/i.test(template.customBodyText) ||
+            (normalizeAlnum(presentedOn) &&
+              normalizeAlnum(resolvedCustomBody).includes(normalizeAlnum(presentedOn))))
+      );
+
+      const fitMultiLineFontSize = (
+        text: string,
+        maxW: number,
+        maxSz: number,
+        minSz: number,
+        fontBuilder: (size: number) => string
+      ) => {
+        const rawLines = text
+          .replace(/\r\n/g, '\n')
+          .split('\n')
+          .map((l) => l.trim())
+          .filter(Boolean);
+        if (rawLines.length === 0) return maxSz;
+        let size = maxSz;
+        for (const line of rawLines) {
+          size = Math.min(size, fitFontSize(ctx, line, maxW, maxSz, minSz, fontBuilder));
+        }
+        return size;
+      };
+
+      interface MiddleLineSpec {
+        text: string;
+        font: string;
+        color: string;
+        lineHeight: number;
+        gapBefore: number;
+      }
+
+      const buildMiddleSpecs = (bodySize: number): MiddleLineSpec[] => {
+        const specs: MiddleLineSpec[] = [];
+        const addSpec = (
+          text: string,
+          weight: number,
+          size: number,
+          family: string,
+          color: string,
+          gapBefore: number
+        ) => {
+          if (!text || !text.trim()) return;
+          specs.push({
+            text,
+            font: `${weight} ${size}px ${family}`,
+            color,
+            lineHeight: Math.round(size * 1.38),
+            gapBefore,
+          });
+        };
+
+        if (isMentorJury && !resolvedCustomBody) {
+          addSpec('Thank you for serving as Mentor / Jury for', 600, bodySize, bodyFont, primaryText, 0);
+          addSpec(presentedOn, 800, bodySize + 6, displayFont, primaryText, 24);
+          if (specialization) {
+            addSpec(`Domain Expertise: ${specialization}`, 500, Math.max(34, bodySize - 8), bodyFont, mutedText, 20);
+          }
+          return specs;
+        }
+
+        if (resolvedCustomBody) {
+          addSpec(resolvedCustomBody, 500, bodySize, bodyFont, secondaryText, 0);
+          if (!bodyMentionsEvent) {
+            addSpec(presentedOn, 800, bodySize + 4, displayFont, primaryText, 24);
+          }
+        } else if (category === 'TECHNICAL_COORDINATOR') {
+          addSpec(
+            'for exemplary technical leadership, infrastructure management, and service as',
+            500,
+            bodySize,
+            bodyFont,
+            secondaryText,
+            0
+          );
+          addSpec('TECHNICAL COORDINATOR', 700, bodySize + 4, displayFont, accentText, 18);
+          addSpec(`at ${presentedOn}`, 700, bodySize, displayFont, primaryText, 18);
+        } else if (category === 'EVENT_COORDINATOR') {
+          addSpec(
+            'in sincere appreciation of outstanding organizing leadership and dedication as',
+            500,
+            bodySize,
+            bodyFont,
+            secondaryText,
+            0
+          );
+          addSpec('EVENT COORDINATOR', 700, bodySize + 4, displayFont, accentText, 18);
+          addSpec(`at ${presentedOn}`, 700, bodySize, displayFont, primaryText, 18);
+        } else if (category === 'ADMIN') {
+          addSpec(
+            'in recognition of institutional partnership and excellence in hosting',
+            500,
+            bodySize,
+            bodyFont,
+            secondaryText,
+            0
+          );
+          addSpec('HACKATHON EVENT HOST', 700, bodySize + 4, displayFont, accentText, 18);
+          addSpec(presentedOn, 700, bodySize, displayFont, primaryText, 18);
+        } else {
+          const defaultStatement =
+            awardLevel && awardLevel !== 'PARTICIPATION'
+              ? 'in recognition of outstanding innovation, creativity, and excellence at'
+              : 'in recognition of active participation and innovation at';
+          addSpec(defaultStatement, 500, bodySize, bodyFont, secondaryText, 0);
+          addSpec(presentedOn, 800, bodySize + 6, displayFont, primaryText, 22);
+        }
+
+        if (teamName && category === 'PARTICIPANT' && template?.showTeamLine !== false) {
+          addSpec(`Team: ${teamName}`, 600, Math.max(38, bodySize - 6), bodyFont, accentText, 20);
+        }
+        if (topicTitle && category === 'PARTICIPANT') {
+          addSpec(`Project: "${topicTitle}"`, 500, Math.max(36, bodySize - 8), bodyFont, secondaryText, 14);
+        }
+        return specs;
+      };
+
+      const drawFittedMiddleBlock = (opts: {
+        startY: number;
+        maxW: number;
+        maxBottomY: number;
+        minIssueDateY: number;
+        showIssueDate: boolean;
+      }) => {
+        const candidateSizes = isPortrait ? [50, 46, 42, 38, 34] : [54, 48, 44, 40, 36];
+        let chosenSize = candidateSizes[candidateSizes.length - 1];
+        let chosenSpecs: MiddleLineSpec[] = [];
+
+        for (const sz of candidateSizes) {
+          const specs = buildMiddleSpecs(sz);
+          let h = 0;
+          specs.forEach((spec, idx) => {
+            if (idx > 0) h += spec.gapBefore;
+            const lines = wrapTextLines(ctx, spec.text, opts.maxW, spec.font);
+            for (const line of lines) {
+              h += line === '' ? Math.round(spec.lineHeight * 0.55) : spec.lineHeight;
+            }
+          });
+          if (opts.showIssueDate) h += 52;
+          if (opts.startY + h <= opts.maxBottomY || sz === candidateSizes[candidateSizes.length - 1]) {
+            chosenSize = sz;
+            chosenSpecs = specs;
+            break;
+          }
+        }
+
+        let flowY = opts.startY;
+        chosenSpecs.forEach((spec, idx) => {
+          if (idx > 0) flowY += spec.gapBefore;
+          flowY = drawWrappedText(
+            ctx,
+            spec.text,
+            centerX,
+            flowY,
+            opts.maxW,
+            spec.lineHeight,
+            spec.font,
+            spec.color
+          );
+        });
+
+        if (opts.showIssueDate) {
+          const dateY = Math.min(Math.max(flowY + 34, opts.minIssueDateY), opts.maxBottomY);
+          ctx.textAlign = 'center';
+          ctx.fillStyle = mutedText;
+          ctx.font = `600 ${Math.max(34, chosenSize - 12)}px ${bodyFont}`;
+          ctx.fillText(`Issued on ${issueDate}`, centerX, dateY);
+          flowY = dateY + 46;
+        }
+        return flowY;
+      };
+
+      const drawFooterAttribution = (badgeY: number, brandWidthPadding: number) => {
+        if (!template) return;
+        const badgeLogo = aveeranexBottomImg;
+        const badgeH = 38;
+        const badgeW = badgeLogo ? Math.min(126, (badgeLogo.width / badgeLogo.height) * badgeH) : 38;
+        const brandText = 'Powered by AVEERANEX (OPC) PRIVATE LIMITED';
+        ctx.font = `700 23px ${bodyFont}`;
+        const textW = ctx.measureText(brandText).width;
+        const brandTotalW = badgeW + 14 + textW + brandWidthPadding;
+        const brandX = centerX - brandTotalW / 2;
+
+        if (badgeLogo) {
+          const trimmed = createTrimmedLogo(badgeLogo);
+          ctx.drawImage(trimmed, brandX, badgeY - badgeH / 2, badgeW, badgeH);
+        }
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'middle';
+        ctx.fillStyle = mutedText;
+        ctx.fillText(brandText, brandX + badgeW + 14, badgeY);
+      };
+
+      const validBottomPairs = bottomLogoDefs
+        .map((def, idx) => ({ def, img: loadedBottomLogoImgs[idx] || null }))
+        .filter((pair): pair is { def: CertificateLogoItem; img: HTMLImageElement } => Boolean(pair.img));
+      const hasBottomBand = Boolean(validBottomPairs.length > 0 || template?.showBottomLogoDivider);
+
+      const drawBottomPartnerBand = (lineY: number, rowWidth: number, maxLogoH: number): number => {
+        if (!hasBottomBand) return lineY;
+
+        // Clean horizontal divider line directly beneath the signature row
+        ctx.save();
+        ctx.strokeStyle = mutedText;
+        ctx.globalAlpha = 0.35;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(centerX - rowWidth / 2, lineY);
+        ctx.lineTo(centerX + rowWidth / 2, lineY);
+        ctx.stroke();
+        ctx.restore();
+
+        const resolvedPartnerLabel =
+          template?.bottomLogosLabel !== undefined
+            ? template.bottomLogosLabel.trim()
+            : validBottomPairs.length > 0
+            ? 'COLLABORATORS & PARTNERS'
+            : '';
+
+        let rowY = lineY + 24;
+        if (resolvedPartnerLabel) {
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillStyle = mutedText;
+          ctx.font = `700 22px ${bodyFont}`;
+          ctx.fillText(resolvedPartnerLabel, centerX, lineY + 28);
+          rowY = lineY + 54;
+        }
+
+        if (validBottomPairs.length === 0) {
+          if (isHostConsole) {
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillStyle = isDarkBg ? 'rgba(255, 255, 255, 0.38)' : 'rgba(15, 23, 42, 0.38)';
+            ctx.font = `600 24px ${bodyFont}`;
+            ctx.fillText('[ + Upload Collaborator & Partner Logos in Logos Tab ]', centerX, rowY + maxLogoH * 0.45);
+          }
+          return rowY + Math.round(maxLogoH * 0.72);
+        }
+
+        const count = validBottomPairs.length;
+        const gap = count > 4 ? 34 : 52;
+        const maxSlotW = Math.min(340, (rowWidth - Math.max(0, count - 1) * gap) / count);
+        const totalW = count * maxSlotW + Math.max(0, count - 1) * gap;
+        const startX = centerX - totalW / 2;
+
+        validBottomPairs.forEach(({ def, img }, idx) => {
+          const trimmed = createTrimmedLogo(img);
+          const scaleFactor = def.scale || 1.0;
+          const availW = maxSlotW * scaleFactor;
+          const availH = maxLogoH * scaleFactor;
+          const fit = Math.min(availW / trimmed.width, availH / trimmed.height);
+          const drawW = trimmed.width * fit;
+          const drawH = trimmed.height * fit;
+          const slotCenterX = startX + idx * (maxSlotW + gap) + maxSlotW / 2 + (def.xOffset || 0);
+          const drawX = slotCenterX - drawW / 2;
+          const drawY = rowY + (maxLogoH - drawH) / 2 + (def.yOffset || 0);
+          ctx.drawImage(trimmed, drawX, drawY, drawW, drawH);
+        });
+
+        return rowY + maxLogoH;
+      };
+
       // 2. DRAW CONTENT BASED ON ORIENTATION
       if (isPortrait) {
         // ==================== VERTICAL PORTRAIT LAYOUT (2400 x 3000) ====================
@@ -676,7 +1045,7 @@ export default function CertificateCanvas({
         ctx.textBaseline = 'middle';
 
         const headerTitle =
-          template?.customTitle ||
+          resolvedCustomTitle ||
           (isWinnerOrRunner
             ? 'CERTIFICATE OF APPRECIATION'
             : isMentorJury
@@ -687,12 +1056,11 @@ export default function CertificateCanvas({
             ? 'CERTIFICATE OF LEADERSHIP'
             : 'CERTIFICATE OF PARTICIPATION');
 
-        const headerFontSize = fitFontSize(
-          ctx,
+        const headerFontSize = fitMultiLineFontSize(
           headerTitle,
           1960,
-          94,
-          58,
+          96,
+          56,
           (sz) => `700 ${sz}px ${displayFont}`
         );
         const afterHeaderY = drawWrappedText(
@@ -701,12 +1069,12 @@ export default function CertificateCanvas({
           centerX,
           445 + textOffsetY,
           1960,
-          headerFontSize + 14,
+          Math.round(headerFontSize * 1.18),
           `700 ${headerFontSize}px ${displayFont}`,
           primaryText
         );
 
-        const divY = afterHeaderY + 14;
+        const divY = afterHeaderY + 12;
         ctx.strokeStyle = primaryText;
         ctx.lineWidth = 4;
         ctx.beginPath();
@@ -714,7 +1082,7 @@ export default function CertificateCanvas({
         ctx.lineTo(centerX + 540, divY);
         ctx.stroke();
 
-        let ribbonText = template?.customRibbonText || '';
+        let ribbonText = resolvedCustomRibbon;
         if (!ribbonText) {
           if (isMentorJury) ribbonText = 'HONOURABLE MENTOR & JURY PANEL';
           else if (category === 'TECHNICAL_COORDINATOR') ribbonText = 'TECHNICAL COORDINATOR';
@@ -725,287 +1093,200 @@ export default function CertificateCanvas({
           else if (awardLevel === 'WINNER_3RD') ribbonText = '3RD PRIZE WINNER • 2ND RUNNER-UP';
           else if (awardLevel === 'RUNNER_4TH') ribbonText = '4TH LEVEL RUNNER-UP';
           else if (awardLevel === 'RUNNER_5TH') ribbonText = '5TH LEVEL RUNNER-UP';
-          else ribbonText = 'OFFICIAL PARTICIPANT';
+          else if (!isHostConsole) ribbonText = 'OFFICIAL PARTICIPANT';
         }
 
-        drawWrappedText(
-          ctx,
-          ribbonText,
-          centerX,
-          divY + 84 + textOffsetY,
-          1960,
-          58,
-          `700 50px ${displayFont}`,
-          primaryText
+        let afterRibbonY = divY + 38;
+        if (ribbonText) {
+          const ribbonSize = fitMultiLineFontSize(
+            ribbonText,
+            1920,
+            50,
+            36,
+            (sz) => `700 ${sz}px ${displayFont}`
+          );
+          afterRibbonY = drawWrappedText(
+            ctx,
+            ribbonText,
+            centerX,
+            divY + 72,
+            1920,
+            Math.round(ribbonSize * 1.25),
+            `700 ${ribbonSize}px ${displayFont}`,
+            primaryText
+          );
+        }
+
+        const presentedLabelY = Math.max(afterRibbonY + 34, (ribbonText ? 915 : 835) + textOffsetY);
+        if (resolvedPresentedTo) {
+          ctx.fillStyle = secondaryText;
+          ctx.font = `600 44px ${bodyFont}`;
+          ctx.fillText(resolvedPresentedTo, centerX, presentedLabelY);
+        }
+
+        const nameY = Math.max(
+          resolvedPresentedTo ? presentedLabelY + 135 : presentedLabelY + 60,
+          (ribbonText ? 1085 : 1005) + textOffsetY
         );
-
-        ctx.fillStyle = secondaryText;
-        ctx.font = `600 44px ${bodyFont}`;
-        ctx.fillText('THIS CERTIFICATE IS PROUDLY PRESENTED TO', centerX, 945 + textOffsetY);
-
         const nameDisplay = participantName || 'Recipient Name';
         const nameSize = fitFontSize(
           ctx,
           nameDisplay,
           1960,
-          138,
+          142,
           76,
           (sz) => `800 ${sz}px ${displayFont}`
         );
         ctx.fillStyle = accentText;
         ctx.font = `800 ${nameSize}px ${displayFont}`;
-        ctx.fillText(nameDisplay, centerX, 1125 + textOffsetY);
+        ctx.fillText(nameDisplay, centerX, nameY);
 
+        const recipientOrgLine = isMentorJury
+          ? [designation, orgDisplay].filter(Boolean).join(' • ')
+          : orgDisplay;
+        let afterIdentityY = nameY;
+        if (recipientOrgLine) {
+          const orgSize = fitMultiLineFontSize(
+            recipientOrgLine,
+            1940,
+            54,
+            36,
+            (sz) => `700 ${sz}px ${displayFont}`
+          );
+          afterIdentityY = drawWrappedText(
+            ctx,
+            recipientOrgLine,
+            centerX,
+            nameY + 96,
+            1940,
+            Math.round(orgSize * 1.28),
+            `700 ${orgSize}px ${displayFont}`,
+            primaryText
+          );
+        }
+
+        const nameRuleY = recipientOrgLine ? afterIdentityY + 36 : nameY + 100;
         ctx.strokeStyle = primaryText;
         ctx.lineWidth = 3;
         ctx.beginPath();
-        ctx.moveTo(centerX - 680, 1235 + textOffsetY);
-        ctx.lineTo(centerX + 680, 1235 + textOffsetY);
+        ctx.moveTo(centerX - 680, nameRuleY);
+        ctx.lineTo(centerX + 680, nameRuleY);
         ctx.stroke();
 
-        // Flowing dynamic body section (larger legible typography, balanced gaps)
-        let flowY = 1385 + textOffsetY;
-        if (isMentorJury && !template?.customBodyText) {
-          flowY = drawWrappedText(
-            ctx,
-            'Thank you for serving as Mentor / Jury for',
-            centerX,
-            flowY,
-            1900,
-            62,
-            `600 48px ${bodyFont}`,
-            primaryText
-          );
-          flowY += 28;
-          flowY = drawWrappedText(
-            ctx,
-            presentedOn,
-            centerX,
-            flowY,
-            1900,
-            70,
-            `800 58px ${displayFont}`,
-            primaryText
-          );
+        const flowEndY = drawFittedMiddleBlock({
+          startY: nameRuleY + 95,
+          maxW: 1920,
+          maxBottomY: hasBottomBand ? 1955 : 2040,
+          minIssueDateY: hasBottomBand ? 1845 : 1920,
+          showIssueDate: true,
+        });
 
-          if (designation || organization) {
-            flowY += 38;
-            flowY = drawWrappedText(
-              ctx,
-              [designation, organization].filter(Boolean).join(' • '),
-              centerX,
-              flowY,
-              1900,
-              58,
-              `600 44px ${bodyFont}`,
-              secondaryText
-            );
-          }
-          if (specialization) {
-            flowY += 22;
-            flowY = drawWrappedText(
-              ctx,
-              `Domain Expertise: ${specialization}`,
-              centerX,
-              flowY,
-              1900,
-              54,
-              `500 40px ${bodyFont}`,
-              mutedText
-            );
-          }
-        } else {
-          const roleStatement =
-            template?.customBodyText ||
-            (isWinnerOrRunner
-              ? 'in recognition of outstanding innovation, creativity, and excellence at'
-              : category === 'TECHNICAL_COORDINATOR'
-              ? 'for exemplary technical coordination and operations at'
-              : category === 'EVENT_COORDINATOR'
-              ? 'for dedicated organizing leadership as Event Coordinator at'
-              : category === 'ADMIN'
-              ? 'for institutional leadership in hosting'
-              : 'in recognition of active participation and innovation at');
+        const portraitSigY = hasBottomBand
+          ? Math.min(Math.max(flowEndY + 28, 2005), 2050)
+          : Math.min(Math.max(flowEndY + 35, 2120), 2170);
+        drawSignatures(portraitSigY);
 
-          flowY = drawWrappedText(
-            ctx,
-            roleStatement,
-            centerX,
-            flowY,
-            1900,
-            62,
-            `600 46px ${bodyFont}`,
-            secondaryText
-          );
-          flowY += 26;
-          flowY = drawWrappedText(
-            ctx,
-            presentedOn,
-            centerX,
-            flowY,
-            1900,
-            68,
-            `800 56px ${displayFont}`,
-            primaryText
-          );
-
-          if (teamName && category === 'PARTICIPANT') {
-            flowY += 32;
-            flowY = drawWrappedText(
-              ctx,
-              `Team: ${teamName}`,
-              centerX,
-              flowY,
-              1900,
-              58,
-              `700 46px ${bodyFont}`,
-              secondaryText
-            );
-          }
-          if (college || organization) {
-            flowY += 20;
-            flowY = drawWrappedText(
-              ctx,
-              college || organization || '',
-              centerX,
-              flowY,
-              1900,
-              56,
-              `600 42px ${bodyFont}`,
-              mutedText
-            );
-          }
-          if (topicTitle && category === 'PARTICIPANT') {
-            flowY += 20;
-            flowY = drawWrappedText(
-              ctx,
-              `Project: "${topicTitle}"`,
-              centerX,
-              flowY,
-              1900,
-              54,
-              `500 40px ${bodyFont}`,
-              secondaryText
-            );
-          }
+        let afterPartnerBandY = portraitSigY + 305;
+        if (hasBottomBand) {
+          afterPartnerBandY = drawBottomPartnerBand(portraitSigY + 314, 1760, 128);
         }
 
-        const dateY = Math.max(flowY + 55, 1960);
-        ctx.textAlign = 'center';
-        ctx.fillStyle = mutedText;
-        ctx.font = `600 38px ${bodyFont}`;
-        ctx.fillText(`Issued on ${issueDate}`, centerX, dateY);
-
-        // Signatures row with Round Stamp placed directly beside primary signature & designation
-        drawSignatures(2150);
-
-        // QR Code neatly at bottom right below signatures row
-        if (qrImg) {
-          const qrX = certWidth - 385;
-          const qrY = 2565;
-          ctx.fillStyle = '#FFFFFF';
-          ctx.fillRect(qrX - 10, qrY - 10, 200, 200);
-          ctx.drawImage(qrImg, qrX, qrY, 180, 180);
-          ctx.textAlign = 'center';
-          ctx.fillStyle = mutedText;
-          ctx.font = `700 20px ${bodyFont}`;
-          ctx.fillText('SCAN TO VERIFY', qrX + 90, qrY + 215);
-        }
-
-        ctx.textAlign = 'left';
-        ctx.fillStyle = mutedText;
-        ctx.font = `600 26px monospace`;
-        ctx.fillText(`Certificate ID: ${certificateId}`, 185, 2650);
-        ctx.fillText(`Verify: aveeranex-hackathon.vercel.app/verify/${certificateId}`, 185, 2700);
-
-        if (template?.customFooterText) {
-          flowY += 15;
+        if (resolvedCustomFooter) {
           drawWrappedText(
             ctx,
-            template.customFooterText,
+            resolvedCustomFooter,
             centerX,
-            flowY,
+            hasBottomBand ? afterPartnerBandY + 34 : portraitSigY + 355,
             1900,
-            46,
+            44,
             `600 32px ${bodyFont}`,
             mutedText
           );
         }
 
-        // Bottom Brand Attribution for Event & Admin Host Certificates
-        if (template) {
-          const badgeLogo = aveeranexBottomImg;
-          const badgeH = 40;
-          const badgeW = badgeLogo ? Math.min(130, (badgeLogo.width / badgeLogo.height) * badgeH) : 40;
-          const brandTotalW = badgeW + 430;
-          const brandX = centerX - brandTotalW / 2;
-          const badgeY = 2860;
-
-          if (badgeLogo) {
-            const trimmed = createTrimmedLogo(badgeLogo);
-            ctx.drawImage(trimmed, brandX, badgeY - badgeH / 2, badgeW, badgeH);
-          }
-          ctx.textAlign = 'left';
-          ctx.textBaseline = 'middle';
+        // QR Code neatly at bottom right below signatures row
+        if (qrImg) {
+          const qrX = certWidth - 385;
+          const qrY = 2580;
+          ctx.fillStyle = '#FFFFFF';
+          ctx.fillRect(qrX - 10, qrY - 10, 200, 200);
+          ctx.drawImage(qrImg, qrX, qrY, 180, 180);
+          ctx.textAlign = 'center';
           ctx.fillStyle = mutedText;
           ctx.font = `700 22px ${bodyFont}`;
-          ctx.fillText('Powered by AVEERANEX (OPC) PRIVATE LIMITED', brandX + badgeW + 14, badgeY);
+          ctx.fillText('SCAN TO VERIFY', qrX + 90, qrY + 218);
         }
+
+        ctx.textAlign = 'left';
+        ctx.fillStyle = mutedText;
+        ctx.font = `600 30px monospace`;
+        ctx.fillText(`Certificate ID: ${certificateId}`, 185, 2660);
+        ctx.font = `600 28px ${bodyFont}`;
+        ctx.fillText(`Verify: aveeranex-hackathon.vercel.app/verify/${certificateId}`, 185, 2714);
+
+        drawFooterAttribution(2860, 0);
       } else {
         // ==================== HORIZONTAL LANDSCAPE LAYOUT (3508 x 2479) ====================
-        if (bgStyle !== 'classic' || hasAnyCustomHeaderLogo) {
-          const textOffsetY = template?.textOffsetY || 0;
+        const textOffsetY = template?.textOffsetY || 0;
 
-          if (bgStyle === 'classic' && hasAnyCustomHeaderLogo) {
+        if (!hasPreprintedBackdrop || hasAnyCustomHeaderLogo) {
+          if (hasPreprintedBackdrop && hasAnyCustomHeaderLogo) {
             ctx.fillStyle = '#FFFFFF';
             ctx.fillRect(centerX - 550, 120, 1100, 230);
           }
 
           drawAllHeaderLogos(240, 135, 1060, 800, 720);
-
-          if (bgStyle !== 'classic') {
-            const customHead =
-              template?.customTitle ||
-              (isWinnerOrRunner
-                ? 'CERTIFICATE OF APPRECIATION'
-                : category === 'TECHNICAL_COORDINATOR'
-                ? 'CERTIFICATE OF TECHNICAL COORDINATION'
-                : category === 'EVENT_COORDINATOR'
-                ? 'CERTIFICATE OF EVENT COORDINATION'
-                : category === 'ADMIN'
-                ? 'CERTIFICATE OF HOSTING LEADERSHIP'
-                : 'CERTIFICATE OF PARTICIPATION');
-
-            const headSize = fitFontSize(
-              ctx,
-              customHead,
-              2700,
-              98,
-              60,
-              (sz) => `800 ${sz}px ${displayFont}`
-            );
-            drawWrappedText(
-              ctx,
-              customHead,
-              centerX,
-              415,
-              2700,
-              headSize + 14,
-              `800 ${headSize}px ${displayFont}`,
-              primaryText
-            );
-
-            ctx.textAlign = 'center';
-            ctx.fillStyle = secondaryText;
-            ctx.font = `600 44px ${bodyFont}`;
-            ctx.fillText('PROUDLY PRESENTED TO', centerX, 625);
-          }
         }
 
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
 
-        let ribbonText = template?.customRibbonText || '';
+        let cursorY = (hasPreprintedBackdrop ? 680 : 445) + textOffsetY;
+
+        if (!hasPreprintedBackdrop) {
+          const customHead =
+            resolvedCustomTitle ||
+            (isWinnerOrRunner
+              ? 'CERTIFICATE OF APPRECIATION'
+              : category === 'TECHNICAL_COORDINATOR'
+              ? 'CERTIFICATE OF TECHNICAL COORDINATION'
+              : category === 'EVENT_COORDINATOR'
+              ? 'CERTIFICATE OF EVENT COORDINATION'
+              : category === 'ADMIN'
+              ? 'CERTIFICATE OF HOSTING LEADERSHIP'
+              : 'CERTIFICATE OF PARTICIPATION');
+
+          const headSize = fitMultiLineFontSize(
+            customHead,
+            2700,
+            102,
+            58,
+            (sz) => `800 ${sz}px ${displayFont}`
+          );
+          cursorY = drawWrappedText(
+            ctx,
+            customHead,
+            centerX,
+            cursorY,
+            2700,
+            Math.round(headSize * 1.18),
+            `800 ${headSize}px ${displayFont}`,
+            primaryText
+          );
+
+          const presentedY = Math.max(cursorY + 12, 560 + textOffsetY);
+          if (resolvedPresentedTo) {
+            ctx.textAlign = 'center';
+            ctx.fillStyle = secondaryText;
+            ctx.font = `600 44px ${bodyFont}`;
+            ctx.fillText(resolvedPresentedTo, centerX, presentedY);
+            cursorY = presentedY + 58;
+          } else {
+            cursorY = presentedY + 16;
+          }
+        }
+
+        let ribbonText = resolvedCustomRibbon;
         if (!ribbonText) {
           if (category === 'TECHNICAL_COORDINATOR') {
             ribbonText = 'HONOUR OF EXCELLENCE • TECHNICAL COORDINATOR';
@@ -1023,10 +1304,29 @@ export default function CertificateCanvas({
         }
 
         if (ribbonText) {
-          const bannerWidth = 1820;
-          const bannerHeight = 94;
+          const maxBannerTextW = 2480;
+          let ribbonSize = fitMultiLineFontSize(
+            ribbonText,
+            maxBannerTextW,
+            48,
+            34,
+            (sz) => `700 ${sz}px ${displayFont}`
+          );
+          let ribbonLines = wrapTextLines(ctx, ribbonText, maxBannerTextW, `700 ${ribbonSize}px ${displayFont}`);
+          if (ribbonLines.length > 2 && ribbonSize > 36) {
+            ribbonSize = 38;
+            ribbonLines = wrapTextLines(ctx, ribbonText, maxBannerTextW, `700 ${ribbonSize}px ${displayFont}`);
+          }
+          ctx.font = `700 ${ribbonSize}px ${displayFont}`;
+          const maxLineW = Math.max(
+            ...ribbonLines.map((l) => (l ? ctx.measureText(l).width : 0)),
+            600
+          );
+          const ribbonLineH = Math.round(ribbonSize * 1.28);
+          const bannerWidth = Math.min(2660, Math.max(1220, Math.ceil(maxLineW + 150)));
+          const bannerHeight = Math.max(88, ribbonLines.length * ribbonLineH + 30);
           const bannerX = centerX - bannerWidth / 2;
-          const bannerY = bgStyle === 'classic' ? 725 : 715;
+          const bannerY = hasPreprintedBackdrop ? 725 + textOffsetY : Math.max(cursorY + 6, 632 + textOffsetY);
 
           ctx.fillStyle = isMetallicBg ? 'rgba(0,0,0,0.08)' : themeColor + '18';
           ctx.fillRect(bannerX, bannerY, bannerWidth, bannerHeight);
@@ -1034,296 +1334,122 @@ export default function CertificateCanvas({
           ctx.lineWidth = 3;
           ctx.strokeRect(bannerX, bannerY, bannerWidth, bannerHeight);
 
+          const textStartY = bannerY + bannerHeight / 2 - ((ribbonLines.length - 1) * ribbonLineH) / 2;
           ctx.fillStyle = accentText;
-          ctx.font = `700 50px ${displayFont}`;
-          ctx.fillText(ribbonText, centerX, bannerY + 47);
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ribbonLines.forEach((line, idx) => {
+            if (line) {
+              ctx.fillText(line, centerX, textStartY + idx * ribbonLineH);
+            }
+          });
+          cursorY = bannerY + bannerHeight + 76;
         }
 
-        // Recipient Name (auto-fitted, larger bold display)
-        const nameY = bgStyle === 'classic' ? 1125 : 975;
+        // Recipient Name (auto-fitted, crisp focal display) + Organization / University Name immediately below
+        const nameY = hasPreprintedBackdrop
+          ? 1125 + textOffsetY
+          : Math.max(cursorY + 26, (ribbonText ? 865 : 735) + textOffsetY);
         const nameDisplay = participantName || 'Recipient Name';
         const nameSize = fitFontSize(
           ctx,
           nameDisplay,
-          2600,
-          134,
-          74,
+          2640,
+          144,
+          78,
           (sz) => `800 ${sz}px ${displayFont}`
         );
         ctx.fillStyle = accentText;
         ctx.font = `800 ${nameSize}px ${displayFont}`;
         ctx.fillText(nameDisplay, centerX, nameY);
 
-        // Dynamic wrapped details (zero overlap, tighter balanced gaps)
-        let flowY = bgStyle === 'classic' ? 1265 : 1140;
-        const maxBodyW = 2480;
-
-        if (template?.customBodyText) {
-          flowY = drawWrappedText(
-            ctx,
-            template.customBodyText,
-            centerX,
-            flowY,
-            maxBodyW,
+        const recipientOrgLine = isMentorJury
+          ? [designation, orgDisplay].filter(Boolean).join(' • ')
+          : orgDisplay;
+        let afterIdentityY = nameY;
+        if (recipientOrgLine) {
+          const orgSize = fitMultiLineFontSize(
+            recipientOrgLine,
+            2540,
             56,
-            `500 40px ${bodyFont}`,
-            secondaryText
+            38,
+            (sz) => `700 ${sz}px ${displayFont}`
           );
-          flowY += 16;
-          flowY = drawWrappedText(
+          afterIdentityY = drawWrappedText(
             ctx,
-            presentedOn,
+            recipientOrgLine,
             centerX,
-            flowY,
-            maxBodyW,
-            58,
-            `700 44px ${displayFont}`,
+            nameY + 96,
+            2540,
+            Math.round(orgSize * 1.28),
+            `700 ${orgSize}px ${displayFont}`,
             primaryText
           );
+        }
 
-          if (teamName || college || organization) {
-            flowY += 14;
+        const bodyStartY = hasPreprintedBackdrop
+          ? (recipientOrgLine ? afterIdentityY + 56 : nameY + 135)
+          : recipientOrgLine
+          ? afterIdentityY + 54
+          : nameY + 115;
+        const maxBodyBottomY = hasPreprintedBackdrop
+          ? 1680
+          : hasBottomBand
+          ? 1455
+          : 1585;
+
+        const bodyEndY = drawFittedMiddleBlock({
+          startY: bodyStartY,
+          maxW: 2540,
+          maxBottomY: maxBodyBottomY,
+          minIssueDateY: 0,
+          showIssueDate: true,
+        });
+
+        // Draw background-removed signature(s) + Round Stamp + Collaborator Logos + Footer Note + Verify QR
+        if (!hasPreprintedBackdrop) {
+          const sigBaseY = hasBottomBand
+            ? Math.min(Math.max(bodyEndY + 24, 1480), 1535)
+            : Math.min(Math.max(bodyEndY + 32, 1610), 1665);
+          drawSignatures(sigBaseY);
+
+          let afterPartnerBandY = sigBaseY + 305;
+          if (hasBottomBand) {
+            afterPartnerBandY = drawBottomPartnerBand(sigBaseY + 318, 2140, 140);
+          }
+
+          if (resolvedCustomFooter) {
             drawWrappedText(
               ctx,
-              [teamName ? `Team: ${teamName}` : '', college || organization].filter(Boolean).join(' • '),
+              resolvedCustomFooter,
               centerX,
-              flowY,
-              maxBodyW,
-              50,
-              `600 36px ${bodyFont}`,
+              hasBottomBand ? afterPartnerBandY + 32 : sigBaseY + 345,
+              2140,
+              44,
+              `600 32px ${bodyFont}`,
               mutedText
             );
           }
-        } else if (category === 'TECHNICAL_COORDINATOR') {
-          flowY = drawWrappedText(
-            ctx,
-            'for exemplary technical leadership, infrastructure management, and service as',
-            centerX,
-            flowY,
-            maxBodyW,
-            54,
-            `500 40px ${bodyFont}`,
-            secondaryText
-          );
-          flowY += 12;
-          flowY = drawWrappedText(
-            ctx,
-            'TECHNICAL COORDINATOR',
-            centerX,
-            flowY,
-            maxBodyW,
-            58,
-            `700 46px ${displayFont}`,
-            accentText
-          );
-          flowY += 12;
-          flowY = drawWrappedText(
-            ctx,
-            `at ${presentedOn}`,
-            centerX,
-            flowY,
-            maxBodyW,
-            54,
-            `600 38px ${bodyFont}`,
-            primaryText
-          );
-          if (college) {
-            flowY += 10;
-            drawWrappedText(ctx, college, centerX, flowY, maxBodyW, 48, `500 34px ${bodyFont}`, mutedText);
-          }
-        } else if (category === 'EVENT_COORDINATOR') {
-          flowY = drawWrappedText(
-            ctx,
-            'in sincere appreciation of outstanding organizing leadership and dedication as',
-            centerX,
-            flowY,
-            maxBodyW,
-            54,
-            `500 40px ${bodyFont}`,
-            secondaryText
-          );
-          flowY += 12;
-          flowY = drawWrappedText(
-            ctx,
-            'EVENT COORDINATOR',
-            centerX,
-            flowY,
-            maxBodyW,
-            58,
-            `700 46px ${displayFont}`,
-            accentText
-          );
-          flowY += 12;
-          flowY = drawWrappedText(
-            ctx,
-            `at ${presentedOn}`,
-            centerX,
-            flowY,
-            maxBodyW,
-            54,
-            `600 38px ${bodyFont}`,
-            primaryText
-          );
-          if (college) {
-            flowY += 10;
-            drawWrappedText(ctx, college, centerX, flowY, maxBodyW, 48, `500 34px ${bodyFont}`, mutedText);
-          }
-        } else if (category === 'ADMIN') {
-          flowY = drawWrappedText(
-            ctx,
-            'in recognition of institutional partnership and excellence in hosting',
-            centerX,
-            flowY,
-            maxBodyW,
-            54,
-            `500 40px ${bodyFont}`,
-            secondaryText
-          );
-          flowY += 12;
-          flowY = drawWrappedText(
-            ctx,
-            'HACKATHON EVENT HOST',
-            centerX,
-            flowY,
-            maxBodyW,
-            58,
-            `700 46px ${displayFont}`,
-            accentText
-          );
-          flowY += 12;
-          flowY = drawWrappedText(
-            ctx,
-            presentedOn,
-            centerX,
-            flowY,
-            maxBodyW,
-            54,
-            `600 38px ${bodyFont}`,
-            primaryText
-          );
-          if (organization) {
-            flowY += 10;
-            drawWrappedText(ctx, organization, centerX, flowY, maxBodyW, 48, `500 34px ${bodyFont}`, mutedText);
-          }
-        } else {
-          if (awardLevel && awardLevel !== 'PARTICIPATION') {
-            flowY = drawWrappedText(
-              ctx,
-              'in recognition of outstanding innovation, creativity, and excellence at',
-              centerX,
-              flowY,
-              maxBodyW,
-              60,
-              `600 45px ${bodyFont}`,
-              secondaryText
-            );
-            flowY += 18;
-            flowY = drawWrappedText(
-              ctx,
-              presentedOn,
-              centerX,
-              flowY,
-              maxBodyW,
-              66,
-              `800 52px ${displayFont}`,
-              primaryText
-            );
-            flowY += 18;
-            flowY = drawWrappedText(
-              ctx,
-              `Team: ${teamName || 'Innovators'}${college ? ` • ${college}` : ''}`,
-              centerX,
-              flowY,
-              maxBodyW,
-              58,
-              `600 42px ${bodyFont}`,
-              primaryText
-            );
-            if (topicTitle) {
-              flowY += 14;
-              flowY = drawWrappedText(
-                ctx,
-                `Project: "${topicTitle}"`,
-                centerX,
-                flowY,
-                maxBodyW,
-                54,
-                `500 38px ${bodyFont}`,
-                secondaryText
-              );
-            }
-            flowY += 20;
-            ctx.textAlign = 'center';
-            ctx.fillStyle = mutedText;
-            ctx.font = `600 34px ${bodyFont}`;
-            ctx.fillText(`Issued on ${issueDate}`, centerX, Math.min(flowY, 1660));
-          } else {
-            flowY = drawWrappedText(
-              ctx,
-              `Team: ${teamName || 'Innovators'}`,
-              centerX,
-              flowY + 25,
-              maxBodyW,
-              58,
-              `700 46px ${displayFont}`,
-              accentText
-            );
-            if (college) {
-              flowY += 14;
-              drawWrappedText(
-                ctx,
-                college,
-                centerX,
-                flowY,
-                maxBodyW,
-                52,
-                `500 38px ${bodyFont}`,
-                secondaryText
-              );
-            }
-          }
-        }
-
-        // Draw background-removed signature(s) + Round Stamp beside primary signature & designation!
-        if (bgStyle !== 'classic') {
-          drawSignatures(1545);
 
           ctx.textAlign = 'left';
           ctx.fillStyle = mutedText;
-          ctx.font = `600 24px monospace`;
-          ctx.fillText(`Certificate ID: ${certificateId}`, 220, 1915);
-          ctx.fillText(`Verification: aveeranex-hackathon.vercel.app/verify/${certificateId}`, 220, 1955);
+          ctx.font = `600 30px monospace`;
+          ctx.fillText(`Certificate ID: ${certificateId}`, 200, 2140);
+          ctx.font = `600 28px ${bodyFont}`;
+          ctx.fillText(`Verification: aveeranex-hackathon.vercel.app/verify/${certificateId}`, 200, 2190);
 
-          // Bottom Brand Attribution for Event & Admin Host Certificates
-          if (template) {
-            const badgeLogo = aveeranexBottomImg;
-            const badgeH = 36;
-            const badgeW = badgeLogo ? Math.min(120, (badgeLogo.width / badgeLogo.height) * badgeH) : 36;
-            const brandTotalW = badgeW + 410;
-            const brandX = centerX - brandTotalW / 2;
-            const badgeY = 2040;
-
-            if (badgeLogo) {
-              const trimmed = createTrimmedLogo(badgeLogo);
-              ctx.drawImage(trimmed, brandX, badgeY - badgeH / 2, badgeW, badgeH);
-            }
-            ctx.textAlign = 'left';
-            ctx.textBaseline = 'middle';
-            ctx.fillStyle = mutedText;
-            ctx.font = `700 22px ${bodyFont}`;
-            ctx.fillText('Powered by AVEERANEX (OPC) PRIVATE LIMITED', brandX + badgeW + 12, badgeY);
-          }
+          drawFooterAttribution(2285, 0);
 
           if (qrImg) {
             const qrX = certWidth - 375;
-            const qrY = 1715;
+            const qrY = 2000;
             ctx.fillStyle = '#FFFFFF';
-            ctx.fillRect(qrX - 10, qrY - 10, 185, 185);
-            ctx.drawImage(qrImg, qrX, qrY, 165, 165);
+            ctx.fillRect(qrX - 10, qrY - 10, 195, 195);
+            ctx.drawImage(qrImg, qrX, qrY, 175, 175);
             ctx.textAlign = 'center';
             ctx.fillStyle = mutedText;
-            ctx.font = `700 18px ${bodyFont}`;
-            ctx.fillText('SCAN TO VERIFY', qrX + 82, qrY + 195);
+            ctx.font = `700 20px ${bodyFont}`;
+            ctx.fillText('SCAN TO VERIFY', qrX + 87, qrY + 206);
           }
         } else {
           if (template?.signatures && template.signatures.length > 0) {
@@ -1332,30 +1458,27 @@ export default function CertificateCanvas({
             drawSignatures(1780);
           }
 
+          if (resolvedCustomFooter) {
+            drawWrappedText(
+              ctx,
+              resolvedCustomFooter,
+              centerX,
+              2135,
+              1900,
+              44,
+              `600 32px ${bodyFont}`,
+              mutedText
+            );
+          }
+
           ctx.textAlign = 'left';
           ctx.fillStyle = mutedText;
-          ctx.font = `600 24px monospace`;
+          ctx.font = `600 28px monospace`;
           ctx.fillText(`Certificate ID: ${certificateId}`, 360, 2195);
-          ctx.fillText(`Verification: aveeranex-hackathon.vercel.app/verify/${certificateId}`, 360, 2235);
+          ctx.font = `600 26px ${bodyFont}`;
+          ctx.fillText(`Verification: aveeranex-hackathon.vercel.app/verify/${certificateId}`, 360, 2238);
 
-          if (template) {
-            const badgeLogo = aveeranexBottomImg;
-            const badgeH = 36;
-            const badgeW = badgeLogo ? Math.min(120, (badgeLogo.width / badgeLogo.height) * badgeH) : 36;
-            const brandTotalW = badgeW + 410;
-            const brandX = centerX - brandTotalW / 2;
-            const badgeY = 2340;
-
-            if (badgeLogo) {
-              const trimmed = createTrimmedLogo(badgeLogo);
-              ctx.drawImage(trimmed, brandX, badgeY - badgeH / 2, badgeW, badgeH);
-            }
-            ctx.textAlign = 'left';
-            ctx.textBaseline = 'middle';
-            ctx.fillStyle = mutedText;
-            ctx.font = `700 22px ${bodyFont}`;
-            ctx.fillText('Powered by AVEERANEX (OPC) PRIVATE LIMITED', brandX + badgeW + 12, badgeY);
-          }
+          drawFooterAttribution(2340, 0);
 
           if (qrImg) {
             ctx.fillStyle = '#FFFFFF';
@@ -1380,6 +1503,7 @@ export default function CertificateCanvas({
     category,
     awardLevel,
     issueDate,
+    eventDates,
     qrDataUrl,
     presentedOn,
     organization,
@@ -1392,6 +1516,8 @@ export default function CertificateCanvas({
     bgStyle,
     fontStyle,
     template?.customTitle,
+    template?.presentedToLabel,
+    template?.showTeamLine,
     template?.hostSignatory,
     template?.accentColor,
     template?.customLogoUrl,
@@ -1411,6 +1537,9 @@ export default function CertificateCanvas({
     template?.secondaryLogoYOffset,
     template?.secondaryLogoScale,
     extraLogosKey,
+    bottomLogosKey,
+    template?.bottomLogosLabel,
+    template?.showBottomLogoDivider,
     template?.customFooterText,
     template?.textOffsetY,
     template?.isCleanDraft,

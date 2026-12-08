@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   Palette,
   Users,
@@ -149,6 +149,12 @@ export default function EventSubplatformWorkspace({
   const [customTitle, setCustomTitle] = useState(
     hostUser.certCustomTitle || savedConfig.customTitle || 'CERTIFICATE OF ACHIEVEMENT'
   );
+  const [presentedToLabel, setPresentedToLabel] = useState<string>(
+    savedConfig.presentedToLabel ?? 'This certificate is presented to'
+  );
+  const [showTeamLine, setShowTeamLine] = useState<boolean>(
+    savedConfig.showTeamLine ?? true
+  );
   const [hostSignatory, setHostSignatory] = useState(
     hostUser.certHostSignatory || savedConfig.hostSignatory || ''
   );
@@ -169,8 +175,8 @@ export default function EventSubplatformWorkspace({
   const [customLogoUrl, setCustomLogoUrl] = useState<string>(
     hostUser.certCustomLogoUrl || savedConfig.customLogoUrl || ''
   );
-  const [logoPosition, setLogoPosition] = useState<'top-left' | 'top-center' | 'top-right' | 'left' | 'center' | 'right'>(
-    (hostUser.certLogoPosition as any) || savedConfig.logoPosition || 'top-center'
+  const [logoPosition, setLogoPosition] = useState<CertificateLogoPlacement>(
+    (hostUser.certLogoPosition as CertificateLogoPlacement) || savedConfig.logoPosition || 'top-center'
   );
   const [logoXOffset, setLogoXOffset] = useState<number>(
     savedConfig.logoXOffset || 0
@@ -199,10 +205,20 @@ export default function EventSubplatformWorkspace({
     savedConfig.secondaryLogoScale || 1.0
   );
 
-  // Additional Logos State (Up to 6 extra partner/sponsor/department logos)
+  // Additional Header & Bottom Partner Logos State
   const MAX_EXTRA_LOGOS = 6;
+  const MAX_BOTTOM_LOGOS = 8;
   const [extraLogos, setExtraLogos] = useState<CertificateLogoItem[]>(() =>
     Array.isArray(savedConfig.extraLogos) ? savedConfig.extraLogos : []
+  );
+  const [bottomLogos, setBottomLogos] = useState<CertificateLogoItem[]>(() =>
+    Array.isArray(savedConfig.bottomLogos) ? savedConfig.bottomLogos : []
+  );
+  const [bottomLogosLabel, setBottomLogosLabel] = useState<string>(
+    savedConfig.bottomLogosLabel ?? 'COLLABORATORS & PARTNERS'
+  );
+  const [showBottomLogoDivider, setShowBottomLogoDivider] = useState<boolean>(
+    Boolean(savedConfig.showBottomLogoDivider)
   );
 
   // Clean Draft Signatures: Default to empty array! No pre-set director names!
@@ -214,7 +230,9 @@ export default function EventSubplatformWorkspace({
   });
   const [savingTemplate, setSavingTemplate] = useState(false);
   const [studioSubTab, setStudioSubTab] = useState<'THEME' | 'LOGOS' | 'SIGNATURES' | 'TEXTS'>('THEME');
-  const [previewAward, setPreviewAward] = useState<AwardLevel>('WINNER_1ST');
+  const [previewAward, setPreviewAward] = useState<AwardLevel>('PARTICIPATION');
+  const [previewRecipientId, setPreviewRecipientId] = useState<string>('__AUTO__');
+  const bodyTextareaRef = useRef<HTMLTextAreaElement>(null);
 
   // Scoring & Evaluation Modal State
   const [scoringUser, setScoringUser] = useState<PublicParticipantInfo | null>(null);
@@ -400,6 +418,39 @@ export default function EventSubplatformWorkspace({
             }
             if (tc.customNote !== undefined) setTicketCustomNote(tc.customNote || '');
             if (tc.eventType) setEventType(tc.eventType);
+          }
+          if (scopeOverride !== undefined && data.event.certTemplate) {
+            const ct = data.event.certTemplate as CertificateTemplateConfig;
+            setOrientation(ct.orientation || 'landscape');
+            setBgStyle((ct.bgStyle as any) || 'classic');
+            setCustomBgColor(ct.customBgColor || '#FFFFFF');
+            setFontStyle(ct.fontStyle || 'modern');
+            setAccentColor(ct.accentColor || '#067F92');
+            setTitleColor(ct.titleColor || '');
+            setBodyTextColor(ct.bodyTextColor || '');
+            setCustomTitle(ct.customTitle || 'CERTIFICATE OF ACHIEVEMENT');
+            setPresentedToLabel(ct.presentedToLabel ?? 'This certificate is presented to');
+            setShowTeamLine(ct.showTeamLine ?? true);
+            setHostSignatory(ct.hostSignatory || '');
+            setCustomRibbonText(ct.customRibbonText || '');
+            setCustomBodyText(ct.customBodyText || '');
+            setCustomFooterText(ct.customFooterText || '');
+            setTextOffsetY(ct.textOffsetY || 0);
+            setCustomLogoUrl(ct.customLogoUrl || '');
+            setLogoPosition((ct.logoPosition as any) || 'top-center');
+            setLogoXOffset(ct.logoXOffset || 0);
+            setLogoYOffset(ct.logoYOffset || 0);
+            setLogoScale(ct.logoScale || 1.0);
+            setSecondaryLogoUrl(ct.secondaryLogoUrl || '');
+            setSecondaryLogoPosition(ct.secondaryLogoPosition || 'top-right');
+            setSecondaryLogoXOffset(ct.secondaryLogoXOffset || 0);
+            setSecondaryLogoYOffset(ct.secondaryLogoYOffset || 0);
+            setSecondaryLogoScale(ct.secondaryLogoScale || 1.0);
+            setExtraLogos(Array.isArray(ct.extraLogos) ? ct.extraLogos : []);
+            setBottomLogos(Array.isArray(ct.bottomLogos) ? ct.bottomLogos : []);
+            setBottomLogosLabel(ct.bottomLogosLabel ?? 'COLLABORATORS & PARTNERS');
+            setShowBottomLogoDivider(Boolean(ct.showBottomLogoDivider));
+            setSignatures(Array.isArray(ct.signatures) ? ct.signatures : []);
           }
         }
       }
@@ -1045,6 +1096,25 @@ export default function EventSubplatformWorkspace({
     ]);
   };
 
+  const handleAddDirectorSignatoryPreset = () => {
+    if (signatures.length >= 3) {
+      setStatusMsg('Maximum 3 signatories reached.');
+      return;
+    }
+    const nextPos: 'left' | 'center' | 'right' =
+      signatures.length === 0 ? 'left' : signatures.length === 1 ? 'right' : 'center';
+    setSignatures((prev) => [
+      ...prev,
+      {
+        name: 'Dr. Rajesh Kumar K V',
+        title: `Director - ${eventTitle || "Future Tech Summit'26"}`,
+        position: nextPos,
+        imageUrl: '/assets/signature.png',
+      },
+    ]);
+    setStatusMsg('Added Dr. Rajesh Kumar K V signatory preset with official signature.');
+  };
+
   const handleUpdateSignatory = (index: number, updates: Partial<CertificateSignatureItem>) => {
     setSignatures((prev) =>
       prev.map((s, idx) => (idx === index ? { ...s, ...updates } : s))
@@ -1067,65 +1137,115 @@ export default function EventSubplatformWorkspace({
     return presets[index % presets.length];
   };
 
-  const handleAddExtraLogo = () => {
-    if (extraLogos.length >= MAX_EXTRA_LOGOS) {
-      setStatusMsg(`You can add up to ${MAX_EXTRA_LOGOS} additional logos (${MAX_EXTRA_LOGOS + 2} total).`);
+  const handleAddLogoEntry = (target: 'extra' | 'bottom') => {
+    const isBottom = target === 'bottom';
+    const currentList = isBottom ? bottomLogos : extraLogos;
+    const maxCount = isBottom ? MAX_BOTTOM_LOGOS : MAX_EXTRA_LOGOS;
+    if (currentList.length >= maxCount) {
+      setStatusMsg(
+        isBottom
+          ? `You can add up to ${maxCount} collaborator / partner bottom logos.`
+          : `You can add up to ${maxCount} additional header logos (${maxCount + 2} total).`
+      );
       return;
     }
-    const preset = suggestExtraLogoLayout(extraLogos.length);
-    setExtraLogos((prev) => [
-      ...prev,
-      {
-        id: `logo_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-        label: `Partner / Sponsor #${prev.length + 3}`,
-        imageUrl: '',
-        position: preset.position,
-        xOffset: preset.xOffset,
-        yOffset: 0,
-        scale: 0.9,
-      },
-    ]);
+    const preset = isBottom
+      ? { position: 'bottom-center' as CertificateLogoPlacement, xOffset: 0 }
+      : suggestExtraLogoLayout(currentList.length);
+    const nextItem: CertificateLogoItem = {
+      id: `${isBottom ? 'bot' : 'logo'}_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      label: isBottom ? `Collaborator / Partner #${currentList.length + 1}` : `Partner / Sponsor #${currentList.length + 3}`,
+      imageUrl: '',
+      position: preset.position,
+      xOffset: preset.xOffset,
+      yOffset: 0,
+      scale: isBottom ? 1.0 : 0.9,
+    };
+    if (isBottom) {
+      setBottomLogos((prev) => [...prev, nextItem]);
+      setShowBottomLogoDivider(true);
+    } else {
+      setExtraLogos((prev) => [...prev, nextItem]);
+    }
   };
 
-  const handleUploadMultipleExtraLogos = async (fileList: FileList | null) => {
+  const handleUploadMultipleLogoEntries = async (
+    target: 'extra' | 'bottom',
+    fileList: FileList | null
+  ) => {
     if (!fileList || fileList.length === 0) return;
-    const remaining = MAX_EXTRA_LOGOS - extraLogos.length;
+    const isBottom = target === 'bottom';
+    const currentList = isBottom ? bottomLogos : extraLogos;
+    const maxCount = isBottom ? MAX_BOTTOM_LOGOS : MAX_EXTRA_LOGOS;
+    const remaining = maxCount - currentList.length;
     if (remaining <= 0) {
-      setStatusMsg(`Maximum ${MAX_EXTRA_LOGOS} additional logos reached.`);
+      setStatusMsg(`Maximum ${maxCount} ${isBottom ? 'bottom collaborator' : 'additional header'} logos reached.`);
       return;
     }
     const files = Array.from(fileList).slice(0, remaining);
     const compressedUrls = await Promise.all(
-      files.map((f) => compressImageToDataUrl(f, 600))
+      files.map((f) => compressImageToDataUrl(f, isBottom ? 440 : 600))
     );
-    const startIndex = extraLogos.length;
+    const startIndex = currentList.length;
     const nextItems: CertificateLogoItem[] = compressedUrls
       .filter(Boolean)
       .map((imageUrl, idx) => {
-        const preset = suggestExtraLogoLayout(startIndex + idx);
+        const preset = isBottom
+          ? { position: 'bottom-center' as CertificateLogoPlacement, xOffset: 0 }
+          : suggestExtraLogoLayout(startIndex + idx);
         return {
-          id: `logo_${Date.now()}_${idx}_${Math.random().toString(36).slice(2, 6)}`,
-          label: files[idx]?.name?.replace(/\.[^.]+$/, '') || `Partner / Sponsor #${startIndex + idx + 3}`,
+          id: `${isBottom ? 'bot' : 'logo'}_${Date.now()}_${idx}_${Math.random().toString(36).slice(2, 6)}`,
+          label:
+            files[idx]?.name?.replace(/\.[^.]+$/, '') ||
+            (isBottom ? `Collaborator #${startIndex + idx + 1}` : `Partner / Sponsor #${startIndex + idx + 3}`),
           imageUrl,
           position: preset.position,
           xOffset: preset.xOffset,
           yOffset: 0,
-          scale: 0.9,
+          scale: isBottom ? 1.0 : 0.9,
         };
       });
     if (nextItems.length > 0) {
-      setExtraLogos((prev) => [...prev, ...nextItems]);
+      if (isBottom) {
+        setBottomLogos((prev) => [...prev, ...nextItems]);
+        setShowBottomLogoDivider(true);
+      } else {
+        setExtraLogos((prev) => [...prev, ...nextItems]);
+      }
     }
   };
 
-  const handleUpdateExtraLogo = (index: number, updates: Partial<CertificateLogoItem>) => {
-    setExtraLogos((prev) =>
-      prev.map((item, idx) => (idx === index ? { ...item, ...updates } : item))
-    );
+  const updateLogoInState = (
+    setter: React.Dispatch<React.SetStateAction<CertificateLogoItem[]>>,
+    index: number,
+    updates: Partial<CertificateLogoItem>
+  ) => {
+    setter((prev) => prev.map((item, idx) => (idx === index ? { ...item, ...updates } : item)));
   };
 
-  const handleRemoveExtraLogo = (index: number) => {
-    setExtraLogos((prev) => prev.filter((_, idx) => idx !== index));
+  const removeLogoInState = (
+    setter: React.Dispatch<React.SetStateAction<CertificateLogoItem[]>>,
+    index: number
+  ) => {
+    setter((prev) => prev.filter((_, idx) => idx !== index));
+  };
+
+  const insertBodyToken = (token: string) => {
+    const el = bodyTextareaRef.current;
+    if (!el) {
+      setCustomBodyText((prev) => (prev ? `${prev} ${token}` : token));
+      return;
+    }
+    const start = el.selectionStart ?? customBodyText.length;
+    const end = el.selectionEnd ?? customBodyText.length;
+    const updated =
+      customBodyText.slice(0, start) + token + customBodyText.slice(end);
+    setCustomBodyText(updated);
+    requestAnimationFrame(() => {
+      el.focus();
+      const nextPos = start + token.length;
+      el.setSelectionRange(nextPos, nextPos);
+    });
   };
 
   const handleResetToCleanDraft = () => {
@@ -1138,6 +1258,8 @@ export default function EventSubplatformWorkspace({
     setTitleColor('');
     setBodyTextColor('');
     setCustomTitle('CERTIFICATE OF ACHIEVEMENT');
+    setPresentedToLabel('This certificate is presented to');
+    setShowTeamLine(true);
     setHostSignatory('');
     setCustomRibbonText('');
     setCustomBodyText('');
@@ -1154,6 +1276,9 @@ export default function EventSubplatformWorkspace({
     setSecondaryLogoYOffset(0);
     setSecondaryLogoScale(1.0);
     setExtraLogos([]);
+    setBottomLogos([]);
+    setBottomLogosLabel('COLLABORATORS & PARTNERS');
+    setShowBottomLogoDivider(false);
     setSignatures([]);
     setStatusMsg('Template reset to clean empty draft.');
   };
@@ -1164,6 +1289,7 @@ export default function EventSubplatformWorkspace({
     setStatusMsg(null);
     try {
       const persistedExtraLogos = extraLogos.filter((l) => Boolean(l.imageUrl));
+      const persistedBottomLogos = bottomLogos.filter((l) => Boolean(l.imageUrl));
       const extendedPayload = {
         signatures,
         secondaryLogoUrl,
@@ -1172,12 +1298,17 @@ export default function EventSubplatformWorkspace({
         secondaryLogoYOffset,
         secondaryLogoScale,
         extraLogos: persistedExtraLogos,
+        bottomLogos: persistedBottomLogos,
+        bottomLogosLabel,
+        showBottomLogoDivider,
         logoXOffset,
         logoYOffset,
         logoScale,
         titleColor,
         bodyTextColor,
         customBgColor,
+        presentedToLabel,
+        showTeamLine,
         customFooterText,
         textOffsetY,
         isCleanDraft: true,
@@ -1217,6 +1348,8 @@ export default function EventSubplatformWorkspace({
     fontStyle,
     accentColor,
     customTitle,
+    presentedToLabel,
+    showTeamLine,
     hostSignatory,
     customLogoUrl: customLogoUrl || undefined,
     logoPosition,
@@ -1229,6 +1362,9 @@ export default function EventSubplatformWorkspace({
     secondaryLogoYOffset,
     secondaryLogoScale,
     extraLogos: extraLogos.filter((l) => Boolean(l.imageUrl)),
+    bottomLogos: bottomLogos.filter((l) => Boolean(l.imageUrl)),
+    bottomLogosLabel,
+    showBottomLogoDivider,
     customRibbonText: customRibbonText || undefined,
     customBodyText: customBodyText || undefined,
     customFooterText: customFooterText || undefined,
@@ -4046,7 +4182,7 @@ export default function EventSubplatformWorkspace({
                               multiple
                               className="hidden"
                               onChange={async (e) => {
-                                await handleUploadMultipleExtraLogos(e.target.files);
+                                await handleUploadMultipleLogoEntries('extra', e.target.files);
                                 e.target.value = '';
                               }}
                             />
@@ -4060,7 +4196,7 @@ export default function EventSubplatformWorkspace({
                             </label>
                             <button
                               type="button"
-                              onClick={handleAddExtraLogo}
+                              onClick={() => handleAddLogoEntry('extra')}
                               className="px-2.5 py-1 rounded-lg bg-purple-600 hover:bg-purple-500 text-white text-[11px] font-bold inline-flex items-center gap-1 shadow"
                             >
                               <Plus className="w-3 h-3" />
@@ -4091,7 +4227,7 @@ export default function EventSubplatformWorkspace({
                                     type="text"
                                     value={logoItem.label || ''}
                                     onChange={(e) =>
-                                      handleUpdateExtraLogo(idx, { label: e.target.value })
+                                      updateLogoInState(setExtraLogos, idx, { label: e.target.value })
                                     }
                                     placeholder={`Partner / Sponsor #${idx + 3}`}
                                     className="min-w-0 flex-1 px-2 py-1 rounded bg-slate-950 border border-slate-800 text-white text-[11px] outline-none focus:border-purple-400"
@@ -4099,7 +4235,7 @@ export default function EventSubplatformWorkspace({
                                 </div>
                                 <button
                                   type="button"
-                                  onClick={() => handleRemoveExtraLogo(idx)}
+                                  onClick={() => removeLogoInState(setExtraLogos, idx)}
                                   className="text-slate-500 hover:text-rose-400 p-1 shrink-0"
                                   title="Remove logo"
                                 >
@@ -4118,7 +4254,7 @@ export default function EventSubplatformWorkspace({
                                       const file = e.target.files?.[0];
                                       if (file) {
                                         const url = await compressImageToDataUrl(file, 600);
-                                        handleUpdateExtraLogo(idx, { imageUrl: url });
+                                        updateLogoInState(setExtraLogos, idx, { imageUrl: url });
                                       }
                                     }}
                                   />
@@ -4149,18 +4285,215 @@ export default function EventSubplatformWorkspace({
                                 renderLogoPositionControls({
                                   position: logoItem.position || 'top-center',
                                   onPositionChange: (pos) =>
-                                    handleUpdateExtraLogo(idx, { position: pos }),
+                                    updateLogoInState(setExtraLogos, idx, { position: pos }),
                                   xOffset: logoItem.xOffset || 0,
                                   onXOffsetChange: (val) =>
-                                    handleUpdateExtraLogo(idx, { xOffset: val }),
+                                    updateLogoInState(setExtraLogos, idx, { xOffset: val }),
                                   yOffset: logoItem.yOffset || 0,
                                   onYOffsetChange: (val) =>
-                                    handleUpdateExtraLogo(idx, { yOffset: val }),
+                                    updateLogoInState(setExtraLogos, idx, { yOffset: val }),
                                   scale: logoItem.scale ?? 0.9,
                                   onScaleChange: (val) =>
-                                    handleUpdateExtraLogo(idx, { scale: val }),
+                                    updateLogoInState(setExtraLogos, idx, { scale: val }),
                                   accentClass: 'purple',
                                 })}
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Collaborators / Partners Bottom Logos Strip Below Signature Line */}
+                    <div className="p-3 rounded-xl bg-slate-950 border border-slate-800 space-y-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                          <span className="text-xs font-bold text-slate-200 block">
+                            Bottom Partner Logos (Below Signature Line)
+                          </span>
+                          <span className="text-[10px] text-slate-400">
+                            {bottomLogos.length} / {MAX_BOTTOM_LOGOS} collaborators &amp; partners
+                          </span>
+                        </div>
+                        {bottomLogos.length < MAX_BOTTOM_LOGOS && (
+                          <div className="flex items-center gap-1.5">
+                            <input
+                              type="file"
+                              id="multiBottomLogoInput"
+                              accept="image/*"
+                              multiple
+                              className="hidden"
+                              onChange={async (e) => {
+                                await handleUploadMultipleLogoEntries('bottom', e.target.files);
+                                e.target.value = '';
+                              }}
+                            />
+                            <label
+                              htmlFor="multiBottomLogoInput"
+                              className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-cyan-300 border border-slate-700 text-[11px] font-bold cursor-pointer inline-flex items-center gap-1"
+                              title="Select multiple bottom collaborator logos at once"
+                            >
+                              <Upload className="w-3 h-3" />
+                              <span>Upload Multiple</span>
+                            </label>
+                            <button
+                              type="button"
+                              onClick={() => handleAddLogoEntry('bottom')}
+                              className="px-2.5 py-1 rounded-lg bg-cyan-600 hover:bg-cyan-500 text-white text-[11px] font-bold inline-flex items-center gap-1 shadow"
+                            >
+                              <Plus className="w-3 h-3" />
+                              <span>Add Bottom Logo</span>
+                            </button>
+                          </div>
+                        )}
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 items-center">
+                        <label className="flex items-center gap-2 text-[11px] text-slate-300 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={showBottomLogoDivider || bottomLogos.length > 0}
+                            onChange={(e) => setShowBottomLogoDivider(e.target.checked)}
+                            className="accent-cyan-400 rounded"
+                          />
+                          <span>Draw Divider Line Below Signature</span>
+                        </label>
+                        <input
+                          type="text"
+                          value={bottomLogosLabel}
+                          onChange={(e) => setBottomLogosLabel(e.target.value)}
+                          placeholder="Section title (e.g. COLLABORATORS & PARTNERS)"
+                          className="px-2.5 py-1 rounded-lg bg-slate-900 border border-slate-700 text-white text-[11px] outline-none focus:border-cyan-400"
+                        />
+                      </div>
+
+                      {bottomLogos.length === 0 ? (
+                        <div className="p-3 rounded-lg bg-slate-900/60 border border-dashed border-slate-800 text-center text-[11px] text-slate-400">
+                          Draws a clean horizontal rule right below signatures with a dedicated strip for Collaborators, Technical Sponsors, &amp; Industry Partners.
+                        </div>
+                      ) : (
+                        <div className="space-y-2.5">
+                          {bottomLogos.map((logoItem, idx) => (
+                            <div
+                              key={logoItem.id}
+                              className="p-2.5 rounded-xl bg-slate-900/80 border border-slate-800 space-y-2"
+                            >
+                              <div className="flex items-center justify-between gap-2">
+                                <div className="flex items-center gap-2 min-w-0 flex-1">
+                                  <span className="text-[10px] font-mono font-bold px-1.5 py-0.5 rounded bg-cyan-950 text-cyan-300 border border-cyan-800 shrink-0">
+                                    Bottom #{idx + 1}
+                                  </span>
+                                  <input
+                                    type="text"
+                                    value={logoItem.label || ''}
+                                    onChange={(e) =>
+                                      updateLogoInState(setBottomLogos, idx, { label: e.target.value })
+                                    }
+                                    placeholder={`Collaborator #${idx + 1}`}
+                                    className="min-w-0 flex-1 px-2 py-1 rounded bg-slate-950 border border-slate-800 text-white text-[11px] outline-none focus:border-cyan-400"
+                                  />
+                                </div>
+                                <button
+                                  type="button"
+                                  onClick={() => removeLogoInState(setBottomLogos, idx)}
+                                  className="text-slate-500 hover:text-rose-400 p-1 shrink-0"
+                                  title="Remove bottom logo"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              </div>
+
+                              <div className="flex items-center justify-between gap-2">
+                                <div className="flex items-center gap-2.5">
+                                  <input
+                                    type="file"
+                                    id={`bottomLogoFile_${logoItem.id}`}
+                                    accept="image/*"
+                                    className="hidden"
+                                    onChange={async (e) => {
+                                      const file = e.target.files?.[0];
+                                      if (file) {
+                                        const url = await compressImageToDataUrl(file, 440);
+                                        updateLogoInState(setBottomLogos, idx, { imageUrl: url });
+                                      }
+                                    }}
+                                  />
+                                  <label
+                                    htmlFor={`bottomLogoFile_${logoItem.id}`}
+                                    className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-cyan-300 border border-slate-700 text-[11px] font-semibold cursor-pointer inline-flex items-center gap-1"
+                                  >
+                                    <Upload className="w-3 h-3" />
+                                    <span>{logoItem.imageUrl ? 'Change Image' : 'Upload Image'}</span>
+                                  </label>
+                                  {logoItem.imageUrl && (
+                                    <span className="text-[10px] text-emerald-400 font-mono font-bold">
+                                      ✓ Loaded
+                                    </span>
+                                  )}
+                                </div>
+                                {logoItem.imageUrl && (
+                                  <img
+                                    src={logoItem.imageUrl}
+                                    alt={logoItem.label || `Bottom Logo ${idx + 1}`}
+                                    className="h-7 max-w-[72px] object-contain rounded bg-white/95 px-1 py-0.5 border border-slate-700"
+                                  />
+                                )}
+                              </div>
+
+                              {logoItem.imageUrl && (
+                                <div className="grid grid-cols-3 gap-2 text-[10px] text-slate-400 pt-1 border-t border-slate-800/80">
+                                  <div>
+                                    <div className="flex justify-between mb-0.5">
+                                      <span>Scale</span>
+                                      <span className="text-cyan-300 font-mono">{(logoItem.scale ?? 1.0).toFixed(1)}x</span>
+                                    </div>
+                                    <input
+                                      type="range"
+                                      min="0.5"
+                                      max="1.6"
+                                      step="0.1"
+                                      value={logoItem.scale ?? 1.0}
+                                      onChange={(e) =>
+                                        updateLogoInState(setBottomLogos, idx, { scale: Number(e.target.value) })
+                                      }
+                                      className="w-full accent-cyan-400"
+                                    />
+                                  </div>
+                                  <div>
+                                    <div className="flex justify-between mb-0.5">
+                                      <span>X-Pos</span>
+                                      <span className="text-cyan-300 font-mono">{logoItem.xOffset || 0}</span>
+                                    </div>
+                                    <input
+                                      type="range"
+                                      min="-120"
+                                      max="120"
+                                      step="5"
+                                      value={logoItem.xOffset || 0}
+                                      onChange={(e) =>
+                                        updateLogoInState(setBottomLogos, idx, { xOffset: Number(e.target.value) })
+                                      }
+                                      className="w-full accent-cyan-400"
+                                    />
+                                  </div>
+                                  <div>
+                                    <div className="flex justify-between mb-0.5">
+                                      <span>Y-Pos</span>
+                                      <span className="text-cyan-300 font-mono">{logoItem.yOffset || 0}</span>
+                                    </div>
+                                    <input
+                                      type="range"
+                                      min="-50"
+                                      max="50"
+                                      step="5"
+                                      value={logoItem.yOffset || 0}
+                                      onChange={(e) =>
+                                        updateLogoInState(setBottomLogos, idx, { yOffset: Number(e.target.value) })
+                                      }
+                                      className="w-full accent-cyan-400"
+                                    />
+                                  </div>
+                                </div>
+                              )}
                             </div>
                           ))}
                         </div>
@@ -4172,25 +4505,36 @@ export default function EventSubplatformWorkspace({
                 {/* SUBTAB 3: AUTHORIZED SIGNATURES */}
                 {studioSubTab === 'SIGNATURES' && (
                   <div className="space-y-3 animate-in fade-in duration-150">
-                    <div className="flex items-center justify-between">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
                       <span className="text-xs font-bold text-white">Authorized Signatories</span>
                       {signatures.length < 3 && (
-                        <button
-                          type="button"
-                          onClick={handleAddSignatory}
-                          className="px-2.5 py-1 rounded-lg bg-purple-600 hover:bg-purple-500 text-white text-[11px] font-bold inline-flex items-center gap-1 shadow"
-                        >
-                          <Plus className="w-3 h-3" />
-                          <span>Add Signatory</span>
-                        </button>
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={handleAddDirectorSignatoryPreset}
+                            className="px-2.5 py-1 rounded-lg bg-cyan-600/20 hover:bg-cyan-600/35 text-cyan-300 border border-cyan-500/40 text-[10px] font-bold inline-flex items-center gap-1"
+                            title="Add Dr. Rajesh Kumar K V (Director) with signature"
+                          >
+                            <Sparkles className="w-3 h-3" />
+                            <span>+ Director Preset</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={handleAddSignatory}
+                            className="px-2.5 py-1 rounded-lg bg-purple-600 hover:bg-purple-500 text-white text-[11px] font-bold inline-flex items-center gap-1 shadow"
+                          >
+                            <Plus className="w-3 h-3" />
+                            <span>Add Signatory</span>
+                          </button>
+                        </div>
                       )}
                     </div>
 
                     {signatures.length === 0 ? (
-                      <div className="p-4 rounded-xl bg-slate-950/80 border border-dashed border-slate-800 text-center space-y-1.5">
+                      <div className="p-4 rounded-xl bg-slate-950/80 border border-dashed border-slate-800 text-center space-y-2">
                         <span className="text-xs font-semibold text-slate-400 block">No signatories added yet</span>
                         <p className="text-[11px] text-slate-500">
-                          The certificate draft remains empty without pre-printed names. Click &quot;Add Signatory&quot; above to add authorized Directors, Deans, or Conveners.
+                          Click <strong className="text-cyan-300">+ Director Preset</strong> for Dr. Rajesh Kumar K V or <strong className="text-purple-300">+ Add Signatory</strong> for custom Deans &amp; Conveners.
                         </p>
                       </div>
                     ) : (
@@ -4213,7 +4557,7 @@ export default function EventSubplatformWorkspace({
 
                             <input
                               type="text"
-                              placeholder="Full Name (e.g., Dr. Rajesh Kumar)"
+                              placeholder="Full Name (e.g., Dr. Rajesh Kumar K V)"
                               value={sig.name}
                               onChange={(e) => handleUpdateSignatory(idx, { name: e.target.value })}
                               className="w-full px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-white text-xs outline-none focus:border-purple-400"
@@ -4221,13 +4565,13 @@ export default function EventSubplatformWorkspace({
 
                             <input
                               type="text"
-                              placeholder="Designation / Title (e.g., Director & Dean)"
+                              placeholder="Designation / Title (e.g., Director - Future Tech Summit'26)"
                               value={sig.title}
                               onChange={(e) => handleUpdateSignatory(idx, { title: e.target.value })}
                               className="w-full px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-white text-xs outline-none focus:border-purple-400"
                             />
 
-                            <div className="flex items-center justify-between pt-1">
+                            <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
                               <div className="flex items-center gap-1">
                                 {(['left', 'center', 'right'] as const).map((p) => (
                                   <button
@@ -4245,7 +4589,19 @@ export default function EventSubplatformWorkspace({
                                 ))}
                               </div>
 
-                              <div>
+                              <div className="flex items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    handleUpdateSignatory(idx, {
+                                      imageUrl: '/assets/signature.png',
+                                    })
+                                  }
+                                  className="px-2 py-1 rounded bg-slate-900 hover:bg-slate-800 text-slate-300 border border-slate-700 text-[10px] font-semibold"
+                                  title="Use official Director transparent signature"
+                                >
+                                  Director Sign
+                                </button>
                                 <input
                                   type="file"
                                   id={`sigFile_${idx}`}
@@ -4279,54 +4635,122 @@ export default function EventSubplatformWorkspace({
                 {studioSubTab === 'TEXTS' && (
                   <div className="space-y-3 animate-in fade-in duration-150">
                     <div>
-                      <label className="block text-xs font-semibold text-slate-300 mb-1">
-                        Certificate Main Title
-                      </label>
-                      <input
-                        type="text"
+                      <div className="flex items-center justify-between mb-1">
+                        <label className="text-xs font-semibold text-slate-300">
+                          Certificate Main Title
+                        </label>
+                        <span className="text-[10px] text-slate-500">Enter = new line</span>
+                      </div>
+                      <textarea
+                        rows={2}
                         value={customTitle}
                         onChange={(e) => setCustomTitle(e.target.value)}
-                        placeholder="CERTIFICATE OF ACHIEVEMENT"
-                        className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-white text-xs outline-none focus:border-purple-400"
+                        placeholder="CERTIFICATE OF PARTICIPATION"
+                        className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-white text-xs leading-relaxed outline-none focus:border-purple-400 resize-y"
                       />
                     </div>
 
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                      <div>
+                        <label className="block text-xs font-semibold text-slate-300 mb-1">
+                          &quot;Presented To&quot; Intro Line
+                        </label>
+                        <input
+                          type="text"
+                          value={presentedToLabel}
+                          onChange={(e) => setPresentedToLabel(e.target.value)}
+                          placeholder="This certificate is presented to"
+                          className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-white text-xs outline-none focus:border-purple-400"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-xs font-semibold text-slate-300 mb-1">
+                          Ribbon / Highlight Badge
+                        </label>
+                        <input
+                          type="text"
+                          value={customRibbonText}
+                          onChange={(e) => setCustomRibbonText(e.target.value)}
+                          placeholder="Optional pill text (blank = none)"
+                          className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-white text-xs outline-none focus:border-purple-400"
+                        />
+                      </div>
+                    </div>
+
                     <div>
-                      <label className="block text-xs font-semibold text-slate-300 mb-1">
-                        Ribbon / Subtitle
+                      <div className="flex flex-wrap items-center justify-between gap-1.5 mb-1">
+                        <label className="text-xs font-semibold text-slate-300">
+                          Body Paragraph (Multi-Line Supported)
+                        </label>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setCustomTitle('CERTIFICATE OF PARTICIPATION');
+                            setPresentedToLabel('This certificate is presented to');
+                            setCustomRibbonText('');
+                            setCustomBodyText(
+                              `for participating in ${eventTitle || "Future Tech Summit ’26"}, held at ${
+                                hostUser.college || hostUser.organization || 'Woxsen University'
+                              } on ${eventDates && eventDates !== 'Upcoming' ? eventDates : '8–9 December 2026'}.\n\nAs part of the summit, the participant attended the Tech Talks and the hands-on workshop Agentic AI Using n8n, and participated in the Agentic X 2.0 Hackathon.`
+                            );
+                          }}
+                          className="px-2 py-0.5 rounded bg-cyan-950/70 hover:bg-cyan-900/80 text-cyan-300 border border-cyan-800/80 text-[10px] font-semibold"
+                        >
+                          Load Multi-Line Workshop Layout
+                        </button>
+                      </div>
+                      <textarea
+                        ref={bodyTextareaRef}
+                        rows={5}
+                        value={customBodyText}
+                        onChange={(e) => setCustomBodyText(e.target.value)}
+                        placeholder={`Press Enter for separate lines and paragraphs.\nExample:\nfor participating in {event}, held on {dates}.\n\nAttended Tech Talks and hands-on Agentic AI Using n8n workshop.`}
+                        className="w-full p-2.5 rounded-xl bg-slate-950 border border-slate-700 text-white text-xs leading-relaxed outline-none focus:border-purple-400 resize-y whitespace-pre-wrap"
+                      />
+                      <div className="flex flex-wrap items-center gap-1 mt-1.5">
+                        <span className="text-[10px] text-slate-500 mr-1">Insert Field:</span>
+                        {[
+                          { label: 'Name', token: '{name}' },
+                          { label: 'Org / Univ', token: '{organization}' },
+                          { label: 'Team', token: '{team}' },
+                          { label: 'Event', token: '{event}' },
+                          { label: 'Dates', token: '{dates}' },
+                        ].map((chip) => (
+                          <button
+                            key={chip.token}
+                            type="button"
+                            onClick={() => insertBodyToken(chip.token)}
+                            className="px-1.5 py-0.5 rounded bg-slate-900 hover:bg-slate-800 border border-slate-700 text-[10px] font-mono text-cyan-300"
+                          >
+                            +{chip.token}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div className="flex items-center justify-between gap-2 px-1">
+                      <label className="flex items-center gap-2 text-[11px] text-slate-300 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={showTeamLine}
+                          onChange={(e) => setShowTeamLine(e.target.checked)}
+                          className="accent-purple-400 rounded"
+                        />
+                        <span>Show Team line below body paragraph (if team exists)</span>
                       </label>
-                      <input
-                        type="text"
-                        value={customRibbonText}
-                        onChange={(e) => setCustomRibbonText(e.target.value)}
-                        placeholder="e.g. NATIONAL INNOVATION HACKATHON 2026"
-                        className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-white text-xs outline-none focus:border-purple-400"
-                      />
                     </div>
 
                     <div>
                       <label className="block text-xs font-semibold text-slate-300 mb-1">
-                        Custom Body Paragraph
+                        Accreditation / Affiliation Note (Multi-Line Supported)
                       </label>
                       <textarea
                         rows={2}
-                        value={customBodyText}
-                        onChange={(e) => setCustomBodyText(e.target.value)}
-                        placeholder="Leave blank for automatic achievement description or enter custom paragraph text."
-                        className="w-full p-2.5 rounded-xl bg-slate-950 border border-slate-700 text-white text-xs outline-none focus:border-purple-400"
-                      />
-                    </div>
-
-                    <div>
-                      <label className="block text-xs font-semibold text-slate-300 mb-1">
-                        Accreditation / Affiliation Note
-                      </label>
-                      <input
-                        type="text"
                         value={customFooterText}
                         onChange={(e) => setCustomFooterText(e.target.value)}
-                        placeholder="e.g. Approved by AICTE &bull; Affiliated to University"
-                        className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-white text-xs outline-none focus:border-purple-400"
+                        placeholder="e.g. Approved by AICTE • Affiliated to University"
+                        className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-white text-xs leading-relaxed outline-none focus:border-purple-400 resize-y"
                       />
                     </div>
 
@@ -4341,8 +4765,8 @@ export default function EventSubplatformWorkspace({
                       </div>
                       <input
                         type="range"
-                        min="-60"
-                        max="60"
+                        min="-100"
+                        max="100"
                         step="5"
                         value={textOffsetY}
                         onChange={(e) => setTextOffsetY(Number(e.target.value))}
@@ -4369,53 +4793,121 @@ export default function EventSubplatformWorkspace({
               </div>
 
               {/* Live Preview Canvas (7 cols) */}
-              <div className="lg:col-span-7 p-5 rounded-2xl bg-slate-900/60 border border-slate-800 space-y-4">
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-800 pb-3">
-                  <div>
-                    <span className="text-xs font-mono text-purple-300 uppercase font-bold flex items-center gap-1.5">
-                      <Eye className="w-3.5 h-3.5" />
-                      <span>Live Canvas Preview ({orientation})</span>
-                    </span>
-                    <span className="text-[11px] text-slate-400">
-                      Discreet platform accreditation &quot;Powered by AVEERANEX&quot; at bottom
-                    </span>
-                  </div>
+              {(() => {
+                const realPool = eventUsers.filter((u) => u.role !== 'super_admin');
+                const participantPool = realPool.filter(
+                  (u) => (u.category || 'PARTICIPANT') === 'PARTICIPANT'
+                );
+                const firstReal = participantPool[0] || realPool[0] || null;
+                const activePreviewUser =
+                  previewRecipientId === '__SAMPLE__'
+                    ? null
+                    : previewRecipientId === '__AUTO__'
+                    ? firstReal
+                    : realPool.find((u) => u.id === previewRecipientId) || firstReal;
 
-                  {/* Award Level Switcher */}
-                  <div className="flex items-center gap-1">
-                    {(['WINNER_1ST', 'WINNER_2ND', 'WINNER_3RD', 'RUNNER_4TH', 'PARTICIPATION'] as const).map((lvl) => (
-                      <button
-                        key={lvl}
-                        type="button"
-                        onClick={() => setPreviewAward(lvl)}
-                        className={`px-2 py-0.5 rounded text-[10px] font-bold border ${
-                          previewAward === lvl
-                            ? 'bg-purple-600 border-purple-400 text-white'
-                            : 'bg-slate-950 border-slate-800 text-slate-400'
-                        }`}
-                      >
-                        {lvl === 'WINNER_1ST' ? '1st' : lvl === 'WINNER_2ND' ? '2nd' : lvl === 'WINNER_3RD' ? '3rd' : lvl === 'RUNNER_4TH' ? 'Runner' : 'Part.'}
-                      </button>
-                    ))}
-                  </div>
-                </div>
+                const previewName = activePreviewUser?.name || 'Pooja Sharma';
+                const previewCollege =
+                  activePreviewUser?.college ||
+                  activePreviewUser?.organization ||
+                  (!activePreviewUser ? hostUser.college || hostUser.organization || 'Technology Institute' : '');
+                const previewOrg =
+                  activePreviewUser?.organization || activePreviewUser?.college || '';
+                const previewTeam = activePreviewUser
+                  ? activePreviewUser.teamName || ''
+                  : 'Cyber Shields';
+                const previewTopic = activePreviewUser
+                  ? activePreviewUser.topicTitle || ''
+                  : 'Quantum Cryptography in Edge Networks';
+                const previewCertId = activePreviewUser?.certificateId || 'AVX-PREVIEW-2026';
+                const resolvedDates =
+                  eventDates && eventDates !== 'Upcoming' ? eventDates : '8–9 December 2026';
 
-                <div className="w-full flex justify-center overflow-x-auto py-2">
-                  <CertificateCanvas
-                    participantName="Pooja Sharma"
-                    teamName="Cyber Shields"
-                    certificateId="AVX-PREVIEW-2026"
-                    topicTitle="Quantum Cryptography in Edge Networks"
-                    college={hostUser.college || 'Technology Institute'}
-                    category="PARTICIPANT"
-                    awardLevel={previewAward}
-                    awardOrientation={orientation}
-                    runnerTheme="white"
-                    presentedOn={eventTitle}
-                    template={templateConfig}
-                  />
-                </div>
-              </div>
+                return (
+                  <div className="lg:col-span-7 p-5 rounded-2xl bg-slate-900/60 border border-slate-800 space-y-4">
+                    <div className="flex flex-col gap-2.5 border-b border-slate-800 pb-3">
+                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                        <div>
+                          <span className="text-xs font-mono text-purple-300 uppercase font-bold flex items-center gap-1.5">
+                            <Eye className="w-3.5 h-3.5" />
+                            <span>Live Canvas Preview ({orientation})</span>
+                          </span>
+                          <span className="text-[11px] text-slate-400">
+                            Showing {activePreviewUser ? `live attendee: ${previewName}${previewCollege ? ` • ${previewCollege}` : ''}` : 'sample placeholder recipient'}
+                          </span>
+                        </div>
+
+                        {/* Award Level Switcher */}
+                        <div className="flex items-center gap-1">
+                          {(['WINNER_1ST', 'WINNER_2ND', 'WINNER_3RD', 'RUNNER_4TH', 'PARTICIPATION'] as const).map((lvl) => (
+                            <button
+                              key={lvl}
+                              type="button"
+                              onClick={() => setPreviewAward(lvl)}
+                              className={`px-2 py-0.5 rounded text-[10px] font-bold border ${
+                                previewAward === lvl
+                                  ? 'bg-purple-600 border-purple-400 text-white'
+                                  : 'bg-slate-950 border-slate-800 text-slate-400'
+                              }`}
+                            >
+                              {lvl === 'WINNER_1ST' ? '1st' : lvl === 'WINNER_2ND' ? '2nd' : lvl === 'WINNER_3RD' ? '3rd' : lvl === 'RUNNER_4TH' ? 'Runner' : 'Part.'}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+
+                      {/* Real Attendee Data Fetching Switcher */}
+                      <div className="flex flex-wrap items-center justify-between gap-2 bg-slate-950/70 border border-slate-800/80 rounded-xl px-3 py-2">
+                        <span className="text-[11px] text-slate-400 font-semibold flex items-center gap-1.5">
+                          <Users className="w-3.5 h-3.5 text-cyan-400" />
+                          <span>Preview Attendee (Fetched Live):</span>
+                        </span>
+                        <select
+                          aria-label="Preview Attendee"
+                          value={previewRecipientId}
+                          onChange={(e) => setPreviewRecipientId(e.target.value)}
+                          className="px-2.5 py-1 rounded-lg bg-slate-900 border border-slate-700 text-white text-[11px] font-medium outline-none focus:border-cyan-400 max-w-full sm:max-w-[320px]"
+                        >
+                          <option value="__AUTO__">
+                            {firstReal
+                              ? `Auto: ${firstReal.name}${firstReal.college || firstReal.organization ? ` (${firstReal.college || firstReal.organization})` : ''}`
+                              : 'Auto: Sample Attendee (No registrations yet)'}
+                          </option>
+                          {realPool.map((u) => (
+                            <option key={u.id} value={u.id}>
+                              {u.name}
+                              {u.college || u.organization ? ` — ${u.college || u.organization}` : ''}
+                              {u.category && u.category !== 'PARTICIPANT' ? ` [${u.category}]` : ''}
+                            </option>
+                          ))}
+                          <option value="__SAMPLE__">Sample Placeholder (Pooja Sharma)</option>
+                        </select>
+                      </div>
+                    </div>
+
+                    <div className="w-full flex justify-center overflow-x-auto py-2">
+                      <CertificateCanvas
+                        participantName={previewName}
+                        teamName={previewTeam}
+                        certificateId={previewCertId}
+                        topicTitle={previewTopic}
+                        college={previewCollege}
+                        organization={previewOrg}
+                        designation={activePreviewUser?.designation}
+                        specialization={activePreviewUser?.specialization}
+                        category={activePreviewUser?.category || 'PARTICIPANT'}
+                        awardLevel={previewAward}
+                        awardOrientation={orientation}
+                        runnerTheme="white"
+                        issueDate={resolvedDates}
+                        eventDates={resolvedDates}
+                        presentedOn={eventTitle}
+                        template={templateConfig}
+                      />
+                    </div>
+                  </div>
+                );
+              })()}
             </div>
           </div>
         )}

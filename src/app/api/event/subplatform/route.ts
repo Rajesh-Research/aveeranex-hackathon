@@ -23,6 +23,7 @@ import {
   getHomeShowcaseConfig,
   setEventSocialLinks,
 } from '@/lib/db';
+import { buildHostCertTemplate } from '@/lib/certTemplate';
 import { buildHomeShowcaseCatalog } from '@/lib/homeShowcase';
 import {
   User,
@@ -170,6 +171,7 @@ export async function GET(request: NextRequest) {
         socialLinks: eventScope
           ? resolveEventSocialLinks(eventScope, socialLinksMap, parsedTicketConfig)
           : {},
+        certTemplate: buildHostCertTemplate(hostMetaSource) || null,
         ticketConfig: {
           ...parsedTicketConfig,
           venue: hostMetaSource.ticketVenue || 'Main Auditorium / Online Event Space',

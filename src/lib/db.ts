@@ -40,6 +40,26 @@ export interface HostTicketConfigSummary {
   ticketConfig?: string;
 }
 
+export interface HostCertTemplateSummary {
+  id: string;
+  name: string;
+  role: 'user' | 'admin' | 'super_admin';
+  category: UserCategory;
+  assignedEvent?: string;
+  presentedOn: string;
+  certOrientation?: 'landscape' | 'portrait';
+  certBgStyle?: string;
+  certFontStyle?: string;
+  certAccentColor?: string;
+  certCustomTitle?: string;
+  certHostSignatory?: string;
+  certCustomLogoUrl?: string;
+  certLogoPosition?: string;
+  certCustomRibbonText?: string;
+  certCustomBodyText?: string;
+  certSignatures?: string;
+}
+
 export interface PublicApprovedRecord {
   id: string;
   name: string;
@@ -1019,6 +1039,75 @@ export async function getHostTicketConfigs(): Promise<HostTicketConfigSummary[]>
       assignedEvent: u.assignedEvent,
       presentedOn: u.presentedOn,
       ticketConfig: u.ticketConfig,
+    }));
+}
+
+export async function getHostCertTemplates(): Promise<HostCertTemplateSummary[]> {
+  await initDatabase();
+  const p = getPool();
+  if (p) {
+    try {
+      const res = await p.query(
+        `SELECT id, name, role, category, assigned_event, presented_on,
+                cert_orientation, cert_bg_style, cert_font_style, cert_accent_color,
+                cert_custom_title, cert_host_signatory, cert_custom_logo_url,
+                cert_logo_position, cert_custom_ribbon_text, cert_custom_body_text,
+                cert_signatures
+         FROM users
+         WHERE category IN ('ADMIN', 'EVENT_COORDINATOR')
+           AND (
+             cert_custom_title IS NOT NULL
+             OR cert_custom_logo_url IS NOT NULL
+             OR cert_custom_body_text IS NOT NULL
+             OR cert_signatures IS NOT NULL
+             OR cert_bg_style IS NOT NULL
+             OR cert_orientation IS NOT NULL
+           )`
+      );
+      return res.rows.map((row: any) => ({
+        id: row.id,
+        name: row.name,
+        role: (row.role || 'user') as 'user' | 'admin' | 'super_admin',
+        category: (row.category || 'ADMIN') as UserCategory,
+        assignedEvent: row.assigned_event || undefined,
+        presentedOn: row.presented_on || '',
+        certOrientation: (row.cert_orientation || undefined) as 'landscape' | 'portrait' | undefined,
+        certBgStyle: row.cert_bg_style || undefined,
+        certFontStyle: row.cert_font_style || undefined,
+        certAccentColor: row.cert_accent_color || undefined,
+        certCustomTitle: row.cert_custom_title || undefined,
+        certHostSignatory: row.cert_host_signatory || undefined,
+        certCustomLogoUrl: row.cert_custom_logo_url || undefined,
+        certLogoPosition: row.cert_logo_position || undefined,
+        certCustomRibbonText: row.cert_custom_ribbon_text || undefined,
+        certCustomBodyText: row.cert_custom_body_text || undefined,
+        certSignatures: row.cert_signatures || undefined,
+      }));
+    } catch (err: any) {
+      console.error('Postgres getHostCertTemplates error:', err);
+      return [];
+    }
+  }
+  return memoryUsers
+    .filter((u) => u.category === 'ADMIN' || u.category === 'EVENT_COORDINATOR')
+    .map((u) => ({
+      id: u.id,
+      name: u.name,
+      role: u.role,
+      category: u.category || 'ADMIN',
+      assignedEvent: u.assignedEvent,
+      presentedOn: u.presentedOn,
+      certOrientation: u.certOrientation,
+      certBgStyle: u.certBgStyle,
+      certFontStyle: u.certFontStyle,
+      certAccentColor: u.certAccentColor,
+      certCustomTitle: u.certCustomTitle,
+      certHostSignatory: u.certHostSignatory,
+      certCustomLogoUrl: u.certCustomLogoUrl,
+      certLogoPosition: u.certLogoPosition,
+      certCustomRibbonText: u.certCustomRibbonText,
+      certCustomBodyText: u.certCustomBodyText,
+      certSignatures: u.certSignatures,
     }));
 }
 

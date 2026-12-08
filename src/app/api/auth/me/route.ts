@@ -6,7 +6,10 @@ import {
   getEnrollmentsByUserId,
   getEventSocialLinksMap,
   getHostTicketConfigs,
+  getHostCertTemplates,
 } from '@/lib/db';
+import { buildHostCertTemplate } from '@/lib/certTemplate';
+import type { CertificateTemplateConfig } from '@/components/CertificateCanvas';
 import {
   isEventHostOrCoordinator,
   isSameEvent,
@@ -31,9 +34,23 @@ export async function GET(request: NextRequest) {
 
     let hostTicketConfig: string | null = user.ticketConfig || null;
     const hostTicketConfigsByEvent: Record<string, string> = {};
+    const hostCertTemplatesByEvent: Record<string, CertificateTemplateConfig> = {};
 
     try {
-      const allUsers = await getHostTicketConfigs();
+      const [allUsers, hostCertRows] = await Promise.all([
+        getHostTicketConfigs(),
+        getHostCertTemplates(),
+      ]);
+
+      for (const hc of hostCertRows) {
+        if (!isEventHostOrCoordinator(hc)) continue;
+        const evKey = normalizeEventName(hc.assignedEvent || hc.presentedOn);
+        const parsedTpl = buildHostCertTemplate(hc);
+        if (evKey && parsedTpl && !hostCertTemplatesByEvent[evKey]) {
+          hostCertTemplatesByEvent[evKey] = parsedTpl;
+        }
+      }
+
       for (const u of allUsers) {
         if (!isEventHostOrCoordinator(u) || !u.ticketConfig) continue;
         const evKey = normalizeEventName(u.assignedEvent || u.presentedOn);
@@ -75,6 +92,7 @@ export async function GET(request: NextRequest) {
         enrollments,
         hostTicketConfig,
         hostTicketConfigsByEvent,
+        hostCertTemplatesByEvent,
         certificatesEnabledByEvent,
         eventSocialLinksByEvent,
       },
