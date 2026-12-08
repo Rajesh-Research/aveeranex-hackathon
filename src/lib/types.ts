@@ -373,6 +373,26 @@ export interface CertificateTextBlockStyle {
 
 export type CertificateTextStylesMap = Partial<Record<CertificateTextStyleKey, CertificateTextBlockStyle>>;
 
+export type CertificateSectionKey =
+  | 'headerLogos'
+  | 'title'
+  | 'presentedTo'
+  | 'name'
+  | 'ribbon'
+  | 'organization'
+  | 'body'
+  | 'team'
+  | 'topic'
+  | 'issueDate'
+  | 'signatures'
+  | 'stamp'
+  | 'bottomLogos'
+  | 'footer'
+  | 'verificationMeta'
+  | 'qrCode';
+
+export type CertificateSectionsMap = Partial<Record<CertificateSectionKey, boolean>>;
+
 export const CERTIFICATE_OPTION_TYPES = [
   'Hackathon',
   'Summit',

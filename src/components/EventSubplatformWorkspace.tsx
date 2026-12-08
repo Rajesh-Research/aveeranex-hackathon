@@ -56,10 +56,36 @@ import {
   CertificateTextStyleKey,
   CertificateTextBlockStyle,
   CertificateTextStylesMap,
+  CertificateSectionKey,
+  CertificateSectionsMap,
   CertificateOptionItem,
   CertificateRequestRecord,
   CERTIFICATE_OPTION_TYPES,
 } from '@/lib/types';
+
+const CERTIFICATE_SECTION_DEFS: Array<{
+  key: CertificateSectionKey;
+  label: string;
+  group: 'Header' | 'Recipient' | 'Body' | 'Validation' | 'Footer';
+  description: string;
+}> = [
+  { key: 'headerLogos', label: 'Header Logos Band', group: 'Header', description: 'Top primary, secondary & extra logos' },
+  { key: 'title', label: 'Certificate Main Title', group: 'Header', description: 'e.g. CERTIFICATE OF PARTICIPATION' },
+  { key: 'presentedTo', label: '"Presented To" Intro Line', group: 'Recipient', description: 'Introductory line above recipient name' },
+  { key: 'name', label: 'Recipient Name', group: 'Recipient', description: 'Bold participant or winner full name' },
+  { key: 'ribbon', label: 'Ribbon / Highlight Pill', group: 'Recipient', description: 'Award or track pill badge below name' },
+  { key: 'organization', label: 'Org / University Line', group: 'Recipient', description: 'Organization, university or college name' },
+  { key: 'body', label: 'Body Paragraph', group: 'Body', description: 'Multi-line participation or citation text' },
+  { key: 'team', label: 'Team Name Line', group: 'Body', description: 'Participant team name below body' },
+  { key: 'topic', label: 'Project / Topic Line', group: 'Body', description: 'Project title line when provided' },
+  { key: 'issueDate', label: 'Issued Date Line', group: 'Body', description: '"Issued on ..." date below body paragraph' },
+  { key: 'signatures', label: 'Authorized Signatures', group: 'Validation', description: 'Signatory signatures, names & titles' },
+  { key: 'stamp', label: 'Official Seal / Stamp', group: 'Validation', description: 'Optional uploaded institutional seal' },
+  { key: 'bottomLogos', label: 'Bottom Divider & Partner Logos', group: 'Footer', description: 'Divider line, label & collaborator logos' },
+  { key: 'footer', label: 'Footer / Accreditation Note', group: 'Footer', description: 'Bottom accreditation or affiliation note' },
+  { key: 'verificationMeta', label: 'Certificate ID & Verify URL', group: 'Footer', description: 'Bottom-left Certificate ID & verify link' },
+  { key: 'qrCode', label: 'Verification QR Code', group: 'Footer', description: 'Bottom-right scannable QR code badge' },
+];
 import { resolveOptionCertTemplate } from '@/lib/certTemplate';
 import CertificateCanvas, {
   CertificateLogoItem,
@@ -180,6 +206,9 @@ export default function EventSubplatformWorkspace({
   const [textStyles, setTextStyles] = useState<CertificateTextStylesMap>(
     () => (savedConfig.textStyles && typeof savedConfig.textStyles === 'object' ? savedConfig.textStyles : {})
   );
+  const [sections, setSections] = useState<CertificateSectionsMap>(
+    () => (savedConfig.sections && typeof savedConfig.sections === 'object' ? savedConfig.sections : {})
+  );
   const [activeTextBlock, setActiveTextBlock] = useState<CertificateTextStyleKey>('title');
   const [signatureYOffset, setSignatureYOffset] = useState<number>(
     savedConfig.signatureYOffset || 0
@@ -268,7 +297,7 @@ export default function EventSubplatformWorkspace({
     return []; // Clean empty draft by default!
   });
   const [savingTemplate, setSavingTemplate] = useState(false);
-  const [studioSubTab, setStudioSubTab] = useState<'THEME' | 'LOGOS' | 'SIGNATURES' | 'TEXTS'>('THEME');
+  const [studioSubTab, setStudioSubTab] = useState<'THEME' | 'LOGOS' | 'SIGNATURES' | 'TEXTS' | 'SECTIONS'>('THEME');
   const [previewAward, setPreviewAward] = useState<AwardLevel>('PARTICIPATION');
   const [previewRecipientId, setPreviewRecipientId] = useState<string>('__AUTO__');
   const bodyTextareaRef = useRef<HTMLTextAreaElement>(null);
@@ -496,6 +525,7 @@ export default function EventSubplatformWorkspace({
             setStampYOffset(ct.stampYOffset || 0);
             setStampScale(ct.stampScale || 1.0);
             setTextStyles(ct.textStyles && typeof ct.textStyles === 'object' ? ct.textStyles : {});
+            setSections(ct.sections && typeof ct.sections === 'object' ? ct.sections : {});
             setSignatureYOffset(ct.signatureYOffset || 0);
             setBottomLogosYOffset(ct.bottomLogosYOffset || 0);
             setCertificateOptions(Array.isArray(ct.certificateOptions) ? ct.certificateOptions : []);
@@ -1316,6 +1346,7 @@ export default function EventSubplatformWorkspace({
     setCustomFooterText('');
     setTextOffsetY(0);
     setTextStyles({});
+    setSections({});
     setSignatureYOffset(0);
     setBottomLogosYOffset(0);
     setCustomLogoUrl('');
@@ -1530,6 +1561,7 @@ export default function EventSubplatformWorkspace({
         customFooterText,
         textOffsetY,
         textStyles,
+        sections,
         signatureYOffset,
         bottomLogosYOffset,
         certificateOptions,
@@ -1603,6 +1635,7 @@ export default function EventSubplatformWorkspace({
     customBgColor: customBgColor || undefined,
     textOffsetY,
     textStyles,
+    sections,
     signatureYOffset,
     bottomLogosYOffset,
     certificateOptions,
@@ -1643,8 +1676,28 @@ export default function EventSubplatformWorkspace({
     if (patch.customFooterText !== undefined) setCustomFooterText(patch.customFooterText);
     if (patch.textOffsetY !== undefined) setTextOffsetY(patch.textOffsetY);
     if (patch.textStyles !== undefined) setTextStyles(patch.textStyles);
+    if (patch.sections !== undefined) setSections(patch.sections);
     if (patch.signatureYOffset !== undefined) setSignatureYOffset(patch.signatureYOffset);
     if (patch.bottomLogosYOffset !== undefined) setBottomLogosYOffset(patch.bottomLogosYOffset);
+  };
+
+  const isSectionEnabled = (key: CertificateSectionKey) => {
+    if (key === 'team' && studioDesign.showTeamLine === false) return false;
+    return studioDesign.sections?.[key] !== false;
+  };
+
+  const setSectionEnabled = (key: CertificateSectionKey, enabled: boolean) => {
+    const nextSections: CertificateSectionsMap = { ...(studioDesign.sections || {}) };
+    if (enabled) {
+      delete nextSections[key];
+    } else {
+      nextSections[key] = false;
+    }
+    if (key === 'team') {
+      updateStudioFields({ sections: nextSections, showTeamLine: enabled });
+      return;
+    }
+    updateStudioFields({ sections: nextSections });
   };
 
   const updateActiveTextStyleBlock = (
@@ -4423,52 +4476,75 @@ export default function EventSubplatformWorkspace({
                 </div>
 
                 {/* Sub-tab Navigation */}
-                <div className="grid grid-cols-4 gap-1 p-1 bg-slate-950 rounded-xl border border-slate-800 text-[11px] font-bold">
-                  <button
-                    type="button"
-                    onClick={() => setStudioSubTab('THEME')}
-                    className={`py-1.5 rounded-lg transition-all ${
-                      studioSubTab === 'THEME'
-                        ? 'bg-purple-600 text-white shadow'
-                        : 'text-slate-400 hover:text-white'
-                    }`}
-                  >
-                    Theme
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setStudioSubTab('LOGOS')}
-                    className={`py-1.5 rounded-lg transition-all ${
-                      studioSubTab === 'LOGOS'
-                        ? 'bg-purple-600 text-white shadow'
-                        : 'text-slate-400 hover:text-white'
-                    }`}
-                  >
-                    Logos
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setStudioSubTab('SIGNATURES')}
-                    className={`py-1.5 rounded-lg transition-all ${
-                      studioSubTab === 'SIGNATURES'
-                        ? 'bg-purple-600 text-white shadow'
-                        : 'text-slate-400 hover:text-white'
-                    }`}
-                  >
-                    Signatures
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setStudioSubTab('TEXTS')}
-                    className={`py-1.5 rounded-lg transition-all ${
-                      studioSubTab === 'TEXTS'
-                        ? 'bg-purple-600 text-white shadow'
-                        : 'text-slate-400 hover:text-white'
-                    }`}
-                  >
-                    Texts
-                  </button>
-                </div>
+                {(() => {
+                  const hiddenSectionCount = CERTIFICATE_SECTION_DEFS.filter(
+                    (s) => !isSectionEnabled(s.key)
+                  ).length;
+                  return (
+                    <div className="grid grid-cols-5 gap-1 p-1 bg-slate-950 rounded-xl border border-slate-800 text-[11px] font-bold">
+                      <button
+                        type="button"
+                        onClick={() => setStudioSubTab('THEME')}
+                        className={`py-1.5 rounded-lg transition-all ${
+                          studioSubTab === 'THEME'
+                            ? 'bg-purple-600 text-white shadow'
+                            : 'text-slate-400 hover:text-white'
+                        }`}
+                      >
+                        Theme
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setStudioSubTab('LOGOS')}
+                        className={`py-1.5 rounded-lg transition-all ${
+                          studioSubTab === 'LOGOS'
+                            ? 'bg-purple-600 text-white shadow'
+                            : 'text-slate-400 hover:text-white'
+                        }`}
+                      >
+                        Logos
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setStudioSubTab('SIGNATURES')}
+                        className={`py-1.5 rounded-lg transition-all ${
+                          studioSubTab === 'SIGNATURES'
+                            ? 'bg-purple-600 text-white shadow'
+                            : 'text-slate-400 hover:text-white'
+                        }`}
+                      >
+                        Signatures
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setStudioSubTab('TEXTS')}
+                        className={`py-1.5 rounded-lg transition-all ${
+                          studioSubTab === 'TEXTS'
+                            ? 'bg-purple-600 text-white shadow'
+                            : 'text-slate-400 hover:text-white'
+                        }`}
+                      >
+                        Texts
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setStudioSubTab('SECTIONS')}
+                        className={`py-1.5 rounded-lg transition-all flex items-center justify-center gap-1 ${
+                          studioSubTab === 'SECTIONS'
+                            ? 'bg-purple-600 text-white shadow'
+                            : 'text-slate-400 hover:text-white'
+                        }`}
+                      >
+                        <span>Sections</span>
+                        {hiddenSectionCount > 0 && (
+                          <span className="px-1 rounded bg-amber-500/20 text-amber-300 text-[9px] font-mono">
+                            -{hiddenSectionCount}
+                          </span>
+                        )}
+                      </button>
+                    </div>
+                  );
+                })()}
 
                 {/* SUBTAB 1: THEME & COLORS */}
                 {studioSubTab === 'THEME' && (
@@ -5394,125 +5470,244 @@ export default function EventSubplatformWorkspace({
                 {/* SUBTAB 4: FREE TEXTS, FONT SIZES, STYLES, POSITIONS & SPACING */}
                 {studioSubTab === 'TEXTS' && (
                   <div className="space-y-3 animate-in fade-in duration-150">
-                    <div>
-                      <div className="flex items-center justify-between mb-1">
-                        <label className="text-xs font-semibold text-slate-300">
-                          Certificate Main Title
-                        </label>
-                        <span className="text-[10px] text-slate-500">Enter = new line</span>
-                      </div>
-                      <textarea
-                        rows={2}
-                        value={studioDesign.customTitle || ''}
-                        onChange={(e) => updateStudioFields({ customTitle: e.target.value })}
-                        placeholder="CERTIFICATE OF PARTICIPATION"
-                        className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-white text-xs leading-relaxed outline-none focus:border-purple-400 resize-y"
-                      />
-                    </div>
+                    {(() => {
+                      const textSectionKeys: Array<{ key: CertificateSectionKey; shortLabel: string }> = [
+                        { key: 'title', shortLabel: 'Main Title' },
+                        { key: 'presentedTo', shortLabel: 'Intro Line' },
+                        { key: 'name', shortLabel: 'Recipient Name' },
+                        { key: 'ribbon', shortLabel: 'Ribbon Pill' },
+                        { key: 'organization', shortLabel: 'Org / Univ' },
+                        { key: 'body', shortLabel: 'Body Paragraph' },
+                        { key: 'team', shortLabel: 'Team Line' },
+                        { key: 'topic', shortLabel: 'Project Line' },
+                        { key: 'issueDate', shortLabel: 'Issued Date' },
+                        { key: 'footer', shortLabel: 'Footer Note' },
+                      ];
+                      const removedTextParts = textSectionKeys.filter((item) => !isSectionEnabled(item.key));
+                      if (removedTextParts.length === 0) return null;
+                      return (
+                        <div className="p-2.5 rounded-xl bg-amber-950/25 border border-dashed border-amber-500/40 space-y-1.5">
+                          <div className="flex items-center justify-between text-[10px]">
+                            <span className="font-bold text-amber-300">
+                              Deleted Parts ({removedTextParts.length}) — Click + Add to restore:
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => setStudioSubTab('SECTIONS')}
+                              className="text-cyan-300 hover:underline font-semibold"
+                            >
+                              All Sections →
+                            </button>
+                          </div>
+                          <div className="flex flex-wrap gap-1.5">
+                            {removedTextParts.map((item) => (
+                              <button
+                                key={item.key}
+                                type="button"
+                                onClick={() => setSectionEnabled(item.key, true)}
+                                className="px-2 py-1 rounded-lg bg-emerald-950/70 hover:bg-emerald-900 text-emerald-300 border border-emerald-700/70 text-[10px] font-bold flex items-center gap-1"
+                              >
+                                <Plus className="w-3 h-3" />
+                                <span>Add {item.shortLabel}</span>
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                      );
+                    })()}
 
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    {isSectionEnabled('title') && (
                       <div>
-                        <label className="block text-xs font-semibold text-slate-300 mb-1">
-                          &quot;Presented To&quot; Intro Line
-                        </label>
-                        <input
-                          type="text"
-                          value={studioDesign.presentedToLabel ?? 'This certificate is presented to'}
-                          onChange={(e) => updateStudioFields({ presentedToLabel: e.target.value })}
-                          placeholder="This certificate is presented to"
-                          className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-white text-xs outline-none focus:border-purple-400"
+                        <div className="flex items-center justify-between mb-1">
+                          <label className="text-xs font-semibold text-slate-300">
+                            Certificate Main Title
+                          </label>
+                          <div className="flex items-center gap-2">
+                            <span className="text-[10px] text-slate-500">Enter = new line</span>
+                            <button
+                              type="button"
+                              onClick={() => setSectionEnabled('title', false)}
+                              title="Delete Main Title section"
+                              className="px-1.5 py-0.5 rounded bg-rose-950/50 hover:bg-rose-900/70 text-rose-300 border border-rose-800/60 text-[10px] font-semibold flex items-center gap-1"
+                            >
+                              <Trash2 className="w-2.5 h-2.5" />
+                              <span>Delete</span>
+                            </button>
+                          </div>
+                        </div>
+                        <textarea
+                          rows={2}
+                          value={studioDesign.customTitle || ''}
+                          onChange={(e) => updateStudioFields({ customTitle: e.target.value })}
+                          placeholder="CERTIFICATE OF PARTICIPATION"
+                          className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-white text-xs leading-relaxed outline-none focus:border-purple-400 resize-y"
                         />
                       </div>
+                    )}
 
+                    {(isSectionEnabled('presentedTo') || isSectionEnabled('ribbon')) && (
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                        {isSectionEnabled('presentedTo') && (
+                          <div>
+                            <div className="flex items-center justify-between mb-1">
+                              <label className="text-xs font-semibold text-slate-300">
+                                &quot;Presented To&quot; Intro Line
+                              </label>
+                              <button
+                                type="button"
+                                onClick={() => setSectionEnabled('presentedTo', false)}
+                                title="Delete Intro Line"
+                                className="px-1.5 py-0.5 rounded bg-rose-950/50 hover:bg-rose-900/70 text-rose-300 border border-rose-800/60 text-[10px] font-semibold flex items-center gap-0.5"
+                              >
+                                <Trash2 className="w-2.5 h-2.5" />
+                              </button>
+                            </div>
+                            <input
+                              type="text"
+                              value={studioDesign.presentedToLabel ?? 'This certificate is presented to'}
+                              onChange={(e) => updateStudioFields({ presentedToLabel: e.target.value })}
+                              placeholder="This certificate is presented to"
+                              className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-white text-xs outline-none focus:border-purple-400"
+                            />
+                          </div>
+                        )}
+
+                        {isSectionEnabled('ribbon') && (
+                          <div>
+                            <div className="flex items-center justify-between mb-1">
+                              <label className="text-xs font-semibold text-slate-300">
+                                Ribbon / Highlight Badge
+                              </label>
+                              <button
+                                type="button"
+                                onClick={() => setSectionEnabled('ribbon', false)}
+                                title="Delete Ribbon Pill section"
+                                className="px-1.5 py-0.5 rounded bg-rose-950/50 hover:bg-rose-900/70 text-rose-300 border border-rose-800/60 text-[10px] font-semibold flex items-center gap-0.5"
+                              >
+                                <Trash2 className="w-2.5 h-2.5" />
+                              </button>
+                            </div>
+                            <input
+                              type="text"
+                              value={studioDesign.customRibbonText || ''}
+                              onChange={(e) => updateStudioFields({ customRibbonText: e.target.value })}
+                              placeholder="Optional pill text (blank = none)"
+                              className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-white text-xs outline-none focus:border-purple-400"
+                            />
+                          </div>
+                        )}
+                      </div>
+                    )}
+
+                    {isSectionEnabled('body') && (
                       <div>
-                        <label className="block text-xs font-semibold text-slate-300 mb-1">
-                          Ribbon / Highlight Badge
-                        </label>
-                        <input
-                          type="text"
-                          value={studioDesign.customRibbonText || ''}
-                          onChange={(e) => updateStudioFields({ customRibbonText: e.target.value })}
-                          placeholder="Optional pill text (blank = none)"
-                          className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-white text-xs outline-none focus:border-purple-400"
+                        <div className="flex flex-wrap items-center justify-between gap-1.5 mb-1">
+                          <label className="text-xs font-semibold text-slate-300">
+                            Body Paragraph (Multi-Line Supported)
+                          </label>
+                          <div className="flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                updateStudioFields({
+                                  customTitle: 'CERTIFICATE OF PARTICIPATION',
+                                  presentedToLabel: 'This certificate is presented to',
+                                  customRibbonText: '',
+                                  customBodyText: `for participating in ${eventTitle || "Future Tech Summit ’26"}, held at ${
+                                    hostUser.college || hostUser.organization || 'Woxsen University'
+                                  } on ${eventDates && eventDates !== 'Upcoming' ? eventDates : '8–9 December 2026'}.\n\nAs part of the summit, the participant attended the Tech Talks and the hands-on workshop Agentic AI Using n8n, and participated in the Agentic X 2.0 Hackathon.`,
+                                });
+                              }}
+                              className="px-2 py-0.5 rounded bg-cyan-950/70 hover:bg-cyan-900/80 text-cyan-300 border border-cyan-800/80 text-[10px] font-semibold"
+                            >
+                              Load Multi-Line Workshop Layout
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setSectionEnabled('body', false)}
+                              title="Delete Body Paragraph section"
+                              className="px-1.5 py-0.5 rounded bg-rose-950/50 hover:bg-rose-900/70 text-rose-300 border border-rose-800/60 text-[10px] font-semibold flex items-center gap-1"
+                            >
+                              <Trash2 className="w-2.5 h-2.5" />
+                            </button>
+                          </div>
+                        </div>
+                        <textarea
+                          ref={bodyTextareaRef}
+                          rows={5}
+                          value={studioDesign.customBodyText || ''}
+                          onChange={(e) => updateStudioFields({ customBodyText: e.target.value })}
+                          placeholder={`Press Enter for separate lines and paragraphs.\nExample:\nfor participating in {event}, held on {dates}.\n\nAttended Tech Talks and hands-on Agentic AI Using n8n workshop.`}
+                          className="w-full p-2.5 rounded-xl bg-slate-950 border border-slate-700 text-white text-xs leading-relaxed outline-none focus:border-purple-400 resize-y whitespace-pre-wrap"
                         />
+                        <div className="flex flex-wrap items-center gap-1 mt-1.5">
+                          <span className="text-[10px] text-slate-500 mr-1">Insert Field:</span>
+                          {[
+                            { label: 'Name', token: '{name}' },
+                            { label: 'Org / Univ', token: '{organization}' },
+                            { label: 'Team', token: '{team}' },
+                            { label: 'Event', token: '{event}' },
+                            { label: 'Dates', token: '{dates}' },
+                          ].map((chip) => (
+                            <button
+                              key={chip.token}
+                              type="button"
+                              onClick={() => insertBodyToken(chip.token)}
+                              className="px-1.5 py-0.5 rounded bg-slate-900 hover:bg-slate-800 border border-slate-700 text-[10px] font-mono text-cyan-300"
+                            >
+                              +{chip.token}
+                            </button>
+                          ))}
+                        </div>
                       </div>
-                    </div>
+                    )}
 
-                    <div>
-                      <div className="flex flex-wrap items-center justify-between gap-1.5 mb-1">
-                        <label className="text-xs font-semibold text-slate-300">
-                          Body Paragraph (Multi-Line Supported)
-                        </label>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            updateStudioFields({
-                              customTitle: 'CERTIFICATE OF PARTICIPATION',
-                              presentedToLabel: 'This certificate is presented to',
-                              customRibbonText: '',
-                              customBodyText: `for participating in ${eventTitle || "Future Tech Summit ’26"}, held at ${
-                                hostUser.college || hostUser.organization || 'Woxsen University'
-                              } on ${eventDates && eventDates !== 'Upcoming' ? eventDates : '8–9 December 2026'}.\n\nAs part of the summit, the participant attended the Tech Talks and the hands-on workshop Agentic AI Using n8n, and participated in the Agentic X 2.0 Hackathon.`,
-                            });
-                          }}
-                          className="px-2 py-0.5 rounded bg-cyan-950/70 hover:bg-cyan-900/80 text-cyan-300 border border-cyan-800/80 text-[10px] font-semibold"
-                        >
-                          Load Multi-Line Workshop Layout
-                        </button>
-                      </div>
-                      <textarea
-                        ref={bodyTextareaRef}
-                        rows={5}
-                        value={studioDesign.customBodyText || ''}
-                        onChange={(e) => updateStudioFields({ customBodyText: e.target.value })}
-                        placeholder={`Press Enter for separate lines and paragraphs.\nExample:\nfor participating in {event}, held on {dates}.\n\nAttended Tech Talks and hands-on Agentic AI Using n8n workshop.`}
-                        className="w-full p-2.5 rounded-xl bg-slate-950 border border-slate-700 text-white text-xs leading-relaxed outline-none focus:border-purple-400 resize-y whitespace-pre-wrap"
-                      />
-                      <div className="flex flex-wrap items-center gap-1 mt-1.5">
-                        <span className="text-[10px] text-slate-500 mr-1">Insert Field:</span>
-                        {[
-                          { label: 'Name', token: '{name}' },
-                          { label: 'Org / Univ', token: '{organization}' },
-                          { label: 'Team', token: '{team}' },
-                          { label: 'Event', token: '{event}' },
-                          { label: 'Dates', token: '{dates}' },
-                        ].map((chip) => (
-                          <button
-                            key={chip.token}
-                            type="button"
-                            onClick={() => insertBodyToken(chip.token)}
-                            className="px-1.5 py-0.5 rounded bg-slate-900 hover:bg-slate-800 border border-slate-700 text-[10px] font-mono text-cyan-300"
-                          >
-                            +{chip.token}
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-
-                    <div className="flex items-center justify-between gap-2 px-1">
+                    <div className="flex flex-wrap items-center gap-3 px-1">
                       <label className="flex items-center gap-2 text-[11px] text-slate-300 cursor-pointer">
                         <input
                           type="checkbox"
-                          checked={studioDesign.showTeamLine ?? true}
-                          onChange={(e) => updateStudioFields({ showTeamLine: e.target.checked })}
+                          checked={isSectionEnabled('team')}
+                          onChange={(e) => setSectionEnabled('team', e.target.checked)}
                           className="accent-purple-400 rounded"
                         />
-                        <span>Show Team line below body paragraph (if team exists)</span>
+                        <span>Show Team line (if exists)</span>
+                      </label>
+                      <label className="flex items-center gap-2 text-[11px] text-slate-300 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={isSectionEnabled('issueDate')}
+                          onChange={(e) => setSectionEnabled('issueDate', e.target.checked)}
+                          className="accent-purple-400 rounded"
+                        />
+                        <span>Show Issued Date line</span>
                       </label>
                     </div>
 
-                    <div>
-                      <label className="block text-xs font-semibold text-slate-300 mb-1">
-                        Accreditation / Affiliation Note (Multi-Line Supported)
-                      </label>
-                      <textarea
-                        rows={2}
-                        value={studioDesign.customFooterText || ''}
-                        onChange={(e) => updateStudioFields({ customFooterText: e.target.value })}
-                        placeholder="e.g. Approved by AICTE • Affiliated to University"
-                        className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-white text-xs leading-relaxed outline-none focus:border-purple-400 resize-y"
-                      />
-                    </div>
+                    {isSectionEnabled('footer') && (
+                      <div>
+                        <div className="flex items-center justify-between mb-1">
+                          <label className="text-xs font-semibold text-slate-300">
+                            Footer / Accreditation Note (Multi-Line Supported)
+                          </label>
+                          <button
+                            type="button"
+                            onClick={() => setSectionEnabled('footer', false)}
+                            title="Delete Footer Note section"
+                            className="px-1.5 py-0.5 rounded bg-rose-950/50 hover:bg-rose-900/70 text-rose-300 border border-rose-800/60 text-[10px] font-semibold flex items-center gap-1"
+                          >
+                            <Trash2 className="w-2.5 h-2.5" />
+                            <span>Delete</span>
+                          </button>
+                        </div>
+                        <textarea
+                          rows={2}
+                          value={studioDesign.customFooterText || ''}
+                          onChange={(e) => updateStudioFields({ customFooterText: e.target.value })}
+                          placeholder="e.g. Approved by AICTE • Affiliated to University"
+                          className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-white text-xs leading-relaxed outline-none focus:border-purple-400 resize-y"
+                        />
+                      </div>
+                    )}
 
                     {/* Per-Text Element Font Size, Style, Position (Up/Down) & Spacing Tuner */}
                     {(() => {
@@ -5802,6 +5997,85 @@ export default function EventSubplatformWorkspace({
                     })()}
                   </div>
                 )}
+
+                {/* SUBTAB 5: SECTIONS (ADD / DELETE ANY CERTIFICATE PART) */}
+                {studioSubTab === 'SECTIONS' && (() => {
+                  const activeSecs = CERTIFICATE_SECTION_DEFS.filter((s) => isSectionEnabled(s.key));
+                  const deletedSecs = CERTIFICATE_SECTION_DEFS.filter((s) => !isSectionEnabled(s.key));
+                  return (
+                    <div className="space-y-3 animate-in fade-in duration-150">
+                      <div className="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-slate-950 border border-slate-800">
+                        <div>
+                          <div className="text-xs font-bold text-white flex items-center gap-1.5">
+                            <Layers className="w-3.5 h-3.5 text-purple-400" />
+                            <span>Certificate Sections ({activeSecs.length}/{CERTIFICATE_SECTION_DEFS.length})</span>
+                          </div>
+                          <p className="text-[10px] text-slate-400 mt-0.5">
+                            Delete any unwanted part or add removed sections back in one click.
+                          </p>
+                        </div>
+                        {deletedSecs.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => updateStudioFields({ sections: {}, showTeamLine: true })}
+                            className="px-2.5 py-1.5 rounded-lg bg-emerald-950/70 hover:bg-emerald-900 text-emerald-300 border border-emerald-700 text-[10px] font-bold flex items-center gap-1 shrink-0"
+                          >
+                            <RotateCcw className="w-3 h-3" />
+                            <span>Restore All</span>
+                          </button>
+                        )}
+                      </div>
+
+                      {deletedSecs.length > 0 && (
+                        <div className="p-2.5 rounded-xl bg-amber-950/20 border border-dashed border-amber-500/40 space-y-2">
+                          <div className="text-[11px] font-bold text-amber-300">
+                            Deleted Sections — Click + Add to place back on certificate:
+                          </div>
+                          <div className="flex flex-wrap gap-1.5">
+                            {deletedSecs.map((sec) => (
+                              <button
+                                key={sec.key}
+                                type="button"
+                                onClick={() => setSectionEnabled(sec.key, true)}
+                                className="px-2.5 py-1 rounded-lg bg-emerald-950/80 hover:bg-emerald-900 text-emerald-300 border border-emerald-700/80 text-[11px] font-semibold flex items-center gap-1"
+                              >
+                                <Plus className="w-3 h-3" />
+                                <span>Add {sec.label}</span>
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+
+                      <div className="space-y-1.5 max-h-[430px] overflow-y-auto pr-1">
+                        {activeSecs.map((sec) => (
+                          <div
+                            key={sec.key}
+                            className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 hover:border-slate-700 transition-colors"
+                          >
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-1.5">
+                                <span className="text-xs font-semibold text-white truncate">{sec.label}</span>
+                                <span className="px-1.5 py-0.5 rounded bg-slate-900 border border-slate-800 text-[9px] font-bold text-slate-400">
+                                  {sec.group}
+                                </span>
+                              </div>
+                              <div className="text-[10px] text-slate-400 truncate">{sec.description}</div>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => setSectionEnabled(sec.key, false)}
+                              className="px-2 py-1 rounded-lg bg-rose-950/60 hover:bg-rose-900 text-rose-300 border border-rose-800/80 text-[10px] font-bold flex items-center gap-1 shrink-0"
+                            >
+                              <Trash2 className="w-3 h-3" />
+                              <span>Delete</span>
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  );
+                })()}
 
                 {/* Save Button */}
                 <div className="pt-2 border-t border-slate-800">

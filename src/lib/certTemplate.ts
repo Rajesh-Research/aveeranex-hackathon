@@ -69,7 +69,8 @@ export function buildHostCertTemplate(
       saved.presentedToLabel !== undefined ||
       saved.showBottomLogoDivider ||
       saved.customBgColor ||
-      saved.textStyles
+      saved.textStyles ||
+      saved.sections
   );
 
   if (!hasCustomization) return undefined;
@@ -115,6 +116,7 @@ export function buildHostCertTemplate(
     customBgColor: saved.customBgColor || undefined,
     textOffsetY: saved.textOffsetY || 0,
     textStyles: saved.textStyles && typeof saved.textStyles === 'object' ? saved.textStyles : undefined,
+    sections: saved.sections && typeof saved.sections === 'object' ? saved.sections : undefined,
     signatureYOffset: saved.signatureYOffset || 0,
     bottomLogosYOffset: saved.bottomLogosYOffset || 0,
     certificateOptions,
@@ -191,6 +193,9 @@ export function resolveOptionCertTemplate(
     stampScale:
       ov.stampScale ?? (inheritLogos ? baseTemplate.stampScale : 1.0),
     textStyles: ov.textStyles || baseTemplate.textStyles,
+    sections: ov.sections
+      ? { ...(baseTemplate.sections || {}), ...ov.sections }
+      : baseTemplate.sections,
     isCleanDraft: true,
   };
 }
