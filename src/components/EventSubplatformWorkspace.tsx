@@ -5225,13 +5225,14 @@ export default function EventSubplatformWorkspace({
                                   type="file"
                                   id={`sigFile_${idx}`}
                                   accept="image/*"
-                                  className="hidden"
+                                  className="sr-only"
                                   onChange={async (e) => {
                                     const file = e.target.files?.[0];
                                     if (file) {
                                       const url = await compressImageToDataUrl(file, 500);
                                       handleUpdateSignatory(idx, { imageUrl: url });
                                     }
+                                    e.target.value = '';
                                   }}
                                 />
                                 <label
@@ -5275,13 +5276,14 @@ export default function EventSubplatformWorkspace({
                           type="file"
                           id="customStampFile"
                           accept="image/*"
-                          className="hidden"
+                          className="sr-only"
                           onChange={async (e) => {
                             const file = e.target.files?.[0];
                             if (file) {
                               const url = await compressImageToDataUrl(file, 440);
-                              setCustomStampUrl(url);
+                              if (url) setCustomStampUrl(url);
                             }
+                            e.target.value = '';
                           }}
                         />
                         <label
