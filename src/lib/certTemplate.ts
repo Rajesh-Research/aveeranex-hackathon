@@ -102,6 +102,11 @@ export function buildHostCertTemplate(
     bottomLogosLabel:
       saved.bottomLogosLabel !== undefined ? saved.bottomLogosLabel : undefined,
     showBottomLogoDivider: Boolean(saved.showBottomLogoDivider),
+    customStampUrl: saved.customStampUrl || undefined,
+    stampPosition: saved.stampPosition || 'beside-sig',
+    stampXOffset: saved.stampXOffset || 0,
+    stampYOffset: saved.stampYOffset || 0,
+    stampScale: saved.stampScale || 1.0,
     customRibbonText: source.certCustomRibbonText || saved.customRibbonText || undefined,
     customBodyText: source.certCustomBodyText || saved.customBodyText || undefined,
     customFooterText: saved.customFooterText || undefined,
@@ -175,6 +180,16 @@ export function resolveOptionCertTemplate(
         : inheritLogos
         ? baseTemplate.signatures
         : [],
+    customStampUrl:
+      ov.customStampUrl || (inheritLogos ? baseTemplate.customStampUrl : undefined),
+    stampPosition:
+      ov.stampPosition || (inheritLogos ? baseTemplate.stampPosition : 'beside-sig'),
+    stampXOffset:
+      ov.stampXOffset ?? (inheritLogos ? baseTemplate.stampXOffset : 0),
+    stampYOffset:
+      ov.stampYOffset ?? (inheritLogos ? baseTemplate.stampYOffset : 0),
+    stampScale:
+      ov.stampScale ?? (inheritLogos ? baseTemplate.stampScale : 1.0),
     textStyles: ov.textStyles || baseTemplate.textStyles,
     isCleanDraft: true,
   };

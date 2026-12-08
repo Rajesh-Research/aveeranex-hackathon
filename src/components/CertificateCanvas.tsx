@@ -73,6 +73,11 @@ export interface CertificateTemplateConfig {
   bottomLogos?: CertificateLogoItem[];
   bottomLogosLabel?: string;
   showBottomLogoDivider?: boolean;
+  customStampUrl?: string;
+  stampPosition?: 'beside-sig' | 'left' | 'center' | 'right';
+  stampXOffset?: number;
+  stampYOffset?: number;
+  stampScale?: number;
   presentedToLabel?: string;
   showTeamLine?: boolean;
   customRibbonText?: string;
@@ -491,13 +496,23 @@ export default function CertificateCanvas({
             : Promise.resolve(null),
           logoSrc ? loadImage(logoSrc) : Promise.resolve(null),
           secondaryLogoSrc ? loadImage(secondaryLogoSrc) : Promise.resolve(null),
-          !isHostConsole || (template?.signatures && template.signatures.length > 0)
+          !isHostConsole
             ? loadImage('/assets/seal.png')
+            : template?.customStampUrl
+            ? loadImage(template.customStampUrl)
             : Promise.resolve(null),
           qrDataUrl ? loadImage(qrDataUrl) : Promise.resolve(null),
           loadImage(aveeranexBottomLogoSrc),
         ]),
-        Promise.all(sigList.map((s) => loadImage(s.imageUrl || '/assets/signature.png'))),
+        Promise.all(
+          sigList.map((s) =>
+            s.imageUrl
+              ? loadImage(s.imageUrl)
+              : isHostConsole
+              ? Promise.resolve(null)
+              : loadImage('/assets/signature.png')
+          )
+        ),
         Promise.all(extraLogoDefs.map((l) => loadImage(l.imageUrl))),
         Promise.all(bottomLogoDefs.map((l) => loadImage(l.imageUrl))),
       ]);
@@ -623,56 +638,65 @@ export default function CertificateCanvas({
         return centerX;
       };
 
-      // Helper to draw all background-removed signatures + round stamp beside primary signature & designation
+      // Helper to draw all background-removed signatures + optional uploaded stamp
       const drawSignatures = (sigBaseY: number) => {
         if (sigList.length === 0) {
-          if (isHostConsole) {
+          if (isHostConsole && !sealImg) {
             ctx.textAlign = 'center';
             ctx.fillStyle = isDarkBg ? 'rgba(255, 255, 255, 0.48)' : 'rgba(15, 23, 42, 0.45)';
             ctx.font = `600 28px ${bodyFont}`;
             ctx.fillText('[ + Add Authorized Director & Faculty Signatures in Studio Panel ]', centerX, sigBaseY + 185);
           }
-          return;
+        } else {
+          sigList.forEach((sig, idx) => {
+            const pos = sig.position || (idx === 0 ? 'left' : idx === 1 ? 'right' : 'center');
+            const sx = getSlotX(pos);
+            const rawImg = loadedSigImgs[idx];
+            if (rawImg) {
+              const cleanCanvas = createTransparentSignature(rawImg, isDarkBg);
+              const sigW = 370;
+              const sigH = Math.min(155, (cleanCanvas.height / cleanCanvas.width) * sigW || 145);
+              // Move signature down slightly so it rests cleanly right above the line
+              ctx.drawImage(cleanCanvas, sx - sigW / 2, sigBaseY + 34, sigW, sigH);
+            }
+
+            // Signatory underline + Name + Title
+            ctx.strokeStyle = mutedText;
+            ctx.lineWidth = 2;
+            ctx.beginPath();
+            ctx.moveTo(sx - 210, sigBaseY + 185);
+            ctx.lineTo(sx + 210, sigBaseY + 185);
+            ctx.stroke();
+
+            ctx.textAlign = 'center';
+            ctx.fillStyle = primaryText;
+            ctx.font = `700 36px ${displayFont}`;
+            ctx.fillText(sig.name || 'Authorized Signatory', sx, sigBaseY + 230);
+
+            ctx.fillStyle = mutedText;
+            ctx.font = `500 28px ${bodyFont}`;
+            ctx.fillText(sig.title || 'Event Host', sx, sigBaseY + 278);
+          });
         }
 
-        sigList.forEach((sig, idx) => {
-          const pos = sig.position || (idx === 0 ? 'left' : idx === 1 ? 'right' : 'center');
-          const sx = getSlotX(pos);
-          const rawImg = loadedSigImgs[idx];
-          if (rawImg) {
-            const cleanCanvas = createTransparentSignature(rawImg, isDarkBg);
-            const sigW = 370;
-            const sigH = Math.min(155, (cleanCanvas.height / cleanCanvas.width) * sigW || 145);
-            // Move signature down slightly so it rests cleanly right above the line
-            ctx.drawImage(cleanCanvas, sx - sigW / 2, sigBaseY + 34, sigW, sigH);
+        // Stamp only draws for legacy platform certs OR when host explicitly uploads/enables customStampUrl
+        const shouldDrawStamp = Boolean(sealImg) && (!isHostConsole || Boolean(template?.customStampUrl));
+        if (shouldDrawStamp && sealImg) {
+          const cleanSeal = createTransparentSignature(sealImg, isDarkBg);
+          const stampSize = Math.round(230 * (template?.stampScale || 1.0));
+          const stampPos = template?.stampPosition || 'beside-sig';
+          let stampX = centerX - stampSize / 2;
+          if (stampPos === 'beside-sig' && sigList.length > 0) {
+            const firstPos = sigList[0]?.position || 'left';
+            const sx0 = getSlotX(firstPos);
+            stampX = firstPos === 'right' ? sx0 - 185 - stampSize : sx0 + 185;
+          } else if (stampPos === 'left' || stampPos === 'right' || stampPos === 'center') {
+            stampX = getSlotX(stampPos) - stampSize / 2;
           }
-
-          // Signatory underline + Name + Title
-          ctx.strokeStyle = mutedText;
-          ctx.lineWidth = 2;
-          ctx.beginPath();
-          ctx.moveTo(sx - 210, sigBaseY + 185);
-          ctx.lineTo(sx + 210, sigBaseY + 185);
-          ctx.stroke();
-
-          ctx.textAlign = 'center';
-          ctx.fillStyle = primaryText;
-          ctx.font = `700 36px ${displayFont}`;
-          ctx.fillText(sig.name || 'Authorized Signatory', sx, sigBaseY + 230);
-
-          ctx.fillStyle = mutedText;
-          ctx.font = `500 28px ${bodyFont}`;
-          ctx.fillText(sig.title || 'Event Host', sx, sigBaseY + 278);
-
-          // Move Round Stamp slightly inward towards the signature line & designation
-          if (idx === 0 && sealImg) {
-            const cleanSeal = createTransparentSignature(sealImg, isDarkBg);
-            const stampSize = 230;
-            const stampX = pos === 'right' ? sx - 185 - stampSize : sx + 185;
-            const stampY = sigBaseY + 42;
-            ctx.drawImage(cleanSeal, stampX, stampY, stampSize, stampSize);
-          }
-        });
+          stampX += template?.stampXOffset || 0;
+          const stampY = sigBaseY + 42 + (template?.stampYOffset || 0);
+          ctx.drawImage(cleanSeal, stampX, stampY, stampSize, stampSize);
+        }
       };
 
       const drawPlacedLogo = (
@@ -1678,6 +1702,11 @@ export default function CertificateCanvas({
     template?.secondaryLogoScale,
     extraLogosKey,
     bottomLogosKey,
+    template?.customStampUrl,
+    template?.stampPosition,
+    template?.stampXOffset,
+    template?.stampYOffset,
+    template?.stampScale,
     textStylesKey,
     template?.signatureYOffset,
     template?.bottomLogosYOffset,

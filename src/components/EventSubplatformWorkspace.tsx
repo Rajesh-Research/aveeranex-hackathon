@@ -244,6 +244,21 @@ export default function EventSubplatformWorkspace({
   const [showBottomLogoDivider, setShowBottomLogoDivider] = useState<boolean>(
     Boolean(savedConfig.showBottomLogoDivider)
   );
+  const [customStampUrl, setCustomStampUrl] = useState<string>(
+    savedConfig.customStampUrl || ''
+  );
+  const [stampPosition, setStampPosition] = useState<'beside-sig' | 'left' | 'center' | 'right'>(
+    savedConfig.stampPosition || 'beside-sig'
+  );
+  const [stampXOffset, setStampXOffset] = useState<number>(
+    savedConfig.stampXOffset || 0
+  );
+  const [stampYOffset, setStampYOffset] = useState<number>(
+    savedConfig.stampYOffset || 0
+  );
+  const [stampScale, setStampScale] = useState<number>(
+    savedConfig.stampScale || 1.0
+  );
 
   // Clean Draft Signatures: Default to empty array! No pre-set director names!
   const [signatures, setSignatures] = useState<CertificateSignatureItem[]>(() => {
@@ -475,6 +490,11 @@ export default function EventSubplatformWorkspace({
             setBottomLogos(Array.isArray(ct.bottomLogos) ? ct.bottomLogos : []);
             setBottomLogosLabel(ct.bottomLogosLabel ?? 'COLLABORATORS & PARTNERS');
             setShowBottomLogoDivider(Boolean(ct.showBottomLogoDivider));
+            setCustomStampUrl(ct.customStampUrl || '');
+            setStampPosition(ct.stampPosition || 'beside-sig');
+            setStampXOffset(ct.stampXOffset || 0);
+            setStampYOffset(ct.stampYOffset || 0);
+            setStampScale(ct.stampScale || 1.0);
             setTextStyles(ct.textStyles && typeof ct.textStyles === 'object' ? ct.textStyles : {});
             setSignatureYOffset(ct.signatureYOffset || 0);
             setBottomLogosYOffset(ct.bottomLogosYOffset || 0);
@@ -1312,6 +1332,11 @@ export default function EventSubplatformWorkspace({
     setBottomLogos([]);
     setBottomLogosLabel('COLLABORATORS & PARTNERS');
     setShowBottomLogoDivider(false);
+    setCustomStampUrl('');
+    setStampPosition('beside-sig');
+    setStampXOffset(0);
+    setStampYOffset(0);
+    setStampScale(1.0);
     setSignatures([]);
     setActiveOptionId('__MASTER__');
     setStatusMsg('Template reset to clean empty draft.');
@@ -1489,6 +1514,11 @@ export default function EventSubplatformWorkspace({
         bottomLogos: persistedBottomLogos,
         bottomLogosLabel,
         showBottomLogoDivider,
+        customStampUrl,
+        stampPosition,
+        stampXOffset,
+        stampYOffset,
+        stampScale,
         logoXOffset,
         logoYOffset,
         logoScale,
@@ -1560,6 +1590,11 @@ export default function EventSubplatformWorkspace({
     bottomLogos: bottomLogos.filter((l) => Boolean(l.imageUrl)),
     bottomLogosLabel,
     showBottomLogoDivider,
+    customStampUrl: customStampUrl || undefined,
+    stampPosition,
+    stampXOffset,
+    stampYOffset,
+    stampScale,
     customRibbonText: customRibbonText || undefined,
     customBodyText: customBodyText || undefined,
     customFooterText: customFooterText || undefined,
@@ -5159,7 +5194,21 @@ export default function EventSubplatformWorkspace({
                                 ))}
                               </div>
 
-                              <div className="flex items-center gap-1.5">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                {sig.imageUrl && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      handleUpdateSignatory(idx, {
+                                        imageUrl: '',
+                                      })
+                                    }
+                                    className="px-2 py-1 rounded bg-slate-900 hover:bg-rose-950/50 text-rose-300 border border-slate-700 text-[10px] font-semibold"
+                                    title="Remove handwritten signature image (text only)"
+                                  >
+                                    Clear Sign
+                                  </button>
+                                )}
                                 <button
                                   type="button"
                                   onClick={() =>
@@ -5190,7 +5239,7 @@ export default function EventSubplatformWorkspace({
                                   className="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-cyan-300 border border-slate-700 text-[10px] font-bold cursor-pointer inline-flex items-center gap-1"
                                 >
                                   <Upload className="w-2.5 h-2.5" />
-                                  <span>{sig.imageUrl ? 'Change Sign' : 'Upload Sign'}</span>
+                                  <span>{sig.imageUrl ? 'Change Sign' : 'Upload Sign (Optional)'}</span>
                                 </label>
                               </div>
                             </div>
@@ -5198,6 +5247,145 @@ export default function EventSubplatformWorkspace({
                         ))}
                       </div>
                     )}
+
+                    {/* Official Stamp / Seal (Optional - Hidden Unless Explicitly Uploaded) */}
+                    <div className="p-3 rounded-xl bg-slate-950 border border-slate-800 space-y-2.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <div>
+                          <span className="text-xs font-bold text-slate-200 block">
+                            Official Seal / Stamp (Optional)
+                          </span>
+                          <span className="text-[10px] text-slate-400">
+                            No automatic stamp is shown unless you upload one here.
+                          </span>
+                        </div>
+                        {customStampUrl && (
+                          <button
+                            type="button"
+                            onClick={() => setCustomStampUrl('')}
+                            className="text-[11px] text-rose-400 hover:text-rose-300 font-semibold"
+                          >
+                            Remove Stamp
+                          </button>
+                        )}
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2">
+                        <input
+                          type="file"
+                          id="customStampFile"
+                          accept="image/*"
+                          className="hidden"
+                          onChange={async (e) => {
+                            const file = e.target.files?.[0];
+                            if (file) {
+                              const url = await compressImageToDataUrl(file, 440);
+                              setCustomStampUrl(url);
+                            }
+                          }}
+                        />
+                        <label
+                          htmlFor="customStampFile"
+                          className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-cyan-300 border border-slate-700 text-xs font-semibold cursor-pointer inline-flex items-center gap-1.5"
+                        >
+                          <Upload className="w-3.5 h-3.5" />
+                          <span>{customStampUrl ? 'Change Stamp' : 'Upload Stamp / Seal'}</span>
+                        </label>
+                        {!customStampUrl && (
+                          <button
+                            type="button"
+                            onClick={() => setCustomStampUrl('/assets/seal.png')}
+                            className="px-2.5 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-slate-400 hover:text-white border border-slate-800 text-[11px] font-semibold"
+                          >
+                            Use Platform Seal
+                          </button>
+                        )}
+                        {customStampUrl && (
+                          <div className="flex items-center gap-2 ml-auto">
+                            <span className="text-[11px] text-emerald-400 font-mono">✓ Stamp Active</span>
+                            <img
+                              src={customStampUrl}
+                              alt="Uploaded stamp preview"
+                              className="h-8 w-8 object-contain rounded bg-white/95 p-0.5 border border-slate-700"
+                            />
+                          </div>
+                        )}
+                      </div>
+
+                      {customStampUrl && (
+                        <div className="space-y-2 pt-2 border-t border-slate-800/80 text-[10px] text-slate-400">
+                          <div className="flex flex-wrap items-center gap-1">
+                            <span className="mr-1 font-semibold text-slate-300">Stamp Placement:</span>
+                            {([
+                              { id: 'beside-sig', label: 'Beside Sig #1' },
+                              { id: 'left', label: 'Left' },
+                              { id: 'center', label: 'Center' },
+                              { id: 'right', label: 'Right' },
+                            ] as const).map((opt) => (
+                              <button
+                                key={opt.id}
+                                type="button"
+                                onClick={() => setStampPosition(opt.id)}
+                                className={`px-2 py-0.5 rounded font-bold border ${
+                                  stampPosition === opt.id
+                                    ? 'bg-cyan-600/30 border-cyan-400 text-white'
+                                    : 'bg-slate-900 border-slate-800 text-slate-400'
+                                }`}
+                              >
+                                {opt.label}
+                              </button>
+                            ))}
+                          </div>
+                          <div className="grid grid-cols-3 gap-2">
+                            <div>
+                              <div className="flex justify-between mb-0.5">
+                                <span>Scale</span>
+                                <span className="text-cyan-300 font-mono">{stampScale.toFixed(1)}x</span>
+                              </div>
+                              <input
+                                type="range"
+                                min="0.5"
+                                max="1.6"
+                                step="0.1"
+                                value={stampScale}
+                                onChange={(e) => setStampScale(Number(e.target.value))}
+                                className="w-full accent-cyan-400"
+                              />
+                            </div>
+                            <div>
+                              <div className="flex justify-between mb-0.5">
+                                <span>X-Offset</span>
+                                <span className="text-cyan-300 font-mono">{stampXOffset}</span>
+                              </div>
+                              <input
+                                type="range"
+                                min="-250"
+                                max="250"
+                                step="10"
+                                value={stampXOffset}
+                                onChange={(e) => setStampXOffset(Number(e.target.value))}
+                                className="w-full accent-cyan-400"
+                              />
+                            </div>
+                            <div>
+                              <div className="flex justify-between mb-0.5">
+                                <span>Y-Offset</span>
+                                <span className="text-cyan-300 font-mono">{stampYOffset}</span>
+                              </div>
+                              <input
+                                type="range"
+                                min="-120"
+                                max="120"
+                                step="5"
+                                value={stampYOffset}
+                                onChange={(e) => setStampYOffset(Number(e.target.value))}
+                                className="w-full accent-cyan-400"
+                              />
+                            </div>
+                          </div>
+                        </div>
+                      )}
+                    </div>
                   </div>
                 )}
 
