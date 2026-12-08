@@ -7,9 +7,11 @@ import {
   getEventSocialLinksMap,
   getHostTicketConfigs,
   getHostCertTemplates,
+  getCertificateRequestsByUserId,
 } from '@/lib/db';
 import { buildHostCertTemplate } from '@/lib/certTemplate';
 import type { CertificateTemplateConfig } from '@/components/CertificateCanvas';
+import type { CertificateOptionItem } from '@/lib/types';
 import {
   isEventHostOrCoordinator,
   isSameEvent,
@@ -25,16 +27,18 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ user: null }, { status: 401 });
     }
 
-    const [userEnrollments, certificatesEnabledByEvent, eventSocialLinksByEvent] = await Promise.all([
+    const [userEnrollments, certificatesEnabledByEvent, eventSocialLinksByEvent, certificateRequests] = await Promise.all([
       getEnrollmentsByUserId(user.id),
       getCertificatesEnabledMap(),
       getEventSocialLinksMap(),
+      getCertificateRequestsByUserId(user.id),
     ]);
     const enrollments = buildEffectiveEnrollmentsForUser(user, userEnrollments);
 
     let hostTicketConfig: string | null = user.ticketConfig || null;
     const hostTicketConfigsByEvent: Record<string, string> = {};
     const hostCertTemplatesByEvent: Record<string, CertificateTemplateConfig> = {};
+    const certificateOptionsByEvent: Record<string, CertificateOptionItem[]> = {};
 
     try {
       const [allUsers, hostCertRows] = await Promise.all([
@@ -42,12 +46,20 @@ export async function GET(request: NextRequest) {
         getHostCertTemplates(),
       ]);
 
-      for (const hc of hostCertRows) {
+      // Prefer non-super-admin host/coordinator templates first when mapping events
+      const sortedCertRows = [...hostCertRows].sort((a, b) =>
+        (a.role === 'super_admin' ? 1 : 0) - (b.role === 'super_admin' ? 1 : 0)
+      );
+
+      for (const hc of sortedCertRows) {
         if (!isEventHostOrCoordinator(hc)) continue;
         const evKey = normalizeEventName(hc.assignedEvent || hc.presentedOn);
         const parsedTpl = buildHostCertTemplate(hc);
         if (evKey && parsedTpl && !hostCertTemplatesByEvent[evKey]) {
           hostCertTemplatesByEvent[evKey] = parsedTpl;
+          if (Array.isArray(parsedTpl.certificateOptions) && parsedTpl.certificateOptions.length > 0) {
+            certificateOptionsByEvent[evKey] = parsedTpl.certificateOptions.filter((o) => o.enabled !== false);
+          }
         }
       }
 
@@ -93,6 +105,8 @@ export async function GET(request: NextRequest) {
         hostTicketConfig,
         hostTicketConfigsByEvent,
         hostCertTemplatesByEvent,
+        certificateOptionsByEvent,
+        certificateRequests,
         certificatesEnabledByEvent,
         eventSocialLinksByEvent,
       },

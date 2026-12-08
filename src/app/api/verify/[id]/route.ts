@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getUserByCertificateId, getUserByTicketId } from '@/lib/db';
+import { getCertificateVerificationRecord, getUserByTicketId } from '@/lib/db';
 import { CertificateVerificationData } from '@/lib/types';
 
 export const dynamic = 'force-dynamic';
@@ -14,40 +14,58 @@ export async function GET(
       return NextResponse.json({ error: 'Certificate ID is required' }, { status: 400 });
     }
 
-    const user = await getUserByCertificateId(certId);
+    const found = await getCertificateVerificationRecord(certId);
+    const user = found?.user;
+    const certRequest = found?.certRequest;
 
-    if (user && user.certificateStatus === 'APPROVED') {
+    if (user && (certRequest || user.certificateStatus === 'APPROVED')) {
       const isParticipationLookup =
+        !certRequest &&
         user.participationCertificateId &&
         certId.trim().toUpperCase() === user.participationCertificateId.trim().toUpperCase();
 
+      const resolvedCertId = certRequest
+        ? certRequest.certificateId || certId
+        : isParticipationLookup
+        ? user.participationCertificateId!
+        : user.certificateId || certId;
+      const resolvedEventName = certRequest?.eventName || user.assignedEvent || user.presentedOn;
+      const resolvedAward = certRequest
+        ? certRequest.awardLevel || 'PARTICIPATION'
+        : isParticipationLookup
+        ? 'PARTICIPATION'
+        : user.awardLevel || 'PARTICIPATION';
+      const approvedAtIso = certRequest?.approvedAt || user.certificateApprovedAt;
+
       const verificationData: CertificateVerificationData = {
         recordType: 'CERTIFICATE',
-        certificateId: isParticipationLookup ? user.participationCertificateId! : (user.certificateId || certId),
+        certificateId: resolvedCertId,
         participantName: user.name,
         category: user.category || 'PARTICIPANT',
-        awardLevel: isParticipationLookup ? 'PARTICIPATION' : (user.awardLevel || 'PARTICIPATION'),
-        teamName: user.teamName,
-        topicTitle: user.topicTitle,
+        awardLevel: resolvedAward,
+        optionType: certRequest?.optionType,
+        optionLabel: certRequest?.optionLabel,
+        teamName: certRequest?.teamName || user.teamName,
+        topicTitle: certRequest?.topicTitle || user.topicTitle,
         topicDomain: user.topicDomain,
-        presentedOn: user.assignedEvent || user.presentedOn,
-        college: user.college,
-        organization: user.organization,
+        presentedOn: resolvedEventName,
+        college: certRequest?.college || user.college,
+        organization: certRequest?.organization || user.organization,
         designation: user.designation,
         specialization: user.specialization,
         technicalResponsibility: user.technicalResponsibility,
         committeeRole: user.committeeRole,
-        issueDate: user.certificateApprovedAt
-          ? new Date(user.certificateApprovedAt).toLocaleDateString('en-GB', {
+        issueDate: approvedAtIso
+          ? new Date(approvedAtIso).toLocaleDateString('en-GB', {
               day: 'numeric',
               month: 'long',
               year: 'numeric',
             })
           : '22 November 2026',
         status: 'VALID',
-        directorName: 'Dr. Rajesh Kumar',
+        directorName: certRequest?.approvedBy || user.certificateApprovedBy || 'Dr. Rajesh Kumar',
         organizationName: 'AVEERANEX (OPC) PRIVATE LIMITED',
-        verificationHash: `SHA256-${Buffer.from(`${user.certificateId}:${user.email}`).toString('hex').slice(0, 16)}`,
+        verificationHash: `SHA256-${Buffer.from(`${resolvedCertId}:${user.email}`).toString('hex').slice(0, 16)}`,
       };
 
       return NextResponse.json(verificationData);

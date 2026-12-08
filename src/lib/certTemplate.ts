@@ -1,4 +1,5 @@
 import type { CertificateTemplateConfig } from '@/components/CertificateCanvas';
+import type { CertificateOptionItem } from '@/lib/types';
 
 export interface HostCertTemplateFields {
   certOrientation?: 'landscape' | 'portrait';
@@ -44,6 +45,9 @@ export function buildHostCertTemplate(
     ? saved.bottomLogos.filter((l: any) => Boolean(l?.imageUrl))
     : [];
   const signatures = Array.isArray(saved.signatures) ? saved.signatures : [];
+  const certificateOptions: CertificateOptionItem[] = Array.isArray(saved.certificateOptions)
+    ? saved.certificateOptions.filter((opt: any) => opt && opt.id && opt.label)
+    : [];
 
   const hasCustomization = Boolean(
     source.certOrientation ||
@@ -59,11 +63,13 @@ export function buildHostCertTemplate(
       signatures.length > 0 ||
       extraLogos.length > 0 ||
       bottomLogos.length > 0 ||
+      certificateOptions.length > 0 ||
       saved.secondaryLogoUrl ||
       saved.customFooterText ||
       saved.presentedToLabel !== undefined ||
       saved.showBottomLogoDivider ||
-      saved.customBgColor
+      saved.customBgColor ||
+      saved.textStyles
   );
 
   if (!hasCustomization) return undefined;
@@ -103,7 +109,73 @@ export function buildHostCertTemplate(
     bodyTextColor: saved.bodyTextColor || undefined,
     customBgColor: saved.customBgColor || undefined,
     textOffsetY: saved.textOffsetY || 0,
+    textStyles: saved.textStyles && typeof saved.textStyles === 'object' ? saved.textStyles : undefined,
+    signatureYOffset: saved.signatureYOffset || 0,
+    bottomLogosYOffset: saved.bottomLogosYOffset || 0,
+    certificateOptions,
     signatures,
     isCleanDraft: saved.isCleanDraft !== undefined ? Boolean(saved.isCleanDraft) : true,
+  };
+}
+
+/**
+ * Resolves a track/option-specific CertificateTemplateConfig by merging any track
+ * text/typography overrides over the host's base template (preserving uploaded header
+ * logos, bottom partner logos, and authorized signatures automatically).
+ */
+export function resolveOptionCertTemplate(
+  baseTemplate: CertificateTemplateConfig | undefined,
+  optionItem?: CertificateOptionItem | null
+): CertificateTemplateConfig | undefined {
+  if (!optionItem || !optionItem.template) return baseTemplate;
+  const ov = optionItem.template as Partial<CertificateTemplateConfig>;
+  const inheritLogos = optionItem.inheritLogosFromBase !== false;
+
+  if (!baseTemplate) {
+    return {
+      ...(ov as CertificateTemplateConfig),
+      isCleanDraft: true,
+    };
+  }
+
+  return {
+    ...baseTemplate,
+    ...ov,
+    customLogoUrl:
+      ov.customLogoUrl || (inheritLogos ? baseTemplate.customLogoUrl : undefined),
+    secondaryLogoUrl:
+      ov.secondaryLogoUrl || (inheritLogos ? baseTemplate.secondaryLogoUrl : undefined),
+    extraLogos:
+      Array.isArray(ov.extraLogos) && ov.extraLogos.length > 0
+        ? ov.extraLogos
+        : inheritLogos
+        ? baseTemplate.extraLogos
+        : [],
+    bottomLogos:
+      Array.isArray(ov.bottomLogos) && ov.bottomLogos.length > 0
+        ? ov.bottomLogos
+        : inheritLogos
+        ? baseTemplate.bottomLogos
+        : [],
+    showBottomLogoDivider:
+      ov.showBottomLogoDivider !== undefined
+        ? ov.showBottomLogoDivider
+        : inheritLogos
+        ? baseTemplate.showBottomLogoDivider
+        : false,
+    bottomLogosLabel:
+      ov.bottomLogosLabel !== undefined
+        ? ov.bottomLogosLabel
+        : inheritLogos
+        ? baseTemplate.bottomLogosLabel
+        : undefined,
+    signatures:
+      Array.isArray(ov.signatures) && ov.signatures.length > 0
+        ? ov.signatures
+        : inheritLogos
+        ? baseTemplate.signatures
+        : [],
+    textStyles: ov.textStyles || baseTemplate.textStyles,
+    isCleanDraft: true,
   };
 }

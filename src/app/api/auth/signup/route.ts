@@ -5,9 +5,11 @@ import {
   getUserByEmail,
   createUser,
   createEventEnrollment,
+  upsertCertificateRequest,
+  getCertificatesEnabledMap,
 } from '@/lib/db';
 import { signToken, toPublicUser } from '@/lib/auth';
-import { inferEventType } from '@/lib/eventStatus';
+import { inferEventType, isCertGenerationEnabledForEvent } from '@/lib/eventStatus';
 import {
   sendRegistrationEmailAlert,
   syncToGoogleSheets,
@@ -180,6 +182,27 @@ export async function POST(request: NextRequest) {
         topicDomain: topicDomain?.trim(),
         contact: contact.trim(),
       }).catch((err) => console.error('Initial enrollment creation note:', err));
+
+      if (Array.isArray(body.requestedCertOptions) && body.requestedCertOptions.length > 0) {
+        const enabledMap = await getCertificatesEnabledMap().catch(() => ({}));
+        if (isCertGenerationEnabledForEvent(participantChosenEvent, enabledMap)) {
+          for (const opt of body.requestedCertOptions) {
+            if (!opt || (!opt.id && !opt.optionId && !opt.label)) continue;
+            await upsertCertificateRequest({
+              userId: newUser.id,
+              eventName: participantChosenEvent,
+              optionId: String(opt.id || opt.optionId || opt.label).trim(),
+              optionType: String(opt.optionType || 'General').trim(),
+              optionLabel: String(opt.label || opt.optionLabel || opt.optionType || 'Participation').trim(),
+              teamName: teamName?.trim(),
+              topicTitle: topicTitle?.trim(),
+              college: college?.trim(),
+              organization: organization?.trim() || college?.trim(),
+              status: 'PENDING_APPROVAL',
+            }).catch(() => {});
+          }
+        }
+      }
     }
 
     // Dispatch background alerts

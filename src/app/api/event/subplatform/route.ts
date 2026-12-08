@@ -22,6 +22,10 @@ import {
   getEventSocialLinksMap,
   getHomeShowcaseConfig,
   setEventSocialLinks,
+  getAllCertificateRequests,
+  getCertificateRequestById,
+  approveCertificateRequestRecord,
+  rejectCertificateRequestRecord,
 } from '@/lib/db';
 import { buildHostCertTemplate } from '@/lib/certTemplate';
 import { buildHomeShowcaseCatalog } from '@/lib/homeShowcase';
@@ -70,13 +74,14 @@ export async function GET(request: NextRequest) {
         : requestedEventParam
       : (caller.assignedEvent || caller.presentedOn || '').trim();
 
-    const [allUsers, allEnrollments, enabledMap, socialLinksMap, showcaseConfig] =
+    const [allUsers, allEnrollments, enabledMap, socialLinksMap, showcaseConfig, allCertRequests] =
       await Promise.all([
         getAllUsers(),
         getAllEnrollments(),
         getCertificatesEnabledMap(),
         getEventSocialLinksMap(),
         getHomeShowcaseConfig(),
+        getAllCertificateRequests().catch(() => []),
       ]);
     const userById = new Map(allUsers.map((u) => [u.id, u]));
 
@@ -145,6 +150,21 @@ export async function GET(request: NextRequest) {
       ? 'All Platform Events'
       : eventScope || hostMetaSource.assignedEvent || hostMetaSource.presentedOn || 'My Hosted Event';
 
+    const hostCertTemplate = buildHostCertTemplate(hostMetaSource) || null;
+    const filteredCertRequests = allCertRequests
+      .filter((cr) => isAllEventsScope || (eventScope && isSameEvent(eventScope, cr.eventName)))
+      .map((cr) => {
+        const u = userById.get(cr.userId);
+        return {
+          ...cr,
+          userName: cr.userName || u?.name || 'Participant',
+          userEmail: cr.userEmail || u?.email || '',
+          userCategory: cr.userCategory || u?.category || 'PARTICIPANT',
+          college: cr.college || u?.college || '',
+          organization: cr.organization || u?.organization || '',
+        };
+      });
+
     return NextResponse.json({
       eventName: metaEventName,
       ...(availableEvents
@@ -171,7 +191,8 @@ export async function GET(request: NextRequest) {
         socialLinks: eventScope
           ? resolveEventSocialLinks(eventScope, socialLinksMap, parsedTicketConfig)
           : {},
-        certTemplate: buildHostCertTemplate(hostMetaSource) || null,
+        certTemplate: hostCertTemplate,
+        certOptions: hostCertTemplate?.certificateOptions || [],
         ticketConfig: {
           ...parsedTicketConfig,
           venue: hostMetaSource.ticketVenue || 'Main Auditorium / Online Event Space',
@@ -186,6 +207,7 @@ export async function GET(request: NextRequest) {
       participants,
       submissions,
       leaderboard,
+      certificateRequests: filteredCertRequests,
     });
   } catch (error) {
     console.error('Event subplatform GET error:', error);
@@ -671,6 +693,76 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({
         message: 'Certificate request declined with reviewer remarks.',
         user: updated ? toPublicUser(updated) : null,
+      });
+    }
+
+    // 9B. APPROVE SPECIFIC TRACK / OPTION CERTIFICATE REQUEST
+    if (action === 'APPROVE_CERT_REQUEST') {
+      const { requestId, awardLevel } = body;
+      if (!requestId || typeof requestId !== 'string') {
+        return NextResponse.json({ error: 'requestId is required.' }, { status: 400 });
+      }
+      const existingReq = await getCertificateRequestById(requestId);
+      if (!existingReq) {
+        return NextResponse.json({ error: 'Certificate request not found.' }, { status: 404 });
+      }
+      if (!callerIsSuperAdmin && !isSameEvent(eventScope, existingReq.eventName)) {
+        return NextResponse.json({ error: 'Forbidden. Request belongs to another event.' }, { status: 403 });
+      }
+      const approved = await approveCertificateRequestRecord(
+        requestId,
+        caller.name,
+        (awardLevel as AwardLevel) || existingReq.awardLevel || 'PARTICIPATION'
+      );
+      return NextResponse.json({
+        message: `Issued "${approved?.optionLabel || 'Track Certificate'}" for ${existingReq.userName || 'participant'}!`,
+        certificateRequest: approved,
+      });
+    }
+
+    // 9C. REJECT SPECIFIC TRACK / OPTION CERTIFICATE REQUEST
+    if (action === 'REJECT_CERT_REQUEST') {
+      const { requestId, reason } = body;
+      if (!requestId || typeof requestId !== 'string') {
+        return NextResponse.json({ error: 'requestId is required.' }, { status: 400 });
+      }
+      const existingReq = await getCertificateRequestById(requestId);
+      if (!existingReq) {
+        return NextResponse.json({ error: 'Certificate request not found.' }, { status: 404 });
+      }
+      if (!callerIsSuperAdmin && !isSameEvent(eventScope, existingReq.eventName)) {
+        return NextResponse.json({ error: 'Forbidden. Request belongs to another event.' }, { status: 403 });
+      }
+      const rejected = await rejectCertificateRequestRecord(
+        requestId,
+        reason || 'Did not meet track certificate criteria.'
+      );
+      return NextResponse.json({
+        message: 'Track certificate request declined with remarks.',
+        certificateRequest: rejected,
+      });
+    }
+
+    // 9D. BULK APPROVE PENDING TRACK / OPTION CERTIFICATE REQUESTS
+    if (action === 'BULK_APPROVE_CERT_REQUESTS') {
+      const allReqs = await getAllCertificateRequests();
+      const pending = allReqs.filter(
+        (cr) =>
+          cr.status === 'PENDING_APPROVAL' &&
+          (isAllEventsScope || (eventScope && isSameEvent(eventScope, cr.eventName)))
+      );
+      let count = 0;
+      for (const reqItem of pending) {
+        await approveCertificateRequestRecord(
+          reqItem.id,
+          caller.name,
+          reqItem.awardLevel || 'PARTICIPATION'
+        ).catch(() => {});
+        count++;
+      }
+      return NextResponse.json({
+        message: `Approved ${count} pending track certificate request(s)!`,
+        approvedCount: count,
       });
     }
 

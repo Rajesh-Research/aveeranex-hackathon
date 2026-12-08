@@ -8,6 +8,7 @@ import {
   HomeShowcaseItem,
   EventSocialLinks,
   CertificateStatus,
+  CertificateRequestRecord,
   UserCategory,
   AwardLevel,
   TicketStatus,
@@ -20,6 +21,7 @@ const DB_DIR = path.join(process.cwd(), 'data');
 const DB_FILE = path.join(DB_DIR, 'db.json');
 const ENROLLMENTS_FILE = path.join(DB_DIR, 'enrollments.json');
 const HOME_SHOWCASE_FILE = path.join(DB_DIR, 'home-showcase.json');
+const CERT_REQUESTS_FILE = path.join(DB_DIR, 'cert-requests.json');
 
 export class DatabaseUnavailableError extends Error {
   public readonly statusCode = 503;
@@ -83,6 +85,8 @@ let memoryEnrollments: EventEnrollment[] = [];
 let enrollmentsMemoryInitialized = false;
 let memoryHomeShowcase: HomeShowcaseItem[] = [];
 let homeShowcaseMemoryInitialized = false;
+let memoryCertRequests: CertificateRequestRecord[] = [];
+let certRequestsMemoryInitialized = false;
 
 // Postgres connection pool
 let pool: Pool | null = null;
@@ -906,6 +910,31 @@ export async function initDatabase(): Promise<void> {
           ALTER TABLE home_showcase_config ADD COLUMN IF NOT EXISTS certificates_enabled BOOLEAN NOT NULL DEFAULT FALSE;
           ALTER TABLE home_showcase_config ADD COLUMN IF NOT EXISTS social_linkedin_url TEXT;
           ALTER TABLE home_showcase_config ADD COLUMN IF NOT EXISTS social_instagram_url TEXT;
+
+          CREATE TABLE IF NOT EXISTS certificate_requests (
+            id VARCHAR(255) PRIMARY KEY,
+            user_id VARCHAR(255) NOT NULL,
+            event_name VARCHAR(255) NOT NULL,
+            option_id VARCHAR(255) NOT NULL,
+            option_type VARCHAR(100) NOT NULL DEFAULT 'General',
+            option_label VARCHAR(255) NOT NULL,
+            status VARCHAR(50) NOT NULL DEFAULT 'PENDING_APPROVAL',
+            certificate_id VARCHAR(100),
+            award_level VARCHAR(50) DEFAULT 'PARTICIPATION',
+            team_name VARCHAR(255),
+            topic_title TEXT,
+            college VARCHAR(255),
+            organization VARCHAR(255),
+            approved_at TIMESTAMPTZ,
+            approved_by VARCHAR(255),
+            rejection_reason TEXT,
+            created_at TIMESTAMPTZ DEFAULT NOW(),
+            updated_at TIMESTAMPTZ DEFAULT NOW(),
+            UNIQUE (user_id, event_name, option_id)
+          );
+          CREATE INDEX IF NOT EXISTS idx_cert_requests_user_id ON public.certificate_requests (user_id);
+          CREATE INDEX IF NOT EXISTS idx_cert_requests_event_name ON public.certificate_requests (event_name);
+          CREATE INDEX IF NOT EXISTS idx_cert_requests_upper_cert_id ON public.certificate_requests (UPPER(certificate_id));
         `);
 
         try {
@@ -913,7 +942,8 @@ export async function initDatabase(): Promise<void> {
             ALTER TABLE public.users ENABLE ROW LEVEL SECURITY;
             ALTER TABLE public.event_enrollments ENABLE ROW LEVEL SECURITY;
             ALTER TABLE public.home_showcase_config ENABLE ROW LEVEL SECURITY;
-            REVOKE ALL ON TABLE public.users, public.event_enrollments, public.home_showcase_config FROM anon, authenticated;
+            ALTER TABLE public.certificate_requests ENABLE ROW LEVEL SECURITY;
+            REVOKE ALL ON TABLE public.users, public.event_enrollments, public.home_showcase_config, public.certificate_requests FROM anon, authenticated;
           `);
         } catch (rlsErr) {
           console.error('RLS lockdown note:', rlsErr);
@@ -1240,6 +1270,30 @@ export async function getUserByCertificateId(certId: string): Promise<User | und
         const parent = await getUserById(enr.userId);
         if (parent) return projectUserWithEnrollment(parent, enr);
       }
+      const crRes = await p.query(
+        "SELECT * FROM certificate_requests WHERE UPPER(certificate_id) = $1 AND status = 'APPROVED' LIMIT 1",
+        [normalized]
+      );
+      if (crRes.rows.length > 0) {
+        const cr = rowToCertRequest(crRes.rows[0]);
+        const parent = await getUserById(cr.userId);
+        if (parent) {
+          return {
+            ...parent,
+            assignedEvent: cr.eventName || parent.assignedEvent || parent.presentedOn,
+            presentedOn: cr.eventName || parent.presentedOn,
+            certificateStatus: 'APPROVED',
+            certificateId: cr.certificateId,
+            awardLevel: cr.awardLevel || 'PARTICIPATION',
+            teamName: cr.teamName || parent.teamName,
+            topicTitle: cr.topicTitle || parent.topicTitle,
+            college: cr.college || parent.college,
+            organization: cr.organization || parent.organization,
+            certificateApprovedAt: cr.approvedAt || parent.certificateApprovedAt,
+            certificateApprovedBy: cr.approvedBy || parent.certificateApprovedBy,
+          };
+        }
+      }
       return undefined;
     } catch (err: any) {
       console.error('Postgres getUserByCertificateId error:', err);
@@ -1264,7 +1318,68 @@ export async function getUserByCertificateId(certId: string): Promise<User | und
     const parent = await getUserById(memEnr.userId);
     if (parent) return projectUserWithEnrollment(parent, memEnr);
   }
+
+  initCertRequestsMemory();
+  const memCr = memoryCertRequests.find(
+    (cr) => cr.certificateId?.toUpperCase() === normalized && cr.status === 'APPROVED'
+  );
+  if (memCr) {
+    const parent = await getUserById(memCr.userId);
+    if (parent) {
+      return {
+        ...parent,
+        assignedEvent: memCr.eventName || parent.assignedEvent || parent.presentedOn,
+        presentedOn: memCr.eventName || parent.presentedOn,
+        certificateStatus: 'APPROVED',
+        certificateId: memCr.certificateId,
+        awardLevel: memCr.awardLevel || 'PARTICIPATION',
+        teamName: memCr.teamName || parent.teamName,
+        topicTitle: memCr.topicTitle || parent.topicTitle,
+        college: memCr.college || parent.college,
+        organization: memCr.organization || parent.organization,
+        certificateApprovedAt: memCr.approvedAt || parent.certificateApprovedAt,
+        certificateApprovedBy: memCr.approvedBy || parent.certificateApprovedBy,
+      };
+    }
+  }
   return undefined;
+}
+
+export async function getCertificateVerificationRecord(
+  certId: string
+): Promise<{ user: User; certRequest?: CertificateRequestRecord } | undefined> {
+  if (!certId) return undefined;
+  await initDatabase();
+  const normalized = certId.trim().toUpperCase();
+  const p = getPool();
+  if (p) {
+    try {
+      const crRes = await p.query(
+        "SELECT * FROM certificate_requests WHERE UPPER(certificate_id) = $1 AND status = 'APPROVED' LIMIT 1",
+        [normalized]
+      );
+      if (crRes.rows.length > 0) {
+        const cr = rowToCertRequest(crRes.rows[0]);
+        const parent = await getUserById(cr.userId);
+        if (parent) {
+          return { user: parent, certRequest: cr };
+        }
+      }
+    } catch {
+      // Fallback below
+    }
+  } else {
+    initCertRequestsMemory();
+    const memCr = memoryCertRequests.find(
+      (cr) => cr.certificateId?.toUpperCase() === normalized && cr.status === 'APPROVED'
+    );
+    if (memCr) {
+      const parent = await getUserById(memCr.userId);
+      if (parent) return { user: parent, certRequest: memCr };
+    }
+  }
+  const user = await getUserByCertificateId(certId);
+  return user ? { user } : undefined;
 }
 
 export async function getUserByTicketId(ticketId: string): Promise<User | undefined> {
@@ -2743,4 +2858,360 @@ export async function saveHomeShowcaseOrder(
     });
   }
   return getHomeShowcaseConfig();
+}
+
+// =========================================================================
+// MULTI-OPTION / TRACK CERTIFICATE REQUESTS (POSTGRES + FALLBACK STORAGE)
+// =========================================================================
+
+function rowToCertRequest(row: any): CertificateRequestRecord {
+  return {
+    id: row.id,
+    userId: row.user_id,
+    userName: row.user_name || undefined,
+    userEmail: row.user_email || undefined,
+    userCategory: (row.user_category || undefined) as UserCategory | undefined,
+    eventName: row.event_name,
+    optionId: row.option_id,
+    optionType: row.option_type || 'General',
+    optionLabel: row.option_label,
+    status: (row.status || 'PENDING_APPROVAL') as CertificateStatus,
+    certificateId: row.certificate_id || undefined,
+    awardLevel: (row.award_level || 'PARTICIPATION') as AwardLevel,
+    teamName: row.team_name || undefined,
+    topicTitle: row.topic_title || undefined,
+    college: row.college || undefined,
+    organization: row.organization || undefined,
+    approvedAt: row.approved_at ? new Date(row.approved_at).toISOString() : undefined,
+    approvedBy: row.approved_by || undefined,
+    rejectionReason: row.rejection_reason || undefined,
+    createdAt: row.created_at ? new Date(row.created_at).toISOString() : new Date().toISOString(),
+    updatedAt: row.updated_at ? new Date(row.updated_at).toISOString() : undefined,
+  };
+}
+
+function loadCertRequestsFromDisk(): CertificateRequestRecord[] {
+  try {
+    if (fs.existsSync(CERT_REQUESTS_FILE)) {
+      const raw = fs.readFileSync(CERT_REQUESTS_FILE, 'utf-8');
+      const parsed = JSON.parse(raw);
+      return Array.isArray(parsed) ? parsed : [];
+    }
+  } catch (e) {
+    console.error('Failed reading cert requests from disk:', e);
+  }
+  return [];
+}
+
+function saveCertRequestsToDisk(items: CertificateRequestRecord[]) {
+  try {
+    if (!fs.existsSync(DB_DIR)) fs.mkdirSync(DB_DIR, { recursive: true });
+    fs.writeFileSync(CERT_REQUESTS_FILE, JSON.stringify(items, null, 2), 'utf-8');
+  } catch (e) {
+    console.error('Failed writing cert requests to disk:', e);
+  }
+}
+
+function initCertRequestsMemory() {
+  if (!certRequestsMemoryInitialized) {
+    memoryCertRequests = loadCertRequestsFromDisk();
+    certRequestsMemoryInitialized = true;
+  }
+}
+
+export async function getCertificateRequestsByUserId(
+  userId: string
+): Promise<CertificateRequestRecord[]> {
+  await initDatabase();
+  const p = getPool();
+  if (p) {
+    try {
+      const res = await p.query(
+        'SELECT * FROM certificate_requests WHERE user_id = $1 ORDER BY created_at DESC',
+        [userId]
+      );
+      return res.rows.map(rowToCertRequest);
+    } catch (err: any) {
+      console.error('Postgres getCertificateRequestsByUserId error:', err);
+      return [];
+    }
+  }
+  initCertRequestsMemory();
+  return memoryCertRequests
+    .filter((cr) => cr.userId === userId)
+    .sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
+}
+
+export async function getAllCertificateRequests(): Promise<CertificateRequestRecord[]> {
+  await initDatabase();
+  const p = getPool();
+  if (p) {
+    try {
+      const res = await p.query(
+        `SELECT cr.*, u.name AS user_name, u.email AS user_email, u.category AS user_category,
+                COALESCE(cr.college, u.college) AS college,
+                COALESCE(cr.organization, u.organization) AS organization
+         FROM certificate_requests cr
+         LEFT JOIN users u ON u.id = cr.user_id
+         ORDER BY cr.created_at DESC`
+      );
+      return res.rows.map(rowToCertRequest);
+    } catch (err: any) {
+      console.error('Postgres getAllCertificateRequests error:', err);
+      return [];
+    }
+  }
+  initCertRequestsMemory();
+  return [...memoryCertRequests].sort((a, b) =>
+    (b.createdAt || '').localeCompare(a.createdAt || '')
+  );
+}
+
+export async function getCertificateRequestById(
+  requestId: string
+): Promise<CertificateRequestRecord | undefined> {
+  await initDatabase();
+  const p = getPool();
+  if (p) {
+    try {
+      const res = await p.query(
+        `SELECT cr.*, u.name AS user_name, u.email AS user_email, u.category AS user_category
+         FROM certificate_requests cr
+         LEFT JOIN users u ON u.id = cr.user_id
+         WHERE cr.id = $1 LIMIT 1`,
+        [requestId]
+      );
+      return res.rows.length > 0 ? rowToCertRequest(res.rows[0]) : undefined;
+    } catch (err: any) {
+      console.error('Postgres getCertificateRequestById error:', err);
+      return undefined;
+    }
+  }
+  initCertRequestsMemory();
+  return memoryCertRequests.find((cr) => cr.id === requestId);
+}
+
+export async function upsertCertificateRequest(input: {
+  userId: string;
+  eventName: string;
+  optionId: string;
+  optionType: string;
+  optionLabel: string;
+  awardLevel?: AwardLevel;
+  teamName?: string;
+  topicTitle?: string;
+  college?: string;
+  organization?: string;
+  status?: CertificateStatus;
+}): Promise<CertificateRequestRecord> {
+  await initDatabase();
+  const cleanEvent = (input.eventName || '').trim();
+  const cleanOptionId = (input.optionId || 'default').trim();
+  const cleanOptionType = (input.optionType || 'General').trim();
+  const cleanOptionLabel = (input.optionLabel || cleanOptionType).trim();
+  const newId = `crtreq_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+  const nowIso = new Date().toISOString();
+  const p = getPool();
+
+  if (p) {
+    try {
+      const existing = await p.query(
+        'SELECT * FROM certificate_requests WHERE user_id = $1 AND LOWER(TRIM(event_name)) = LOWER($2) AND option_id = $3 LIMIT 1',
+        [input.userId, cleanEvent, cleanOptionId]
+      );
+      if (existing.rows.length > 0) {
+        const cur = rowToCertRequest(existing.rows[0]);
+        if (cur.status === 'APPROVED') return cur;
+        const upd = await p.query(
+          `UPDATE certificate_requests
+           SET option_type = $2,
+               option_label = $3,
+               status = COALESCE($4, 'PENDING_APPROVAL'),
+               team_name = COALESCE($5, team_name),
+               topic_title = COALESCE($6, topic_title),
+               college = COALESCE($7, college),
+               organization = COALESCE($8, organization),
+               rejection_reason = NULL,
+               updated_at = NOW()
+           WHERE id = $1
+           RETURNING *`,
+          [
+            cur.id,
+            cleanOptionType,
+            cleanOptionLabel,
+            input.status || 'PENDING_APPROVAL',
+            input.teamName || null,
+            input.topicTitle || null,
+            input.college || null,
+            input.organization || null,
+          ]
+        );
+        return rowToCertRequest(upd.rows[0]);
+      }
+
+      const ins = await p.query(
+        `INSERT INTO certificate_requests (
+           id, user_id, event_name, option_id, option_type, option_label, status,
+           award_level, team_name, topic_title, college, organization, created_at, updated_at
+         ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, NOW(), NOW())
+         RETURNING *`,
+        [
+          newId,
+          input.userId,
+          cleanEvent,
+          cleanOptionId,
+          cleanOptionType,
+          cleanOptionLabel,
+          input.status || 'PENDING_APPROVAL',
+          input.awardLevel || 'PARTICIPATION',
+          input.teamName || null,
+          input.topicTitle || null,
+          input.college || null,
+          input.organization || null,
+        ]
+      );
+      return rowToCertRequest(ins.rows[0]);
+    } catch (err: any) {
+      console.error('Postgres upsertCertificateRequest error:', err);
+      throw new DatabaseUnavailableError(
+        'Database write error: ' + (err?.message || 'Unable to submit certificate request')
+      );
+    }
+  }
+
+  initCertRequestsMemory();
+  const idx = memoryCertRequests.findIndex(
+    (cr) =>
+      cr.userId === input.userId &&
+      isSameEvent(cr.eventName, cleanEvent) &&
+      cr.optionId === cleanOptionId
+  );
+  if (idx >= 0) {
+    const cur = memoryCertRequests[idx];
+    if (cur.status === 'APPROVED') return cur;
+    const updated: CertificateRequestRecord = {
+      ...cur,
+      optionType: cleanOptionType,
+      optionLabel: cleanOptionLabel,
+      status: input.status || 'PENDING_APPROVAL',
+      teamName: input.teamName || cur.teamName,
+      topicTitle: input.topicTitle || cur.topicTitle,
+      college: input.college || cur.college,
+      organization: input.organization || cur.organization,
+      rejectionReason: undefined,
+      updatedAt: nowIso,
+    };
+    memoryCertRequests[idx] = updated;
+    saveCertRequestsToDisk(memoryCertRequests);
+    return updated;
+  }
+
+  const created: CertificateRequestRecord = {
+    id: newId,
+    userId: input.userId,
+    eventName: cleanEvent,
+    optionId: cleanOptionId,
+    optionType: cleanOptionType,
+    optionLabel: cleanOptionLabel,
+    status: input.status || 'PENDING_APPROVAL',
+    awardLevel: input.awardLevel || 'PARTICIPATION',
+    teamName: input.teamName,
+    topicTitle: input.topicTitle,
+    college: input.college,
+    organization: input.organization,
+    createdAt: nowIso,
+    updatedAt: nowIso,
+  };
+  memoryCertRequests.push(created);
+  saveCertRequestsToDisk(memoryCertRequests);
+  return created;
+}
+
+export async function approveCertificateRequestRecord(
+  requestId: string,
+  adminName: string,
+  awardLevel?: AwardLevel
+): Promise<CertificateRequestRecord | null> {
+  const existing = await getCertificateRequestById(requestId);
+  if (!existing) return null;
+
+  const finalAward = awardLevel || existing.awardLevel || 'PARTICIPATION';
+  const rand = Math.floor(1000 + Math.random() * 9000);
+  const tag = (existing.optionType || 'CRT')
+    .replace(/[^A-Za-z]/g, '')
+    .toUpperCase()
+    .slice(0, 3) || 'CRT';
+  const certId = existing.certificateId || `AVX-2026-${tag}-${rand}`;
+  const nowIso = new Date().toISOString();
+  const p = getPool();
+
+  if (p) {
+    const res = await p.query(
+      `UPDATE certificate_requests
+       SET status = 'APPROVED',
+           certificate_id = $2,
+           award_level = $3,
+           approved_at = NOW(),
+           approved_by = $4,
+           rejection_reason = NULL,
+           updated_at = NOW()
+       WHERE id = $1
+       RETURNING *`,
+      [requestId, certId, finalAward, adminName || 'Event Host Admin']
+    );
+    return res.rows.length > 0 ? rowToCertRequest(res.rows[0]) : null;
+  }
+
+  initCertRequestsMemory();
+  const idx = memoryCertRequests.findIndex((cr) => cr.id === requestId);
+  if (idx < 0) return null;
+  const updated: CertificateRequestRecord = {
+    ...memoryCertRequests[idx],
+    status: 'APPROVED',
+    certificateId: certId,
+    awardLevel: finalAward,
+    approvedAt: nowIso,
+    approvedBy: adminName || 'Event Host Admin',
+    rejectionReason: undefined,
+    updatedAt: nowIso,
+  };
+  memoryCertRequests[idx] = updated;
+  saveCertRequestsToDisk(memoryCertRequests);
+  return updated;
+}
+
+export async function rejectCertificateRequestRecord(
+  requestId: string,
+  reason: string
+): Promise<CertificateRequestRecord | null> {
+  const existing = await getCertificateRequestById(requestId);
+  if (!existing) return null;
+
+  const cleanReason = (reason || 'Did not meet track certificate criteria.').trim();
+  const p = getPool();
+  if (p) {
+    const res = await p.query(
+      `UPDATE certificate_requests
+       SET status = 'REJECTED',
+           rejection_reason = $2,
+           updated_at = NOW()
+       WHERE id = $1
+       RETURNING *`,
+      [requestId, cleanReason]
+    );
+    return res.rows.length > 0 ? rowToCertRequest(res.rows[0]) : null;
+  }
+
+  initCertRequestsMemory();
+  const idx = memoryCertRequests.findIndex((cr) => cr.id === requestId);
+  if (idx < 0) return null;
+  const updated: CertificateRequestRecord = {
+    ...memoryCertRequests[idx],
+    status: 'REJECTED',
+    rejectionReason: cleanReason,
+    updatedAt: new Date().toISOString(),
+  };
+  memoryCertRequests[idx] = updated;
+  saveCertRequestsToDisk(memoryCertRequests);
+  return updated;
 }

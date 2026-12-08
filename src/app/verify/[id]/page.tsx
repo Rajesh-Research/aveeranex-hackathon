@@ -135,6 +135,8 @@ export default function VerifyPage({ params }: { params: { id: string } }) {
                   <h3 className="text-lg font-extrabold text-white">
                     {data.recordType === 'TICKET'
                       ? data.ticketPassType || 'Official Event Entry Pass'
+                      : data.optionLabel
+                      ? `${data.optionLabel}${data.optionType ? ` (${data.optionType})` : ''}`
                       : data.category === 'MENTOR_JURY'
                       ? 'Certificate of Appreciation & Recognition'
                       : data.category === 'TECHNICAL_COORDINATOR'

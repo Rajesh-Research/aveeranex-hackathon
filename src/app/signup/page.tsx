@@ -35,6 +35,7 @@ import {
   PublicEventOption,
   inferEventType,
   isEventDatePassed,
+  normalizeEventName,
 } from '@/lib/eventStatus';
 
 const VALID_SIGNUP_CATEGORIES: UserCategory[] = [
@@ -114,6 +115,10 @@ function SignupPageContent() {
   const [showOptionalEventPicker, setShowOptionalEventPicker] = useState<boolean>(
     Boolean(urlEvent)
   );
+  const [certOptionsByEvent, setCertOptionsByEvent] = useState<
+    Record<string, Array<{ id: string; optionType: string; label: string; description?: string }>>
+  >({});
+  const [selectedCertOptions, setSelectedCertOptions] = useState<string[]>([]);
 
   const [formData, setFormData] = useState({
     name: '',
@@ -159,6 +164,9 @@ function SignupPageContent() {
         const res = await fetch('/api/public/events', { cache: 'no-store' });
         if (res.ok) {
           const data = await res.json();
+          if (data.certOptionsByEvent && typeof data.certOptionsByEvent === 'object') {
+            setCertOptionsByEvent(data.certOptionsByEvent);
+          }
           if (Array.isArray(data.showcaseEvents) && data.showcaseEvents.length > 0) {
             fetched = data.showcaseEvents.map((ev: any) => ({
               id: String(ev.id || ev.name),
@@ -360,9 +368,17 @@ function SignupPageContent() {
     setLoading(true);
 
     try {
+      const evKey = normalizeEventName(formData.presentedOn || '');
+      const availTrackOpts = certOptionsByEvent[evKey] || [];
+      const chosenTrackObjects = availTrackOpts.filter((o) =>
+        selectedCertOptions.includes(o.id)
+      );
       const payload = {
         ...formData,
         category,
+        ...(chosenTrackObjects.length > 0
+          ? { requestedCertOptions: chosenTrackObjects }
+          : {}),
       };
 
       const res = await fetch('/api/auth/signup', {
@@ -761,6 +777,56 @@ function SignupPageContent() {
                             className="mt-2.5 w-full px-4 py-2.5 rounded-xl bg-slate-950 border border-orange-500/50 text-white placeholder-slate-500 text-sm focus:border-orange-400 outline-none transition-all"
                           />
                         )}
+
+                        {(() => {
+                          const evKey = normalizeEventName(formData.presentedOn || '');
+                          const trackOptions = certOptionsByEvent[evKey] || [];
+                          if (!evKey || trackOptions.length === 0) return null;
+                          return (
+                            <div className="mt-3 p-3 rounded-xl bg-purple-950/25 border border-purple-500/35 space-y-2">
+                              <span className="text-[11px] font-bold text-purple-200 flex items-center gap-1.5">
+                                <Award className="w-3.5 h-3.5 text-cyan-400" />
+                                <span>
+                                  Select Participation / Track Certificate Option(s) to Request:
+                                </span>
+                              </span>
+                              <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                                {trackOptions.map((opt) => {
+                                  const checked = selectedCertOptions.includes(opt.id);
+                                  return (
+                                    <label
+                                      key={opt.id}
+                                      className={`flex items-center gap-2 px-2.5 py-1.5 rounded-lg border text-xs cursor-pointer transition-all ${
+                                        checked
+                                          ? 'bg-purple-600/30 border-purple-400 text-white'
+                                          : 'bg-slate-950/70 border-slate-800 text-slate-300'
+                                      }`}
+                                    >
+                                      <input
+                                        type="checkbox"
+                                        checked={checked}
+                                        onChange={(e) => {
+                                          if (e.target.checked) {
+                                            setSelectedCertOptions((prev) => [...prev, opt.id]);
+                                          } else {
+                                            setSelectedCertOptions((prev) =>
+                                              prev.filter((id) => id !== opt.id)
+                                            );
+                                          }
+                                        }}
+                                        className="accent-purple-400"
+                                      />
+                                      <span className="font-semibold truncate">{opt.label}</span>
+                                      <span className="ml-auto text-[10px] font-mono text-cyan-300 shrink-0">
+                                        {opt.optionType}
+                                      </span>
+                                    </label>
+                                  );
+                                })}
+                              </div>
+                            </div>
+                          );
+                        })()}
                       </div>
                     </div>
                   )}

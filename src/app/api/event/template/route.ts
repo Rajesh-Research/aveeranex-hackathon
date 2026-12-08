@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getAuthUserFromRequest, toPublicUser } from '@/lib/auth';
-import { updateUser } from '@/lib/db';
+import { getAllUsers, updateUser } from '@/lib/db';
+import { isEventHostOrCoordinator, isSameEvent, isSuperAdminUser } from '@/lib/eventStatus';
 
 export const dynamic = 'force-dynamic';
 
@@ -11,11 +12,12 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: 'Unauthorized.' }, { status: 401 });
     }
 
+    const callerIsSuperAdmin = isSuperAdminUser(caller);
     const isHostOrCoord =
       caller.category === 'ADMIN' ||
       caller.category === 'EVENT_COORDINATOR' ||
       caller.role === 'admin' ||
-      caller.role === 'super_admin';
+      callerIsSuperAdmin;
 
     if (!isHostOrCoord) {
       return NextResponse.json(
@@ -26,6 +28,7 @@ export async function POST(request: NextRequest) {
 
     const body = await request.json();
     const {
+      targetEventName,
       certOrientation,
       certBgStyle,
       certFontStyle,
@@ -39,7 +42,26 @@ export async function POST(request: NextRequest) {
       certSignatures,
     } = body;
 
-    const updated = await updateUser(caller.id, {
+    let saveTargetUserId = caller.id;
+    if (
+      callerIsSuperAdmin &&
+      typeof targetEventName === 'string' &&
+      targetEventName.trim() &&
+      targetEventName.trim() !== '__ALL__'
+    ) {
+      const allUsers = await getAllUsers();
+      const eventHost = allUsers.find(
+        (u) =>
+          !isSuperAdminUser(u) &&
+          isEventHostOrCoordinator(u) &&
+          isSameEvent(u.assignedEvent || u.presentedOn, targetEventName.trim())
+      );
+      if (eventHost) {
+        saveTargetUserId = eventHost.id;
+      }
+    }
+
+    const updated = await updateUser(saveTargetUserId, {
       certOrientation: certOrientation || 'landscape',
       certBgStyle: certBgStyle || 'classic',
       certFontStyle: certFontStyle || 'modern',

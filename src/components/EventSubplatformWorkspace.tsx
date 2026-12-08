@@ -53,7 +53,14 @@ import {
   EVENT_TYPES,
   TicketConfigData,
   TicketFieldKey,
+  CertificateTextStyleKey,
+  CertificateTextBlockStyle,
+  CertificateTextStylesMap,
+  CertificateOptionItem,
+  CertificateRequestRecord,
+  CERTIFICATE_OPTION_TYPES,
 } from '@/lib/types';
+import { resolveOptionCertTemplate } from '@/lib/certTemplate';
 import CertificateCanvas, {
   CertificateLogoItem,
   CertificateLogoPlacement,
@@ -170,6 +177,23 @@ export default function EventSubplatformWorkspace({
   const [textOffsetY, setTextOffsetY] = useState<number>(
     savedConfig.textOffsetY || 0
   );
+  const [textStyles, setTextStyles] = useState<CertificateTextStylesMap>(
+    () => (savedConfig.textStyles && typeof savedConfig.textStyles === 'object' ? savedConfig.textStyles : {})
+  );
+  const [activeTextBlock, setActiveTextBlock] = useState<CertificateTextStyleKey>('title');
+  const [signatureYOffset, setSignatureYOffset] = useState<number>(
+    savedConfig.signatureYOffset || 0
+  );
+  const [bottomLogosYOffset, setBottomLogosYOffset] = useState<number>(
+    savedConfig.bottomLogosYOffset || 0
+  );
+  const [certificateOptions, setCertificateOptions] = useState<CertificateOptionItem[]>(
+    () => (Array.isArray(savedConfig.certificateOptions) ? savedConfig.certificateOptions : [])
+  );
+  const [activeOptionId, setActiveOptionId] = useState<string>('__MASTER__');
+  const [eventCertRequests, setEventCertRequests] = useState<CertificateRequestRecord[]>([]);
+  const [newOptionCustomLabel, setNewOptionCustomLabel] = useState<string>('');
+  const [newOptionCustomType, setNewOptionCustomType] = useState<string>('Workshop');
 
   // Primary Logo State (Clean Draft: Empty by default)
   const [customLogoUrl, setCustomLogoUrl] = useState<string>(
@@ -376,6 +400,7 @@ export default function EventSubplatformWorkspace({
       if (res.ok) {
         const data = await res.json();
         setEventUsers(data.users || []);
+        setEventCertRequests(Array.isArray(data.certificateRequests) ? data.certificateRequests : []);
         if (Array.isArray(data.availableEvents)) {
           setAvailableEvents(data.availableEvents);
         }
@@ -450,6 +475,11 @@ export default function EventSubplatformWorkspace({
             setBottomLogos(Array.isArray(ct.bottomLogos) ? ct.bottomLogos : []);
             setBottomLogosLabel(ct.bottomLogosLabel ?? 'COLLABORATORS & PARTNERS');
             setShowBottomLogoDivider(Boolean(ct.showBottomLogoDivider));
+            setTextStyles(ct.textStyles && typeof ct.textStyles === 'object' ? ct.textStyles : {});
+            setSignatureYOffset(ct.signatureYOffset || 0);
+            setBottomLogosYOffset(ct.bottomLogosYOffset || 0);
+            setCertificateOptions(Array.isArray(ct.certificateOptions) ? ct.certificateOptions : []);
+            setActiveOptionId('__MASTER__');
             setSignatures(Array.isArray(ct.signatures) ? ct.signatures : []);
           }
         }
@@ -1232,15 +1262,15 @@ export default function EventSubplatformWorkspace({
 
   const insertBodyToken = (token: string) => {
     const el = bodyTextareaRef.current;
+    const baseBody = studioDesign.customBodyText || '';
     if (!el) {
-      setCustomBodyText((prev) => (prev ? `${prev} ${token}` : token));
+      updateStudioFields({ customBodyText: baseBody ? `${baseBody} ${token}` : token });
       return;
     }
-    const start = el.selectionStart ?? customBodyText.length;
-    const end = el.selectionEnd ?? customBodyText.length;
-    const updated =
-      customBodyText.slice(0, start) + token + customBodyText.slice(end);
-    setCustomBodyText(updated);
+    const start = el.selectionStart ?? baseBody.length;
+    const end = el.selectionEnd ?? baseBody.length;
+    const updated = baseBody.slice(0, start) + token + baseBody.slice(end);
+    updateStudioFields({ customBodyText: updated });
     requestAnimationFrame(() => {
       el.focus();
       const nextPos = start + token.length;
@@ -1265,6 +1295,9 @@ export default function EventSubplatformWorkspace({
     setCustomBodyText('');
     setCustomFooterText('');
     setTextOffsetY(0);
+    setTextStyles({});
+    setSignatureYOffset(0);
+    setBottomLogosYOffset(0);
     setCustomLogoUrl('');
     setLogoPosition('top-center');
     setLogoXOffset(0);
@@ -1280,7 +1313,162 @@ export default function EventSubplatformWorkspace({
     setBottomLogosLabel('COLLABORATORS & PARTNERS');
     setShowBottomLogoDivider(false);
     setSignatures([]);
+    setActiveOptionId('__MASTER__');
     setStatusMsg('Template reset to clean empty draft.');
+  };
+
+  const DEFAULT_OPTION_PRESETS: Record<
+    string,
+    { label: string; title: string; ribbon: string; body: string }
+  > = {
+    Hackathon: {
+      label: 'Hackathon Participation',
+      title: 'CERTIFICATE OF PARTICIPATION',
+      ribbon: 'HACKATHON PARTICIPANT',
+      body: `for actively participating in the Hackathon segment of {event}, building and presenting an innovative solution from {dates}.`,
+    },
+    Summit: {
+      label: 'Summit Participation',
+      title: 'CERTIFICATE OF PARTICIPATION',
+      ribbon: '',
+      body: `for participating in {event}, held at Woxsen University on {dates}.\n\nAs part of the summit, the participant attended keynotes, technical sessions, and innovation showcases.`,
+    },
+    Workshop: {
+      label: 'Hands-On Workshop',
+      title: 'CERTIFICATE OF PARTICIPATION',
+      ribbon: 'HANDS-ON WORKSHOP',
+      body: `for successfully participating in the hands-on workshop as part of {event} on {dates}.`,
+    },
+    Conference: {
+      label: 'Conference Track',
+      title: 'CERTIFICATE OF PARTICIPATION',
+      ribbon: 'CONFERENCE DELEGATE',
+      body: `for participating and presenting in the Conference track at {event} held on {dates}.`,
+    },
+    'Tech Talks': {
+      label: 'Tech Talks Session',
+      title: 'CERTIFICATE OF PARTICIPATION',
+      ribbon: 'TECH TALKS SERIES',
+      body: `for attending the expert Tech Talks & Industry Keynote sessions during {event} on {dates}.`,
+    },
+  };
+
+  const handleAddCertificateOption = (optionType: string, customLabel?: string) => {
+    const cleanType = (optionType || 'General').trim();
+    const preset = DEFAULT_OPTION_PRESETS[cleanType];
+    const resolvedLabel = (customLabel || preset?.label || `${cleanType} Certificate`).trim();
+    const id = `opt_${cleanType.toLowerCase().replace(/[^a-z0-9]+/g, '_')}_${Date.now().toString(36).slice(-4)}`;
+    const nextOption: CertificateOptionItem = {
+      id,
+      optionType: cleanType,
+      label: resolvedLabel,
+      enabled: true,
+      inheritLogosFromBase: true,
+      template: {
+        customTitle: preset?.title || customTitle || 'CERTIFICATE OF PARTICIPATION',
+        presentedToLabel: presentedToLabel || 'This certificate is presented to',
+        customRibbonText: preset?.ribbon ?? '',
+        customBodyText: preset?.body || customBodyText || '',
+      },
+    };
+    setCertificateOptions((prev) => [...prev, nextOption]);
+    setActiveOptionId(id);
+    setStudioSubTab('TEXTS');
+    setNewOptionCustomLabel('');
+    setStatusMsg(`Added "${resolvedLabel}" certificate option — customize its texts/fonts and click Save.`);
+  };
+
+  const handleUpdateCertificateOption = (
+    optionId: string,
+    updates: Partial<CertificateOptionItem>
+  ) => {
+    setCertificateOptions((prev) =>
+      prev.map((opt) => (opt.id === optionId ? { ...opt, ...updates } : opt))
+    );
+  };
+
+  const handleRemoveCertificateOption = (optionId: string) => {
+    setCertificateOptions((prev) => prev.filter((opt) => opt.id !== optionId));
+    if (activeOptionId === optionId) setActiveOptionId('__MASTER__');
+  };
+
+  const handleApproveCertRequest = async (
+    requestId: string,
+    award: AwardLevel = 'PARTICIPATION'
+  ) => {
+    setAwardingId(requestId);
+    setStatusMsg(null);
+    try {
+      const res = await fetch('/api/event/subplatform', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          ...(isSuperAdmin ? { targetEventName: superAdminEventScope } : {}),
+          action: 'APPROVE_CERT_REQUEST',
+          requestId,
+          awardLevel: award,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Failed to approve certificate request.');
+      setStatusMsg(data.message);
+      confetti({ particleCount: 55, spread: 70, origin: { y: 0.6 } });
+      await fetchEventData();
+    } catch (err: any) {
+      setStatusMsg(err.message);
+    } finally {
+      setAwardingId(null);
+    }
+  };
+
+  const handleRejectCertRequest = async (requestId: string, reason: string) => {
+    setAwardingId(requestId);
+    setStatusMsg(null);
+    try {
+      const res = await fetch('/api/event/subplatform', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          ...(isSuperAdmin ? { targetEventName: superAdminEventScope } : {}),
+          action: 'REJECT_CERT_REQUEST',
+          requestId,
+          reason,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Failed to decline request.');
+      setStatusMsg(data.message);
+      await fetchEventData();
+    } catch (err: any) {
+      setStatusMsg(err.message);
+    } finally {
+      setAwardingId(null);
+    }
+  };
+
+  const handleBulkApproveCertRequests = async () => {
+    if (!confirm('Approve all pending multi-track / option certificate requests for this event?')) return;
+    setAwardingId('bulk_requests');
+    setStatusMsg(null);
+    try {
+      const res = await fetch('/api/event/subplatform', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          ...(isSuperAdmin ? { targetEventName: superAdminEventScope } : {}),
+          action: 'BULK_APPROVE_CERT_REQUESTS',
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Bulk track approval failed.');
+      setStatusMsg(data.message);
+      confetti({ particleCount: 70, spread: 80, origin: { y: 0.55 } });
+      await fetchEventData();
+    } catch (err: any) {
+      setStatusMsg(err.message);
+    } finally {
+      setAwardingId(null);
+    }
   };
 
   // Save Certificate Template Design
@@ -1311,6 +1499,10 @@ export default function EventSubplatformWorkspace({
         showTeamLine,
         customFooterText,
         textOffsetY,
+        textStyles,
+        signatureYOffset,
+        bottomLogosYOffset,
+        certificateOptions,
         isCleanDraft: true,
       };
 
@@ -1318,6 +1510,9 @@ export default function EventSubplatformWorkspace({
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
+          ...(isSuperAdmin && superAdminEventScope !== '__ALL__'
+            ? { targetEventName: superAdminEventScope }
+            : {}),
           certOrientation: orientation,
           certBgStyle: bgStyle,
           certFontStyle: fontStyle,
@@ -1333,7 +1528,7 @@ export default function EventSubplatformWorkspace({
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'Failed to save template.');
-      setStatusMsg('Certificate template design saved successfully for your event!');
+      setStatusMsg('Certificate template design & track options saved successfully!');
       if (onTemplateSaved && data.user) onTemplateSaved(data.user);
     } catch (err: any) {
       setStatusMsg(err.message);
@@ -1372,8 +1567,63 @@ export default function EventSubplatformWorkspace({
     bodyTextColor: bodyTextColor || undefined,
     customBgColor: customBgColor || undefined,
     textOffsetY,
+    textStyles,
+    signatureYOffset,
+    bottomLogosYOffset,
+    certificateOptions,
     signatures,
     isCleanDraft: true,
+  };
+
+  const activeOptionObj =
+    activeOptionId === '__MASTER__'
+      ? null
+      : certificateOptions.find((o) => o.id === activeOptionId) || null;
+  const studioDesign: CertificateTemplateConfig = activeOptionObj
+    ? resolveOptionCertTemplate(templateConfig, activeOptionObj) || templateConfig
+    : templateConfig;
+
+  const updateStudioFields = (patch: Partial<CertificateTemplateConfig>) => {
+    if (activeOptionObj) {
+      handleUpdateCertificateOption(activeOptionObj.id, {
+        template: {
+          ...(activeOptionObj.template || {}),
+          ...patch,
+        },
+      });
+      return;
+    }
+    if (patch.orientation !== undefined) setOrientation(patch.orientation);
+    if (patch.bgStyle !== undefined) setBgStyle(patch.bgStyle as any);
+    if (patch.fontStyle !== undefined) setFontStyle(patch.fontStyle);
+    if (patch.accentColor !== undefined) setAccentColor(patch.accentColor);
+    if (patch.customBgColor !== undefined) setCustomBgColor(patch.customBgColor);
+    if (patch.titleColor !== undefined) setTitleColor(patch.titleColor);
+    if (patch.bodyTextColor !== undefined) setBodyTextColor(patch.bodyTextColor);
+    if (patch.customTitle !== undefined) setCustomTitle(patch.customTitle);
+    if (patch.presentedToLabel !== undefined) setPresentedToLabel(patch.presentedToLabel);
+    if (patch.showTeamLine !== undefined) setShowTeamLine(patch.showTeamLine);
+    if (patch.customRibbonText !== undefined) setCustomRibbonText(patch.customRibbonText);
+    if (patch.customBodyText !== undefined) setCustomBodyText(patch.customBodyText);
+    if (patch.customFooterText !== undefined) setCustomFooterText(patch.customFooterText);
+    if (patch.textOffsetY !== undefined) setTextOffsetY(patch.textOffsetY);
+    if (patch.textStyles !== undefined) setTextStyles(patch.textStyles);
+    if (patch.signatureYOffset !== undefined) setSignatureYOffset(patch.signatureYOffset);
+    if (patch.bottomLogosYOffset !== undefined) setBottomLogosYOffset(patch.bottomLogosYOffset);
+  };
+
+  const updateActiveTextStyleBlock = (
+    blockKey: CertificateTextStyleKey,
+    patch: Partial<CertificateTextBlockStyle>
+  ) => {
+    const baseMap = studioDesign.textStyles || {};
+    const prevBlock = baseMap[blockKey] || {};
+    updateStudioFields({
+      textStyles: {
+        ...baseMap,
+        [blockKey]: { ...prevBlock, ...patch },
+      },
+    });
   };
 
   const renderLogoPositionControls = ({
@@ -1488,9 +1738,12 @@ export default function EventSubplatformWorkspace({
       Boolean(p.submissionFileUrl || p.submissionGithubUrl || p.submittedAt) &&
       (!p.submissionStatus || p.submissionStatus === 'PENDING_REVIEW')
   ).length;
-  const pendingCertRequestsCount = allParticipants.filter(
-    (p) => p.certificateStatus === 'PENDING_APPROVAL'
+  const pendingTrackCertRequestsCount = eventCertRequests.filter(
+    (cr) => cr.status === 'PENDING_APPROVAL'
   ).length;
+  const pendingCertRequestsCount =
+    allParticipants.filter((p) => p.certificateStatus === 'PENDING_APPROVAL').length +
+    pendingTrackCertRequestsCount;
   const activeTicketUser =
     ticketEligibleUsers.find(
       (p) => (p.enrollmentId || p.id) === selectedTicketUserId || p.id === selectedTicketUserId
@@ -2032,6 +2285,140 @@ export default function EventSubplatformWorkspace({
               )}
             </div>
           </div>
+
+          {/* MULTI-TRACK / OPTION CERTIFICATE REQUESTS QUEUE */}
+          {!isEvaluator && (
+            <div className="rounded-2xl bg-slate-900/70 border border-emerald-500/30 overflow-hidden">
+              <div className="p-4 border-b border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-2 bg-emerald-950/20">
+                <div>
+                  <h4 className="text-xs font-mono uppercase font-bold text-emerald-300 flex items-center gap-2">
+                    <Award className="w-4 h-4 text-emerald-400" />
+                    <span>
+                      Track &amp; Option Certificate Requests ({eventCertRequests.length})
+                    </span>
+                  </h4>
+                  <p className="text-[11px] text-slate-400">
+                    Requests submitted by participants for Hackathon, Summit, Workshop, Conference, or custom event tracks.
+                  </p>
+                </div>
+                {pendingTrackCertRequestsCount > 0 && (
+                  <button
+                    type="button"
+                    onClick={handleBulkApproveCertRequests}
+                    disabled={awardingId === 'bulk_requests'}
+                    className="px-3 py-1.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-[11px] font-extrabold shadow inline-flex items-center gap-1.5 shrink-0 disabled:opacity-50"
+                  >
+                    <CheckCircle2 className="w-3.5 h-3.5" />
+                    <span>Approve All {pendingTrackCertRequestsCount} Track Requests</span>
+                  </button>
+                )}
+              </div>
+
+              {eventCertRequests.length === 0 ? (
+                <div className="p-4 text-[11px] text-slate-400">
+                  No separate track certificate requests yet. Create Certificate Options (Hackathon, Summit, Workshop, Conference) in{' '}
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('CERTIFICATES')}
+                    className="text-purple-300 underline font-semibold"
+                  >
+                    Certificate Studio
+                  </button>{' '}
+                  so participants can request multiple certificates.
+                </div>
+              ) : (
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-xs">
+                    <thead className="bg-slate-950/80 text-slate-400 font-mono text-[10px] uppercase border-b border-slate-800">
+                      <tr>
+                        <th className="p-3">Participant</th>
+                        <th className="p-3">Certificate Option / Track</th>
+                        <th className="p-3">Affiliation &amp; Team</th>
+                        <th className="p-3 text-center">Status / ID</th>
+                        <th className="p-3 text-right">Action</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-800/60">
+                      {eventCertRequests.map((cr) => (
+                        <tr key={cr.id} className="hover:bg-slate-800/35">
+                          <td className="p-3">
+                            <div className="font-bold text-white">{cr.userName || 'Participant'}</div>
+                            <div className="text-[10px] text-slate-400">{cr.userEmail}</div>
+                          </td>
+                          <td className="p-3">
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-purple-500/15 border border-purple-500/30 text-purple-200 font-bold text-[10px] mb-0.5">
+                              {cr.optionType}
+                            </span>
+                            <div className="text-slate-200 font-semibold text-xs">{cr.optionLabel}</div>
+                          </td>
+                          <td className="p-3 text-[11px] text-slate-300">
+                            <div>{cr.college || cr.organization || '—'}</div>
+                            {cr.teamName && (
+                              <div className="text-[10px] text-cyan-300 font-mono">Team: {cr.teamName}</div>
+                            )}
+                          </td>
+                          <td className="p-3 text-center">
+                            {cr.status === 'APPROVED' ? (
+                              <div className="space-y-0.5">
+                                <span className="inline-flex px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 text-[10px] font-bold">
+                                  APPROVED
+                                </span>
+                                {cr.certificateId && (
+                                  <div className="text-[10px] font-mono text-cyan-300">{cr.certificateId}</div>
+                                )}
+                              </div>
+                            ) : cr.status === 'REJECTED' ? (
+                              <span className="inline-flex px-2 py-0.5 rounded bg-rose-500/15 text-rose-300 border border-rose-500/30 text-[10px] font-bold">
+                                DECLINED
+                              </span>
+                            ) : (
+                              <span className="inline-flex px-2 py-0.5 rounded bg-amber-500/15 text-amber-300 border border-amber-500/30 text-[10px] font-bold animate-pulse">
+                                PENDING APPROVAL
+                              </span>
+                            )}
+                          </td>
+                          <td className="p-3 text-right">
+                            {cr.status !== 'APPROVED' ? (
+                              <div className="inline-flex items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  disabled={awardingId === cr.id}
+                                  onClick={() => handleApproveCertRequest(cr.id, cr.awardLevel || 'PARTICIPATION')}
+                                  className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-[10px] font-bold disabled:opacity-50"
+                                >
+                                  Approve &amp; Issue
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={awardingId === cr.id}
+                                  onClick={() =>
+                                    handleRejectCertRequest(cr.id, 'Track participation could not be verified.')
+                                  }
+                                  className="px-2 py-1 rounded-lg bg-slate-800 hover:bg-rose-950/60 text-rose-300 border border-slate-700 text-[10px] font-bold"
+                                >
+                                  Decline
+                                </button>
+                              </div>
+                            ) : (
+                              <a
+                                href={`/verify/${cr.certificateId}`}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="inline-flex items-center gap-1 text-[10px] font-mono text-emerald-300 hover:underline"
+                              >
+                                <ExternalLink className="w-3 h-3" />
+                                <span>Verify ID</span>
+                              </a>
+                            )}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+          )}
 
           {/* LEADERBOARD TABLE */}
           <div className="rounded-2xl bg-slate-900/60 border border-slate-800 overflow-hidden">
@@ -3844,6 +4231,162 @@ export default function EventSubplatformWorkspace({
                   </button>
                 </div>
 
+                {/* Participation & Track Certificate Options Designer */}
+                <div className="p-3 rounded-xl bg-slate-950/90 border border-purple-500/30 space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-mono font-bold uppercase text-purple-300">
+                      Participation &amp; Track Options ({certificateOptions.length})
+                    </span>
+                    <span className="text-[10px] text-slate-400">
+                      Master logos auto-sync
+                    </span>
+                  </div>
+
+                  {/* Option / Track Pill Selector */}
+                  <div className="flex flex-wrap gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => setActiveOptionId('__MASTER__')}
+                      className={`px-2.5 py-1 rounded-lg text-[10px] font-bold border transition-all ${
+                        activeOptionId === '__MASTER__'
+                          ? 'bg-cyan-600 text-white border-cyan-400 shadow'
+                          : 'bg-slate-900 text-slate-300 border-slate-700 hover:text-white'
+                      }`}
+                    >
+                      Master Event Template
+                    </button>
+                    {certificateOptions.map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => setActiveOptionId(opt.id)}
+                        className={`px-2.5 py-1 rounded-lg text-[10px] font-bold border transition-all inline-flex items-center gap-1 ${
+                          activeOptionId === opt.id
+                            ? 'bg-purple-600 text-white border-purple-400 shadow'
+                            : opt.enabled
+                            ? 'bg-slate-900 text-purple-200 border-slate-700 hover:border-purple-500/50'
+                            : 'bg-slate-900/50 text-slate-500 border-slate-800 line-through'
+                        }`}
+                      >
+                        <span>{opt.label}</span>
+                      </button>
+                    ))}
+                  </div>
+
+                  {/* Quick Add Track Presets */}
+                  <div className="flex flex-wrap items-center gap-1 pt-1 border-t border-slate-800/80">
+                    <span className="text-[10px] text-slate-500 mr-0.5">+ Option:</span>
+                    {(['Hackathon', 'Summit', 'Workshop', 'Conference', 'Tech Talks'] as const).map((presetType) => (
+                      <button
+                        key={presetType}
+                        type="button"
+                        onClick={() => handleAddCertificateOption(presetType)}
+                        className="px-2 py-0.5 rounded bg-slate-900 hover:bg-purple-950/60 border border-slate-700 hover:border-purple-500/50 text-[10px] font-semibold text-cyan-300"
+                      >
+                        +{presetType}
+                      </button>
+                    ))}
+                  </div>
+
+                  {/* Custom Option Builder */}
+                  <div className="flex items-center gap-1.5">
+                    <select
+                      value={newOptionCustomType}
+                      onChange={(e) => setNewOptionCustomType(e.target.value)}
+                      className="px-2 py-1 rounded-lg bg-slate-900 border border-slate-700 text-white text-[10px] outline-none"
+                    >
+                      {CERTIFICATE_OPTION_TYPES.map((t) => (
+                        <option key={t} value={t}>
+                          {t}
+                        </option>
+                      ))}
+                    </select>
+                    <input
+                      type="text"
+                      value={newOptionCustomLabel}
+                      onChange={(e) => setNewOptionCustomLabel(e.target.value)}
+                      placeholder="Custom option label..."
+                      className="min-w-0 flex-1 px-2.5 py-1 rounded-lg bg-slate-900 border border-slate-700 text-white text-[10px] outline-none focus:border-purple-400"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => handleAddCertificateOption(newOptionCustomType, newOptionCustomLabel)}
+                      className="px-2.5 py-1 rounded-lg bg-purple-600 hover:bg-purple-500 text-white text-[10px] font-bold shrink-0"
+                    >
+                      Add
+                    </button>
+                  </div>
+
+                  {/* Active Option Properties Bar */}
+                  {activeOptionObj && (
+                    <div className="p-2.5 rounded-lg bg-purple-950/35 border border-purple-500/30 space-y-2 text-[11px]">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-bold text-purple-200 truncate">
+                          Editing Option: {activeOptionObj.label}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => handleRemoveCertificateOption(activeOptionObj.id)}
+                          className="text-rose-400 hover:text-rose-300 text-[10px] font-bold inline-flex items-center gap-0.5 shrink-0"
+                        >
+                          <Trash2 className="w-3 h-3" />
+                          <span>Remove</span>
+                        </button>
+                      </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                        <input
+                          type="text"
+                          value={activeOptionObj.label}
+                          onChange={(e) =>
+                            handleUpdateCertificateOption(activeOptionObj.id, { label: e.target.value })
+                          }
+                          placeholder="Track / Certificate Name"
+                          className="px-2 py-1 rounded bg-slate-900 border border-slate-700 text-white text-[11px] outline-none"
+                        />
+                        <select
+                          value={activeOptionObj.optionType}
+                          onChange={(e) =>
+                            handleUpdateCertificateOption(activeOptionObj.id, { optionType: e.target.value })
+                          }
+                          className="px-2 py-1 rounded bg-slate-900 border border-slate-700 text-white text-[11px] outline-none"
+                        >
+                          {CERTIFICATE_OPTION_TYPES.map((t) => (
+                            <option key={t} value={t}>
+                              {t}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] text-slate-300">
+                        <label className="flex items-center gap-1.5 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={activeOptionObj.enabled !== false}
+                            onChange={(e) =>
+                              handleUpdateCertificateOption(activeOptionObj.id, { enabled: e.target.checked })
+                            }
+                            className="accent-emerald-400"
+                          />
+                          <span>Open for participant requests</span>
+                        </label>
+                        <label className="flex items-center gap-1.5 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={activeOptionObj.inheritLogosFromBase !== false}
+                            onChange={(e) =>
+                              handleUpdateCertificateOption(activeOptionObj.id, {
+                                inheritLogosFromBase: e.target.checked,
+                              })
+                            }
+                            className="accent-purple-400"
+                          />
+                          <span>Inherit Master Logos &amp; Signatures</span>
+                        </label>
+                      </div>
+                    </div>
+                  )}
+                </div>
+
                 {/* Sub-tab Navigation */}
                 <div className="grid grid-cols-4 gap-1 p-1 bg-slate-950 rounded-xl border border-slate-800 text-[11px] font-bold">
                   <button
@@ -3903,9 +4446,9 @@ export default function EventSubplatformWorkspace({
                       <div className="grid grid-cols-2 gap-2">
                         <button
                           type="button"
-                          onClick={() => setOrientation('landscape')}
+                          onClick={() => updateStudioFields({ orientation: 'landscape' })}
                           className={`p-2.5 rounded-xl text-xs font-bold border transition-all ${
-                            orientation === 'landscape'
+                            (studioDesign.orientation || 'landscape') === 'landscape'
                               ? 'bg-purple-600/30 border-purple-400 text-white shadow'
                               : 'bg-slate-950 border-slate-800 text-slate-400'
                           }`}
@@ -3914,15 +4457,42 @@ export default function EventSubplatformWorkspace({
                         </button>
                         <button
                           type="button"
-                          onClick={() => setOrientation('portrait')}
+                          onClick={() => updateStudioFields({ orientation: 'portrait' })}
                           className={`p-2.5 rounded-xl text-xs font-bold border transition-all ${
-                            orientation === 'portrait'
+                            studioDesign.orientation === 'portrait'
                               ? 'bg-purple-600/30 border-purple-400 text-white shadow'
                               : 'bg-slate-950 border-slate-800 text-slate-400'
                           }`}
                         >
                           Portrait (Vertical)
                         </button>
+                      </div>
+                    </div>
+
+                    {/* Global Typography Font Family */}
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-300 mb-1.5">
+                        Certificate Typography Style
+                      </label>
+                      <div className="grid grid-cols-3 gap-1.5">
+                        {([
+                          { id: 'modern', label: 'Modern Sans' },
+                          { id: 'royal', label: 'Royal Serif' },
+                          { id: 'classic', label: 'Classic Editorial' },
+                        ] as const).map((f) => (
+                          <button
+                            key={f.id}
+                            type="button"
+                            onClick={() => updateStudioFields({ fontStyle: f.id })}
+                            className={`p-2 rounded-xl text-[11px] font-bold border transition-all ${
+                              (studioDesign.fontStyle || 'modern') === f.id
+                                ? 'bg-cyan-600/30 border-cyan-400 text-white shadow'
+                                : 'bg-slate-950 border-slate-800 text-slate-400 hover:text-white'
+                            }`}
+                          >
+                            {f.label}
+                          </button>
+                        ))}
                       </div>
                     </div>
 
@@ -3936,9 +4506,9 @@ export default function EventSubplatformWorkspace({
                           <button
                             key={bg}
                             type="button"
-                            onClick={() => setBgStyle(bg)}
+                            onClick={() => updateStudioFields({ bgStyle: bg })}
                             className={`p-2 rounded-xl text-xs font-bold capitalize border transition-all ${
-                              bgStyle === bg
+                              (studioDesign.bgStyle || 'classic') === bg
                                 ? 'bg-purple-600/30 border-purple-400 text-white shadow'
                                 : 'bg-slate-950 border-slate-800 text-slate-400 hover:text-white'
                             }`}
@@ -3955,8 +4525,8 @@ export default function EventSubplatformWorkspace({
                         <span className="text-xs font-semibold text-slate-300">Custom Background Color</span>
                         <input
                           type="color"
-                          value={customBgColor || '#FFFFFF'}
-                          onChange={(e) => setCustomBgColor(e.target.value)}
+                          value={studioDesign.customBgColor || '#FFFFFF'}
+                          onChange={(e) => updateStudioFields({ customBgColor: e.target.value })}
                           className="w-7 h-7 rounded border border-slate-700 bg-transparent cursor-pointer"
                         />
                       </div>
@@ -3965,16 +4535,16 @@ export default function EventSubplatformWorkspace({
                           <button
                             key={c}
                             type="button"
-                            onClick={() => setCustomBgColor(c)}
+                            onClick={() => updateStudioFields({ customBgColor: c })}
                             style={{ backgroundColor: c }}
                             className="w-5 h-5 rounded-full border border-slate-600 hover:scale-110 transition-transform"
                             title={c}
                           />
                         ))}
-                        {customBgColor && (
+                        {studioDesign.customBgColor && (
                           <button
                             type="button"
-                            onClick={() => setCustomBgColor('')}
+                            onClick={() => updateStudioFields({ customBgColor: '' })}
                             className="text-[10px] text-slate-500 hover:text-slate-300 ml-auto"
                           >
                             Clear
@@ -3992,14 +4562,14 @@ export default function EventSubplatformWorkspace({
                         <div className="flex items-center gap-2">
                           <input
                             type="color"
-                            value={titleColor || (bgStyle === 'dark' ? '#FFFFFF' : '#0F172A')}
-                            onChange={(e) => setTitleColor(e.target.value)}
+                            value={studioDesign.titleColor || (studioDesign.bgStyle === 'dark' ? '#FFFFFF' : '#0F172A')}
+                            onChange={(e) => updateStudioFields({ titleColor: e.target.value })}
                             className="w-6 h-6 rounded border border-slate-700 bg-transparent cursor-pointer"
                           />
-                          {titleColor && (
+                          {studioDesign.titleColor && (
                             <button
                               type="button"
-                              onClick={() => setTitleColor('')}
+                              onClick={() => updateStudioFields({ titleColor: '' })}
                               className="text-[10px] text-slate-500 hover:text-slate-300"
                             >
                               Reset
@@ -4013,14 +4583,14 @@ export default function EventSubplatformWorkspace({
                         <div className="flex items-center gap-2">
                           <input
                             type="color"
-                            value={bodyTextColor || (bgStyle === 'dark' ? '#CBD5E1' : '#334155')}
-                            onChange={(e) => setBodyTextColor(e.target.value)}
+                            value={studioDesign.bodyTextColor || (studioDesign.bgStyle === 'dark' ? '#CBD5E1' : '#334155')}
+                            onChange={(e) => updateStudioFields({ bodyTextColor: e.target.value })}
                             className="w-6 h-6 rounded border border-slate-700 bg-transparent cursor-pointer"
                           />
-                          {bodyTextColor && (
+                          {studioDesign.bodyTextColor && (
                             <button
                               type="button"
-                              onClick={() => setBodyTextColor('')}
+                              onClick={() => updateStudioFields({ bodyTextColor: '' })}
                               className="text-[10px] text-slate-500 hover:text-slate-300"
                             >
                               Reset
@@ -4033,8 +4603,8 @@ export default function EventSubplatformWorkspace({
                         <span className="text-slate-400">Accent / Ribbon Color</span>
                         <input
                           type="color"
-                          value={accentColor}
-                          onChange={(e) => setAccentColor(e.target.value)}
+                          value={studioDesign.accentColor || '#067F92'}
+                          onChange={(e) => updateStudioFields({ accentColor: e.target.value })}
                           className="w-6 h-6 rounded border border-slate-700 bg-transparent cursor-pointer"
                         />
                       </div>
@@ -4631,7 +5201,7 @@ export default function EventSubplatformWorkspace({
                   </div>
                 )}
 
-                {/* SUBTAB 4: FREE TEXTS & VERTICAL SPACING */}
+                {/* SUBTAB 4: FREE TEXTS, FONT SIZES, STYLES, POSITIONS & SPACING */}
                 {studioSubTab === 'TEXTS' && (
                   <div className="space-y-3 animate-in fade-in duration-150">
                     <div>
@@ -4643,8 +5213,8 @@ export default function EventSubplatformWorkspace({
                       </div>
                       <textarea
                         rows={2}
-                        value={customTitle}
-                        onChange={(e) => setCustomTitle(e.target.value)}
+                        value={studioDesign.customTitle || ''}
+                        onChange={(e) => updateStudioFields({ customTitle: e.target.value })}
                         placeholder="CERTIFICATE OF PARTICIPATION"
                         className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-white text-xs leading-relaxed outline-none focus:border-purple-400 resize-y"
                       />
@@ -4657,8 +5227,8 @@ export default function EventSubplatformWorkspace({
                         </label>
                         <input
                           type="text"
-                          value={presentedToLabel}
-                          onChange={(e) => setPresentedToLabel(e.target.value)}
+                          value={studioDesign.presentedToLabel ?? 'This certificate is presented to'}
+                          onChange={(e) => updateStudioFields({ presentedToLabel: e.target.value })}
                           placeholder="This certificate is presented to"
                           className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-white text-xs outline-none focus:border-purple-400"
                         />
@@ -4670,8 +5240,8 @@ export default function EventSubplatformWorkspace({
                         </label>
                         <input
                           type="text"
-                          value={customRibbonText}
-                          onChange={(e) => setCustomRibbonText(e.target.value)}
+                          value={studioDesign.customRibbonText || ''}
+                          onChange={(e) => updateStudioFields({ customRibbonText: e.target.value })}
                           placeholder="Optional pill text (blank = none)"
                           className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-white text-xs outline-none focus:border-purple-400"
                         />
@@ -4686,14 +5256,14 @@ export default function EventSubplatformWorkspace({
                         <button
                           type="button"
                           onClick={() => {
-                            setCustomTitle('CERTIFICATE OF PARTICIPATION');
-                            setPresentedToLabel('This certificate is presented to');
-                            setCustomRibbonText('');
-                            setCustomBodyText(
-                              `for participating in ${eventTitle || "Future Tech Summit ’26"}, held at ${
+                            updateStudioFields({
+                              customTitle: 'CERTIFICATE OF PARTICIPATION',
+                              presentedToLabel: 'This certificate is presented to',
+                              customRibbonText: '',
+                              customBodyText: `for participating in ${eventTitle || "Future Tech Summit ’26"}, held at ${
                                 hostUser.college || hostUser.organization || 'Woxsen University'
-                              } on ${eventDates && eventDates !== 'Upcoming' ? eventDates : '8–9 December 2026'}.\n\nAs part of the summit, the participant attended the Tech Talks and the hands-on workshop Agentic AI Using n8n, and participated in the Agentic X 2.0 Hackathon.`
-                            );
+                              } on ${eventDates && eventDates !== 'Upcoming' ? eventDates : '8–9 December 2026'}.\n\nAs part of the summit, the participant attended the Tech Talks and the hands-on workshop Agentic AI Using n8n, and participated in the Agentic X 2.0 Hackathon.`,
+                            });
                           }}
                           className="px-2 py-0.5 rounded bg-cyan-950/70 hover:bg-cyan-900/80 text-cyan-300 border border-cyan-800/80 text-[10px] font-semibold"
                         >
@@ -4703,8 +5273,8 @@ export default function EventSubplatformWorkspace({
                       <textarea
                         ref={bodyTextareaRef}
                         rows={5}
-                        value={customBodyText}
-                        onChange={(e) => setCustomBodyText(e.target.value)}
+                        value={studioDesign.customBodyText || ''}
+                        onChange={(e) => updateStudioFields({ customBodyText: e.target.value })}
                         placeholder={`Press Enter for separate lines and paragraphs.\nExample:\nfor participating in {event}, held on {dates}.\n\nAttended Tech Talks and hands-on Agentic AI Using n8n workshop.`}
                         className="w-full p-2.5 rounded-xl bg-slate-950 border border-slate-700 text-white text-xs leading-relaxed outline-none focus:border-purple-400 resize-y whitespace-pre-wrap"
                       />
@@ -4733,8 +5303,8 @@ export default function EventSubplatformWorkspace({
                       <label className="flex items-center gap-2 text-[11px] text-slate-300 cursor-pointer">
                         <input
                           type="checkbox"
-                          checked={showTeamLine}
-                          onChange={(e) => setShowTeamLine(e.target.checked)}
+                          checked={studioDesign.showTeamLine ?? true}
+                          onChange={(e) => updateStudioFields({ showTeamLine: e.target.checked })}
                           className="accent-purple-400 rounded"
                         />
                         <span>Show Team line below body paragraph (if team exists)</span>
@@ -4747,35 +5317,299 @@ export default function EventSubplatformWorkspace({
                       </label>
                       <textarea
                         rows={2}
-                        value={customFooterText}
-                        onChange={(e) => setCustomFooterText(e.target.value)}
+                        value={studioDesign.customFooterText || ''}
+                        onChange={(e) => updateStudioFields({ customFooterText: e.target.value })}
                         placeholder="e.g. Approved by AICTE • Affiliated to University"
                         className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-white text-xs leading-relaxed outline-none focus:border-purple-400 resize-y"
                       />
                     </div>
 
-                    {/* Vertical Content Spacing Offset */}
-                    <div className="p-3 rounded-xl bg-slate-950 border border-slate-800 space-y-1.5">
-                      <div className="flex items-center justify-between text-xs text-slate-300">
-                        <span className="font-semibold flex items-center gap-1.5">
-                          <Move className="w-3 h-3 text-cyan-400" />
-                          <span>Vertical Content Offset</span>
-                        </span>
-                        <span className="font-mono text-cyan-300 text-[11px]">{textOffsetY}px</span>
-                      </div>
-                      <input
-                        type="range"
-                        min="-100"
-                        max="100"
-                        step="5"
-                        value={textOffsetY}
-                        onChange={(e) => setTextOffsetY(Number(e.target.value))}
-                        className="w-full accent-cyan-400"
-                      />
-                      <span className="text-[10px] text-slate-500 block">
-                        Move the text block up/down to balance spacing with your uploaded logos.
-                      </span>
-                    </div>
+                    {/* Per-Text Element Font Size, Style, Position (Up/Down) & Spacing Tuner */}
+                    {(() => {
+                      const BLOCK_META: Record<
+                        CertificateTextStyleKey,
+                        { label: string; minSz: number; maxSz: number; defaultSz: number; defaultMult: number }
+                      > = {
+                        title: { label: 'Main Title', minSz: 54, maxSz: 140, defaultSz: 102, defaultMult: 1.18 },
+                        presentedTo: { label: 'Intro Line', minSz: 24, maxSz: 70, defaultSz: 44, defaultMult: 1.25 },
+                        ribbon: { label: 'Ribbon Pill', minSz: 28, maxSz: 72, defaultSz: 48, defaultMult: 1.28 },
+                        name: { label: 'Recipient Name', minSz: 72, maxSz: 180, defaultSz: 144, defaultMult: 1.15 },
+                        organization: { label: 'Org / Univ', minSz: 32, maxSz: 84, defaultSz: 56, defaultMult: 1.28 },
+                        body: { label: 'Body Text', minSz: 30, maxSz: 76, defaultSz: 54, defaultMult: 1.38 },
+                        footer: { label: 'Footer Note', minSz: 20, maxSz: 56, defaultSz: 32, defaultMult: 1.38 },
+                      };
+                      const meta = BLOCK_META[activeTextBlock];
+                      const activeBlk = studioDesign.textStyles?.[activeTextBlock] || {};
+
+                      return (
+                        <div className="p-3 rounded-xl bg-slate-950 border border-purple-500/30 space-y-2.5">
+                          <div className="flex items-center justify-between">
+                            <span className="text-xs font-bold text-purple-300 flex items-center gap-1.5">
+                              <SlidersHorizontal className="w-3.5 h-3.5 text-cyan-400" />
+                              <span>Font Size, Style, Up/Down &amp; Spacing</span>
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                updateStudioFields({
+                                  textStyles: {},
+                                  textOffsetY: 0,
+                                  signatureYOffset: 0,
+                                  bottomLogosYOffset: 0,
+                                })
+                              }
+                              className="text-[10px] text-slate-400 hover:text-cyan-300"
+                            >
+                              Reset All
+                            </button>
+                          </div>
+
+                          <div className="flex flex-wrap gap-1">
+                            {(Object.keys(BLOCK_META) as CertificateTextStyleKey[]).map((key) => (
+                              <button
+                                key={key}
+                                type="button"
+                                onClick={() => setActiveTextBlock(key)}
+                                className={`px-2 py-1 rounded-lg text-[10px] font-bold border transition-all ${
+                                  activeTextBlock === key
+                                    ? 'bg-cyan-600 border-cyan-400 text-white'
+                                    : 'bg-slate-900 border-slate-800 text-slate-400 hover:text-white'
+                                }`}
+                              >
+                                {BLOCK_META[key].label}
+                              </button>
+                            ))}
+                          </div>
+
+                          {/* Style & Case Controls */}
+                          <div className="grid grid-cols-2 gap-2">
+                            <div>
+                              <span className="text-[10px] text-slate-400 block mb-0.5">Font Style</span>
+                              <select
+                                value={activeBlk.fontStyle || 'inherit'}
+                                onChange={(e) =>
+                                  updateActiveTextStyleBlock(activeTextBlock, {
+                                    fontStyle: e.target.value as any,
+                                  })
+                                }
+                                className="w-full px-2 py-1 rounded-lg bg-slate-900 border border-slate-700 text-white text-[11px] outline-none"
+                              >
+                                <option value="inherit">Theme Default</option>
+                                <option value="modern">Modern Sans</option>
+                                <option value="royal">Royal Serif</option>
+                                <option value="classic">Classic Editorial</option>
+                              </select>
+                            </div>
+                            <div>
+                              <span className="text-[10px] text-slate-400 block mb-0.5">Weight</span>
+                              <select
+                                value={activeBlk.fontWeight || ''}
+                                onChange={(e) =>
+                                  updateActiveTextStyleBlock(activeTextBlock, {
+                                    fontWeight: (e.target.value || undefined) as any,
+                                  })
+                                }
+                                className="w-full px-2 py-1 rounded-lg bg-slate-900 border border-slate-700 text-white text-[11px] outline-none"
+                              >
+                                <option value="">Auto Weight</option>
+                                <option value="normal">Regular (400)</option>
+                                <option value="medium">Medium (500)</option>
+                                <option value="semibold">SemiBold (600)</option>
+                                <option value="bold">Bold (700)</option>
+                                <option value="extrabold">ExtraBold (800)</option>
+                              </select>
+                            </div>
+                          </div>
+
+                          <div className="flex items-center gap-3 text-[11px] text-slate-300">
+                            <label className="flex items-center gap-1.5 cursor-pointer">
+                              <input
+                                type="checkbox"
+                                checked={Boolean(activeBlk.italic)}
+                                onChange={(e) =>
+                                  updateActiveTextStyleBlock(activeTextBlock, { italic: e.target.checked })
+                                }
+                                className="accent-cyan-400"
+                              />
+                              <span className="italic font-serif">Italic</span>
+                            </label>
+                            <label className="flex items-center gap-1.5 cursor-pointer">
+                              <input
+                                type="checkbox"
+                                checked={Boolean(activeBlk.uppercase)}
+                                onChange={(e) =>
+                                  updateActiveTextStyleBlock(activeTextBlock, { uppercase: e.target.checked })
+                                }
+                                className="accent-purple-400"
+                              />
+                              <span className="uppercase text-[10px] font-bold">ALL CAPS</span>
+                            </label>
+                          </div>
+
+                          {/* Font Size, Up/Down Y-Offset, Line Spacing, Gap Below */}
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-[11px]">
+                            <div>
+                              <div className="flex justify-between text-slate-300 mb-0.5">
+                                <span>Font Size</span>
+                                <span className="font-mono text-cyan-300">
+                                  {activeBlk.fontSize || meta.defaultSz}px
+                                </span>
+                              </div>
+                              <input
+                                type="range"
+                                min={meta.minSz}
+                                max={meta.maxSz}
+                                step="2"
+                                value={activeBlk.fontSize || meta.defaultSz}
+                                onChange={(e) =>
+                                  updateActiveTextStyleBlock(activeTextBlock, {
+                                    fontSize: Number(e.target.value),
+                                  })
+                                }
+                                className="w-full accent-cyan-400"
+                              />
+                            </div>
+
+                            <div>
+                              <div className="flex justify-between text-slate-300 mb-0.5">
+                                <span>Move Up / Down</span>
+                                <span className="font-mono text-purple-300">{activeBlk.yOffset || 0}px</span>
+                              </div>
+                              <div className="flex items-center gap-1">
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    updateActiveTextStyleBlock(activeTextBlock, {
+                                      yOffset: Math.max(-150, (activeBlk.yOffset || 0) - 5),
+                                    })
+                                  }
+                                  className="px-1.5 py-0.5 rounded bg-slate-900 border border-slate-700 text-[10px] text-slate-300 hover:text-white"
+                                >
+                                  ↑
+                                </button>
+                                <input
+                                  type="range"
+                                  min="-150"
+                                  max="150"
+                                  step="5"
+                                  value={activeBlk.yOffset || 0}
+                                  onChange={(e) =>
+                                    updateActiveTextStyleBlock(activeTextBlock, {
+                                      yOffset: Number(e.target.value),
+                                    })
+                                  }
+                                  className="min-w-0 flex-1 accent-purple-400"
+                                />
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    updateActiveTextStyleBlock(activeTextBlock, {
+                                      yOffset: Math.min(150, (activeBlk.yOffset || 0) + 5),
+                                    })
+                                  }
+                                  className="px-1.5 py-0.5 rounded bg-slate-900 border border-slate-700 text-[10px] text-slate-300 hover:text-white"
+                                >
+                                  ↓
+                                </button>
+                              </div>
+                            </div>
+
+                            <div>
+                              <div className="flex justify-between text-slate-300 mb-0.5">
+                                <span>Line Height</span>
+                                <span className="font-mono text-cyan-300">
+                                  {(activeBlk.lineHeightMult || meta.defaultMult).toFixed(2)}x
+                                </span>
+                              </div>
+                              <input
+                                type="range"
+                                min="1.05"
+                                max="2.1"
+                                step="0.05"
+                                value={activeBlk.lineHeightMult || meta.defaultMult}
+                                onChange={(e) =>
+                                  updateActiveTextStyleBlock(activeTextBlock, {
+                                    lineHeightMult: Number(e.target.value),
+                                  })
+                                }
+                                className="w-full accent-cyan-400"
+                              />
+                            </div>
+
+                            <div>
+                              <div className="flex justify-between text-slate-300 mb-0.5">
+                                <span>Spacing Below</span>
+                                <span className="font-mono text-purple-300">{activeBlk.gapBelow || 0}px</span>
+                              </div>
+                              <input
+                                type="range"
+                                min="-40"
+                                max="120"
+                                step="5"
+                                value={activeBlk.gapBelow || 0}
+                                onChange={(e) =>
+                                  updateActiveTextStyleBlock(activeTextBlock, {
+                                    gapBelow: Number(e.target.value),
+                                  })
+                                }
+                                className="w-full accent-purple-400"
+                              />
+                            </div>
+                          </div>
+
+                          {/* Global & Lower Section Up / Down */}
+                          <div className="pt-2 border-t border-slate-800 space-y-2 text-[11px]">
+                            <div>
+                              <div className="flex justify-between text-slate-300">
+                                <span>Whole Text Block Offset (Up/Down)</span>
+                                <span className="font-mono text-cyan-300">{studioDesign.textOffsetY || 0}px</span>
+                              </div>
+                              <input
+                                type="range"
+                                min="-120"
+                                max="120"
+                                step="5"
+                                value={studioDesign.textOffsetY || 0}
+                                onChange={(e) => updateStudioFields({ textOffsetY: Number(e.target.value) })}
+                                className="w-full accent-cyan-400"
+                              />
+                            </div>
+                            <div className="grid grid-cols-2 gap-2">
+                              <div>
+                                <div className="flex justify-between text-slate-300">
+                                  <span>Signatures Y</span>
+                                  <span className="font-mono text-purple-300">{studioDesign.signatureYOffset || 0}px</span>
+                                </div>
+                                <input
+                                  type="range"
+                                  min="-120"
+                                  max="120"
+                                  step="5"
+                                  value={studioDesign.signatureYOffset || 0}
+                                  onChange={(e) => updateStudioFields({ signatureYOffset: Number(e.target.value) })}
+                                  className="w-full accent-purple-400"
+                                />
+                              </div>
+                              <div>
+                                <div className="flex justify-between text-slate-300">
+                                  <span>Bottom Logos Y</span>
+                                  <span className="font-mono text-cyan-300">{studioDesign.bottomLogosYOffset || 0}px</span>
+                                </div>
+                                <input
+                                  type="range"
+                                  min="-80"
+                                  max="80"
+                                  step="5"
+                                  value={studioDesign.bottomLogosYOffset || 0}
+                                  onChange={(e) => updateStudioFields({ bottomLogosYOffset: Number(e.target.value) })}
+                                  className="w-full accent-cyan-400"
+                                />
+                              </div>
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })()}
                   </div>
                 )}
 
@@ -4794,6 +5628,10 @@ export default function EventSubplatformWorkspace({
 
               {/* Live Preview Canvas (7 cols) */}
               {(() => {
+                const cleanStr = (v?: string | null) => {
+                  const s = (v || '').trim();
+                  return !s || /^(n\s*\/?\s*a|none|null|undefined|-+|_+|\.+)$/i.test(s) ? '' : s;
+                };
                 const realPool = eventUsers.filter((u) => u.role !== 'super_admin');
                 const participantPool = realPool.filter(
                   (u) => (u.category || 'PARTICIPANT') === 'PARTICIPANT'
@@ -4808,20 +5646,23 @@ export default function EventSubplatformWorkspace({
 
                 const previewName = activePreviewUser?.name || 'Pooja Sharma';
                 const previewCollege =
-                  activePreviewUser?.college ||
-                  activePreviewUser?.organization ||
-                  (!activePreviewUser ? hostUser.college || hostUser.organization || 'Technology Institute' : '');
+                  cleanStr(activePreviewUser?.college) ||
+                  cleanStr(activePreviewUser?.organization) ||
+                  (!activePreviewUser
+                    ? cleanStr(hostUser.college) || cleanStr(hostUser.organization) || 'Technology Institute'
+                    : '');
                 const previewOrg =
-                  activePreviewUser?.organization || activePreviewUser?.college || '';
+                  cleanStr(activePreviewUser?.organization) || cleanStr(activePreviewUser?.college);
                 const previewTeam = activePreviewUser
-                  ? activePreviewUser.teamName || ''
+                  ? cleanStr(activePreviewUser.teamName)
                   : 'Cyber Shields';
                 const previewTopic = activePreviewUser
-                  ? activePreviewUser.topicTitle || ''
+                  ? cleanStr(activePreviewUser.topicTitle)
                   : 'Quantum Cryptography in Edge Networks';
                 const previewCertId = activePreviewUser?.certificateId || 'AVX-PREVIEW-2026';
                 const resolvedDates =
                   eventDates && eventDates !== 'Upcoming' ? eventDates : '8–9 December 2026';
+                const activePreviewOri = studioDesign.orientation || orientation;
 
                 return (
                   <div className="lg:col-span-7 p-5 rounded-2xl bg-slate-900/60 border border-slate-800 space-y-4">
@@ -4830,7 +5671,10 @@ export default function EventSubplatformWorkspace({
                         <div>
                           <span className="text-xs font-mono text-purple-300 uppercase font-bold flex items-center gap-1.5">
                             <Eye className="w-3.5 h-3.5" />
-                            <span>Live Canvas Preview ({orientation})</span>
+                            <span>
+                              Live Canvas Preview ({activePreviewOri}
+                              {activeOptionObj ? ` • ${activeOptionObj.optionType}` : ''})
+                            </span>
                           </span>
                           <span className="text-[11px] text-slate-400">
                             Showing {activePreviewUser ? `live attendee: ${previewName}${previewCollege ? ` • ${previewCollege}` : ''}` : 'sample placeholder recipient'}
@@ -4870,16 +5714,19 @@ export default function EventSubplatformWorkspace({
                         >
                           <option value="__AUTO__">
                             {firstReal
-                              ? `Auto: ${firstReal.name}${firstReal.college || firstReal.organization ? ` (${firstReal.college || firstReal.organization})` : ''}`
+                              ? `Auto: ${firstReal.name}${cleanStr(firstReal.college) || cleanStr(firstReal.organization) ? ` (${cleanStr(firstReal.college) || cleanStr(firstReal.organization)})` : ''}`
                               : 'Auto: Sample Attendee (No registrations yet)'}
                           </option>
-                          {realPool.map((u) => (
-                            <option key={u.id} value={u.id}>
-                              {u.name}
-                              {u.college || u.organization ? ` — ${u.college || u.organization}` : ''}
-                              {u.category && u.category !== 'PARTICIPANT' ? ` [${u.category}]` : ''}
-                            </option>
-                          ))}
+                          {realPool.map((u) => {
+                            const orgTxt = cleanStr(u.college) || cleanStr(u.organization);
+                            return (
+                              <option key={u.id} value={u.id}>
+                                {u.name}
+                                {orgTxt ? ` — ${orgTxt}` : ''}
+                                {u.category && u.category !== 'PARTICIPANT' ? ` [${u.category}]` : ''}
+                              </option>
+                            );
+                          })}
                           <option value="__SAMPLE__">Sample Placeholder (Pooja Sharma)</option>
                         </select>
                       </div>
@@ -4893,16 +5740,16 @@ export default function EventSubplatformWorkspace({
                         topicTitle={previewTopic}
                         college={previewCollege}
                         organization={previewOrg}
-                        designation={activePreviewUser?.designation}
-                        specialization={activePreviewUser?.specialization}
+                        designation={cleanStr(activePreviewUser?.designation)}
+                        specialization={cleanStr(activePreviewUser?.specialization)}
                         category={activePreviewUser?.category || 'PARTICIPANT'}
                         awardLevel={previewAward}
-                        awardOrientation={orientation}
+                        awardOrientation={activePreviewOri}
                         runnerTheme="white"
                         issueDate={resolvedDates}
                         eventDates={resolvedDates}
                         presentedOn={eventTitle}
-                        template={templateConfig}
+                        template={studioDesign}
                       />
                     </div>
                   </div>

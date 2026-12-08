@@ -351,12 +351,82 @@ export interface HomeShowcaseItem {
   updatedAt?: string;
 }
 
+export type CertificateTextStyleKey =
+  | 'title'
+  | 'presentedTo'
+  | 'ribbon'
+  | 'name'
+  | 'organization'
+  | 'body'
+  | 'footer';
+
+export interface CertificateTextBlockStyle {
+  fontStyle?: 'inherit' | 'modern' | 'royal' | 'classic';
+  fontSize?: number;
+  fontWeight?: 'normal' | 'medium' | 'semibold' | 'bold' | 'extrabold';
+  italic?: boolean;
+  uppercase?: boolean;
+  lineHeightMult?: number;
+  yOffset?: number;
+  gapBelow?: number;
+}
+
+export type CertificateTextStylesMap = Partial<Record<CertificateTextStyleKey, CertificateTextBlockStyle>>;
+
+export const CERTIFICATE_OPTION_TYPES = [
+  'Hackathon',
+  'Summit',
+  'Workshop',
+  'Conference',
+  'Tech Talks',
+  'Bootcamp',
+  'Competition',
+  'Symposium',
+  'General',
+] as const;
+
+export interface CertificateOptionItem {
+  id: string;
+  optionType: string;
+  label: string;
+  description?: string;
+  enabled: boolean;
+  inheritLogosFromBase?: boolean;
+  template?: Record<string, any>;
+}
+
+export interface CertificateRequestRecord {
+  id: string;
+  userId: string;
+  userName?: string;
+  userEmail?: string;
+  userCategory?: UserCategory;
+  eventName: string;
+  optionId: string;
+  optionType: string;
+  optionLabel: string;
+  status: CertificateStatus;
+  certificateId?: string;
+  awardLevel?: AwardLevel;
+  teamName?: string;
+  topicTitle?: string;
+  college?: string;
+  organization?: string;
+  approvedAt?: string;
+  approvedBy?: string;
+  rejectionReason?: string;
+  createdAt: string;
+  updatedAt?: string;
+}
+
 export interface CertificateVerificationData {
   recordType?: 'CERTIFICATE' | 'TICKET';
   certificateId: string;
   participantName: string;
   category: UserCategory;
   awardLevel?: AwardLevel;
+  optionType?: string;
+  optionLabel?: string;
   teamName?: string;
   topicTitle?: string;
   topicDomain?: string;

@@ -42,7 +42,10 @@ import {
   TicketConfigData,
   TicketAttendanceMode,
   EventSocialLinks,
+  CertificateOptionItem,
+  CertificateRequestRecord,
 } from '@/lib/types';
+import { resolveOptionCertTemplate } from '@/lib/certTemplate';
 import {
   PublicEventOption,
   inferEventType,
@@ -113,6 +116,10 @@ export default function DashboardPage() {
   const [hostTicketConfig, setHostTicketConfig] = useState<TicketConfigData | undefined>(undefined);
   const [hostTicketConfigsByEvent, setHostTicketConfigsByEvent] = useState<Record<string, string>>({});
   const [hostCertTemplatesByEvent, setHostCertTemplatesByEvent] = useState<Record<string, CertificateTemplateConfig>>({});
+  const [certificateOptionsByEvent, setCertificateOptionsByEvent] = useState<Record<string, CertificateOptionItem[]>>({});
+  const [certificateRequests, setCertificateRequests] = useState<CertificateRequestRecord[]>([]);
+  const [selectedCertOptionIds, setSelectedCertOptionIds] = useState<string[]>([]);
+  const [requestingTracks, setRequestingTracks] = useState(false);
   const [certificatesEnabledByEvent, setCertificatesEnabledByEvent] = useState<Record<string, boolean>>({});
   const [eventSocialLinksByEvent, setEventSocialLinksByEvent] = useState<Record<string, EventSocialLinks>>({});
 
@@ -221,6 +228,18 @@ export default function DashboardPage() {
         setHostCertTemplatesByEvent(data.hostCertTemplatesByEvent);
       } else {
         setHostCertTemplatesByEvent({});
+      }
+
+      if (data.certificateOptionsByEvent && typeof data.certificateOptionsByEvent === 'object') {
+        setCertificateOptionsByEvent(data.certificateOptionsByEvent);
+      } else {
+        setCertificateOptionsByEvent({});
+      }
+
+      if (Array.isArray(data.certificateRequests)) {
+        setCertificateRequests(data.certificateRequests);
+      } else {
+        setCertificateRequests([]);
       }
 
       if (
@@ -402,6 +421,9 @@ export default function DashboardPage() {
       if (Array.isArray(data.enrollments)) {
         setEnrollments(data.enrollments);
       }
+      if (Array.isArray(data.certificateRequests)) {
+        setCertificateRequests(data.certificateRequests);
+      }
       setActionMessage(
         data.message ||
           (category === 'PARTICIPANT'
@@ -417,6 +439,53 @@ export default function DashboardPage() {
       setActionMessage(err.message || 'Error requesting certificate');
     } finally {
       setRequesting(false);
+    }
+  };
+
+  const handleRequestTrackCertificates = async (
+    optionsToRequest: CertificateOptionItem[],
+    targetEventName: string
+  ) => {
+    if (optionsToRequest.length === 0) return;
+    setRequestingTracks(true);
+    setActionMessage(null);
+    try {
+      const targetEnrollmentId =
+        activeEnrollmentId && activeEnrollmentId.startsWith('enr_')
+          ? activeEnrollmentId
+          : undefined;
+      const res = await fetch('/api/certificate/request', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          ...(targetEnrollmentId ? { enrollmentId: targetEnrollmentId } : {}),
+          eventName: targetEventName,
+          options: optionsToRequest.map((opt) => ({
+            optionId: opt.id,
+            optionType: opt.optionType,
+            optionLabel: opt.label,
+            eventName: targetEventName,
+          })),
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.error || 'Failed to submit track certificate request(s).');
+      }
+      if (Array.isArray(data.certificateRequests)) {
+        setCertificateRequests(data.certificateRequests);
+      }
+      setSelectedCertOptionIds((prev) =>
+        prev.filter((id) => !optionsToRequest.some((o) => o.id === id))
+      );
+      setActionMessage(
+        data.message || 'Certificate option request(s) submitted for Event Host / Coordinator approval!'
+      );
+      confetti({ particleCount: 55, spread: 70, origin: { y: 0.6 } });
+    } catch (err: any) {
+      setActionMessage(err.message || 'Error submitting certificate request(s).');
+    } finally {
+      setRequestingTracks(false);
     }
   };
 
@@ -3446,6 +3515,226 @@ export default function DashboardPage() {
             </button>
           </div>
         )}
+
+        {/* TRACK & PARTICIPATION CERTIFICATE OPTIONS (ONE OR MANY REQUESTS) */}
+        {(() => {
+          const trackEventName = (
+            effectiveRecord.assignedEvent ||
+            effectiveRecord.presentedOn ||
+            ''
+          ).trim();
+          const trackEventKey = normalizeEventName(trackEventName);
+          const hostBaseTemplate = hostCertTemplatesByEvent[trackEventKey] || undefined;
+          const publishedOptions = (certificateOptionsByEvent[trackEventKey] || []).filter(
+            (opt) => opt.enabled !== false
+          );
+          const matchingRequests = certificateRequests.filter((cr) =>
+            isSameEvent(cr.eventName, trackEventName)
+          );
+          const matchedEventOpt = publicEventOptions.find((ev) =>
+            isSameEvent(ev.name, trackEventName)
+          );
+          const resolvedTrackDates =
+            (effectiveRecord.eventDates && effectiveRecord.eventDates !== 'Upcoming'
+              ? effectiveRecord.eventDates
+              : '') ||
+            (matchedEventOpt?.dates && matchedEventOpt.dates !== 'Upcoming'
+              ? matchedEventOpt.dates
+              : '');
+
+          if (publishedOptions.length === 0 && matchingRequests.length === 0) {
+            return null;
+          }
+
+          const selectableOptions = publishedOptions.filter((opt) => {
+            const existing = matchingRequests.find((r) => r.optionId === opt.id);
+            return !existing || existing.status === 'REJECTED';
+          });
+          const checkedSelectable = selectableOptions.filter((opt) =>
+            selectedCertOptionIds.includes(opt.id)
+          );
+          const approvedRequests = matchingRequests.filter(
+            (cr) => cr.status === 'APPROVED' && cr.certificateId
+          );
+
+          return (
+            <div className="space-y-6 pt-4 border-t border-slate-800/80">
+              {publishedOptions.length > 0 && (
+                <div className="p-6 rounded-3xl bg-slate-900/75 border border-purple-500/35 space-y-4">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div>
+                      <h3 className="text-lg font-extrabold text-white flex items-center gap-2">
+                        <Award className="w-5 h-5 text-purple-400" />
+                        <span>Participation &amp; Track Certificate Options</span>
+                      </h3>
+                      <p className="text-xs text-slate-400">
+                        Select one or multiple certificate tracks offered for{' '}
+                        <span className="text-cyan-300 font-semibold">{trackEventName}</span>{' '}
+                        (Hackathon, Summit, Workshop, Conference, etc.) to submit generation requests.
+                      </p>
+                    </div>
+                    {checkedSelectable.length > 0 && (
+                      <button
+                        type="button"
+                        disabled={requestingTracks}
+                        onClick={() =>
+                          handleRequestTrackCertificates(checkedSelectable, trackEventName)
+                        }
+                        className="px-4 py-2.5 rounded-xl bg-gradient-to-r from-purple-600 to-cyan-600 hover:brightness-110 text-white text-xs font-bold shadow-lg disabled:opacity-50 inline-flex items-center gap-2 shrink-0"
+                      >
+                        <Send className="w-3.5 h-3.5" />
+                        <span>
+                          {requestingTracks
+                            ? 'Submitting...'
+                            : `Request Selected (${checkedSelectable.length})`}
+                        </span>
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                    {publishedOptions.map((opt) => {
+                      const req = matchingRequests.find((r) => r.optionId === opt.id);
+                      const isLocked =
+                        req?.status === 'APPROVED' || req?.status === 'PENDING_APPROVAL';
+                      const isChecked = selectedCertOptionIds.includes(opt.id);
+
+                      return (
+                        <div
+                          key={opt.id}
+                          className={`p-4 rounded-2xl border transition-all flex flex-col justify-between gap-3 ${
+                            req?.status === 'APPROVED'
+                              ? 'bg-emerald-950/20 border-emerald-500/40'
+                              : req?.status === 'PENDING_APPROVAL'
+                              ? 'bg-amber-950/20 border-amber-500/40'
+                              : isChecked
+                              ? 'bg-purple-950/35 border-purple-400'
+                              : 'bg-slate-950/80 border-slate-800 hover:border-slate-700'
+                          }`}
+                        >
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="space-y-1 min-w-0">
+                              <span className="inline-flex px-2 py-0.5 rounded-md bg-purple-500/15 border border-purple-500/30 text-purple-200 text-[10px] font-bold uppercase">
+                                {opt.optionType}
+                              </span>
+                              <div className="font-bold text-white text-sm leading-snug">
+                                {opt.label}
+                              </div>
+                            </div>
+                            {!isLocked && (
+                              <input
+                                type="checkbox"
+                                checked={isChecked}
+                                onChange={(e) => {
+                                  if (e.target.checked) {
+                                    setSelectedCertOptionIds((prev) => [...prev, opt.id]);
+                                  } else {
+                                    setSelectedCertOptionIds((prev) =>
+                                      prev.filter((id) => id !== opt.id)
+                                    );
+                                  }
+                                }}
+                                className="w-4 h-4 accent-purple-500 mt-1 cursor-pointer shrink-0"
+                              />
+                            )}
+                          </div>
+
+                          <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-800/80">
+                            {req?.status === 'APPROVED' ? (
+                              <span className="text-[11px] font-bold text-emerald-300 flex items-center gap-1">
+                                <CheckCircle2 className="w-3.5 h-3.5" />
+                                <span>Issued ({req.certificateId})</span>
+                              </span>
+                            ) : req?.status === 'PENDING_APPROVAL' ? (
+                              <span className="text-[11px] font-bold text-amber-300 flex items-center gap-1">
+                                <Clock className="w-3.5 h-3.5" />
+                                <span>Pending Approval</span>
+                              </span>
+                            ) : (
+                              <>
+                                <span className="text-[11px] text-slate-400">
+                                  {req?.status === 'REJECTED' ? 'Declined' : 'Available'}
+                                </span>
+                                <button
+                                  type="button"
+                                  disabled={requestingTracks}
+                                  onClick={() =>
+                                    handleRequestTrackCertificates([opt], trackEventName)
+                                  }
+                                  className="px-3 py-1 rounded-lg bg-aveeranex-teal hover:bg-cyan-600 text-white text-[11px] font-bold disabled:opacity-50"
+                                >
+                                  {req?.status === 'REJECTED' ? 'Re-request' : 'Request'}
+                                </button>
+                              </>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              {/* Render Each Approved Track / Option Certificate */}
+              {approvedRequests.map((req) => {
+                const matchingOpt = publishedOptions.find((o) => o.id === req.optionId);
+                const mergedTpl = resolveOptionCertTemplate(hostBaseTemplate, matchingOpt);
+                return (
+                  <div
+                    key={req.id}
+                    className="space-y-3 p-5 rounded-3xl bg-slate-900/60 border border-emerald-500/35"
+                  >
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                      <div>
+                        <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-500/40 text-emerald-300 text-[10px] font-mono font-bold uppercase mb-1">
+                          {req.optionType} &bull; {req.certificateId}
+                        </span>
+                        <h3 className="text-base sm:text-lg font-extrabold text-white">
+                          {req.optionLabel}
+                        </h3>
+                      </div>
+                      <Link
+                        href={`/verify/${req.certificateId}`}
+                        target="_blank"
+                        className="inline-flex items-center gap-1.5 text-xs font-medium text-emerald-400 hover:text-emerald-300 bg-emerald-950/40 px-3 py-1.5 rounded-lg border border-emerald-800/80 w-fit"
+                      >
+                        <ShieldCheck className="w-4 h-4" />
+                        <span>Verify Track Certificate</span>
+                        <ExternalLink className="w-3.5 h-3.5" />
+                      </Link>
+                    </div>
+
+                    <CertificateCanvas
+                      participantName={effectiveRecord.name}
+                      teamName={req.teamName || effectiveRecord.teamName}
+                      certificateId={req.certificateId!}
+                      topicTitle={req.topicTitle || effectiveRecord.topicTitle}
+                      college={req.college || effectiveRecord.college}
+                      organization={req.organization || effectiveRecord.organization}
+                      designation={effectiveRecord.designation}
+                      specialization={effectiveRecord.specialization}
+                      category={effectiveRecord.category}
+                      awardLevel={req.awardLevel || 'PARTICIPATION'}
+                      awardOrientation={mergedTpl?.orientation || 'landscape'}
+                      runnerTheme={effectiveRecord.runnerTheme}
+                      eventDates={resolvedTrackDates || undefined}
+                      issueDate={resolvedTrackDates || undefined}
+                      presentedOn={req.eventName || trackEventName}
+                      template={mergedTpl}
+                      onDownloadSuccess={() => {
+                        confetti({
+                          particleCount: 65,
+                          spread: 80,
+                          origin: { y: 0.6 },
+                        });
+                      }}
+                    />
+                  </div>
+                );
+              })}
+            </div>
+          );
+        })()}
       </section>
       )}
 

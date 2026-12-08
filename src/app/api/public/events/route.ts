@@ -3,11 +3,14 @@ import {
   getAllEnrollmentsLightweight,
   getAllUsersLightweight,
   getHomeShowcaseConfig,
+  getHostCertTemplates,
 } from '@/lib/db';
 import {
   PublicEventOption,
   inferEventType,
+  normalizeEventName,
 } from '@/lib/eventStatus';
+import { buildHostCertTemplate } from '@/lib/certTemplate';
 import {
   BASELINE_EVENT_NAME,
   buildBaselineShowcaseEvent,
@@ -19,11 +22,32 @@ export const dynamic = 'force-dynamic';
 export async function GET() {
   try {
     const now = new Date();
-    const [allUsers, allEnrollments, showcaseConfig] = await Promise.all([
+    const [allUsers, allEnrollments, showcaseConfig, hostCertTemplates] = await Promise.all([
       getAllUsersLightweight(),
       getAllEnrollmentsLightweight(),
       getHomeShowcaseConfig(),
+      getHostCertTemplates().catch(() => []),
     ]);
+
+    const certOptionsByEvent: Record<
+      string,
+      Array<{ id: string; optionType: string; label: string; description?: string }>
+    > = {};
+    for (const hc of hostCertTemplates) {
+      const evKey = normalizeEventName(hc.assignedEvent || hc.presentedOn);
+      if (!evKey || certOptionsByEvent[evKey]) continue;
+      const tpl = buildHostCertTemplate(hc);
+      if (tpl?.certificateOptions && tpl.certificateOptions.length > 0) {
+        certOptionsByEvent[evKey] = tpl.certificateOptions
+          .filter((o) => o.enabled !== false)
+          .map((o) => ({
+            id: o.id,
+            optionType: o.optionType,
+            label: o.label,
+            description: o.description,
+          }));
+      }
+    }
 
     const { allItems, visibleItems, details } = buildHomeShowcaseCatalog(
       allUsers,
@@ -52,6 +76,7 @@ export async function GET() {
         details,
         eventOptions,
         showcaseEvents: visibleItems,
+        certOptionsByEvent,
       },
       {
         headers: {
