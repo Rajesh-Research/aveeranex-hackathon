@@ -5332,8 +5332,8 @@ export default function EventSubplatformWorkspace({
                       > = {
                         title: { label: 'Main Title', minSz: 54, maxSz: 140, defaultSz: 102, defaultMult: 1.18 },
                         presentedTo: { label: 'Intro Line', minSz: 24, maxSz: 70, defaultSz: 44, defaultMult: 1.25 },
-                        ribbon: { label: 'Ribbon Pill', minSz: 28, maxSz: 72, defaultSz: 48, defaultMult: 1.28 },
                         name: { label: 'Recipient Name', minSz: 72, maxSz: 180, defaultSz: 144, defaultMult: 1.15 },
+                        ribbon: { label: 'Ribbon Pill', minSz: 28, maxSz: 72, defaultSz: 48, defaultMult: 1.28 },
                         organization: { label: 'Org / Univ', minSz: 32, maxSz: 84, defaultSz: 56, defaultMult: 1.28 },
                         body: { label: 'Body Text', minSz: 30, maxSz: 76, defaultSz: 54, defaultMult: 1.38 },
                         footer: { label: 'Footer Note', minSz: 20, maxSz: 56, defaultSz: 32, defaultMult: 1.38 },

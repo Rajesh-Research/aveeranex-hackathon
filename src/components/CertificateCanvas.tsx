@@ -1158,6 +1158,36 @@ export default function CertificateCanvas({
         ctx.lineTo(centerX + 540, divY);
         ctx.stroke();
 
+        const presBlk = getBlockStyle('presentedTo');
+        const presentedLabelY = Math.max(divY + 62, 600 + textOffsetY) + (presBlk.yOffset || 0);
+        const presStr = applyBlockTransform(resolvedPresentedTo, 'presentedTo');
+        if (presStr) {
+          const presSz = presBlk.fontSize || 44;
+          ctx.fillStyle = secondaryText;
+          ctx.font = makeBlockFont('presentedTo', 'body', presSz, 600);
+          ctx.fillText(presStr, centerX, presentedLabelY);
+        }
+
+        const nameBlk = getBlockStyle('name');
+        const nameY =
+          Math.max(
+            presStr ? presentedLabelY + 128 + (presBlk.gapBelow || 0) : divY + 95,
+            745 + textOffsetY
+          ) + (nameBlk.yOffset || 0);
+        const nameDisplay = applyBlockTransform(cleanPlaceholderText(participantName) || 'Recipient Name', 'name');
+        const nameMaxSz = nameBlk.fontSize || 142;
+        const nameSize = fitFontSize(
+          ctx,
+          nameDisplay,
+          1960,
+          nameMaxSz,
+          Math.min(72, nameMaxSz),
+          (sz) => makeBlockFont('name', 'display', sz, 800)
+        );
+        ctx.fillStyle = accentText;
+        ctx.font = makeBlockFont('name', 'display', nameSize, 800);
+        ctx.fillText(nameDisplay, centerX, nameY);
+
         const ribbonBlk = getBlockStyle('ribbon');
         let ribbonText = resolvedCustomRibbon;
         if (!ribbonText) {
@@ -1174,7 +1204,7 @@ export default function CertificateCanvas({
         }
         ribbonText = applyBlockTransform(ribbonText, 'ribbon');
 
-        let afterRibbonY = divY + 38;
+        let afterRibbonY = nameY + 88 + (nameBlk.gapBelow || 0);
         if (ribbonText) {
           const ribMaxSz = ribbonBlk.fontSize || 50;
           const ribbonSize = fitMultiLineFontSize(
@@ -1189,7 +1219,7 @@ export default function CertificateCanvas({
             ctx,
             ribbonText,
             centerX,
-            divY + 72 + (ribbonBlk.yOffset || 0),
+            afterRibbonY + 12 + (ribbonBlk.yOffset || 0),
             1920,
             Math.round(ribbonSize * ribMult),
             makeBlockFont('ribbon', 'display', ribbonSize, 700),
@@ -1197,42 +1227,12 @@ export default function CertificateCanvas({
           ) + (ribbonBlk.gapBelow || 0);
         }
 
-        const presBlk = getBlockStyle('presentedTo');
-        const presentedLabelY = Math.max(afterRibbonY + 34, (ribbonText ? 915 : 835) + textOffsetY) + (presBlk.yOffset || 0);
-        const presStr = applyBlockTransform(resolvedPresentedTo, 'presentedTo');
-        if (presStr) {
-          const presSz = presBlk.fontSize || 44;
-          ctx.fillStyle = secondaryText;
-          ctx.font = makeBlockFont('presentedTo', 'body', presSz, 600);
-          ctx.fillText(presStr, centerX, presentedLabelY);
-        }
-
-        const nameBlk = getBlockStyle('name');
-        const nameY =
-          Math.max(
-            presStr ? presentedLabelY + 135 + (presBlk.gapBelow || 0) : presentedLabelY + 60,
-            (ribbonText ? 1085 : 1005) + textOffsetY
-          ) + (nameBlk.yOffset || 0);
-        const nameDisplay = applyBlockTransform(cleanPlaceholderText(participantName) || 'Recipient Name', 'name');
-        const nameMaxSz = nameBlk.fontSize || 142;
-        const nameSize = fitFontSize(
-          ctx,
-          nameDisplay,
-          1960,
-          nameMaxSz,
-          Math.min(72, nameMaxSz),
-          (sz) => makeBlockFont('name', 'display', sz, 800)
-        );
-        ctx.fillStyle = accentText;
-        ctx.font = makeBlockFont('name', 'display', nameSize, 800);
-        ctx.fillText(nameDisplay, centerX, nameY);
-
         const orgBlk = getBlockStyle('organization');
         const recipientOrgLine = applyBlockTransform(
           isMentorJury ? [cleanDesignation, orgDisplay].filter(Boolean).join(' • ') : orgDisplay,
           'organization'
         );
-        let afterIdentityY = nameY + (nameBlk.gapBelow || 0);
+        let afterIdentityY = afterRibbonY;
         if (recipientOrgLine) {
           const orgMaxSz = orgBlk.fontSize || 54;
           const orgSize = fitMultiLineFontSize(
@@ -1247,7 +1247,7 @@ export default function CertificateCanvas({
             ctx,
             recipientOrgLine,
             centerX,
-            nameY + 96 + (nameBlk.gapBelow || 0) + (orgBlk.yOffset || 0),
+            (ribbonText ? afterRibbonY + 28 : nameY + 96 + (nameBlk.gapBelow || 0)) + (orgBlk.yOffset || 0),
             1940,
             Math.round(orgSize * orgMult),
             makeBlockFont('organization', 'display', orgSize, 700),
@@ -1255,7 +1255,11 @@ export default function CertificateCanvas({
           ) + (orgBlk.gapBelow || 0);
         }
 
-        const nameRuleY = recipientOrgLine ? afterIdentityY + 36 : afterIdentityY + 100;
+        const nameRuleY = recipientOrgLine
+          ? afterIdentityY + 34
+          : ribbonText
+          ? afterRibbonY + 28
+          : nameY + 100 + (nameBlk.gapBelow || 0);
         ctx.strokeStyle = primaryText;
         ctx.lineWidth = 3;
         ctx.beginPath();
@@ -1398,6 +1402,29 @@ export default function CertificateCanvas({
           }
         }
 
+        // Recipient Name comes directly after Intro Line
+        const nameY =
+          (hasPreprintedBackdrop
+            ? 840 + textOffsetY
+            : Math.max(cursorY + 32, 665 + textOffsetY)) +
+          (nameBlk.yOffset || 0);
+        const nameDisplay = applyBlockTransform(cleanPlaceholderText(participantName) || 'Recipient Name', 'name');
+        const nameMaxSz = nameBlk.fontSize || 144;
+        const nameSize = fitFontSize(
+          ctx,
+          nameDisplay,
+          2640,
+          nameMaxSz,
+          Math.min(72, nameMaxSz),
+          (sz) => makeBlockFont('name', 'display', sz, 800)
+        );
+        ctx.fillStyle = accentText;
+        ctx.font = makeBlockFont('name', 'display', nameSize, 800);
+        ctx.fillText(nameDisplay, centerX, nameY);
+
+        let afterNameY = nameY + 86 + (nameBlk.gapBelow || 0);
+
+        // Ribbon Pill comes AFTER Recipient Name
         let ribbonText = resolvedCustomRibbon;
         if (!ribbonText) {
           if (category === 'TECHNICAL_COORDINATOR') {
@@ -1416,6 +1443,7 @@ export default function CertificateCanvas({
         }
         ribbonText = applyBlockTransform(ribbonText, 'ribbon');
 
+        let afterRibbonY = afterNameY;
         if (ribbonText) {
           const maxBannerTextW = 2480;
           const ribMaxSz = ribbonBlk.fontSize || 48;
@@ -1451,9 +1479,7 @@ export default function CertificateCanvas({
           const bannerWidth = Math.min(2660, Math.max(1220, Math.ceil(maxLineW + 150)));
           const bannerHeight = Math.max(88, ribbonLines.length * ribbonLineH + 30);
           const bannerX = centerX - bannerWidth / 2;
-          const bannerY =
-            (hasPreprintedBackdrop ? 725 + textOffsetY : Math.max(cursorY + 6, 632 + textOffsetY)) +
-            (ribbonBlk.yOffset || 0);
+          const bannerY = Math.max(afterNameY + 12, nameY + 92) + (ribbonBlk.yOffset || 0);
 
           ctx.fillStyle = isMetallicBg ? 'rgba(0,0,0,0.08)' : themeColor + '18';
           ctx.fillRect(bannerX, bannerY, bannerWidth, bannerHeight);
@@ -1470,34 +1496,15 @@ export default function CertificateCanvas({
               ctx.fillText(line, centerX, textStartY + idx * ribbonLineH);
             }
           });
-          cursorY = bannerY + bannerHeight + 76 + (ribbonBlk.gapBelow || 0);
+          afterRibbonY = bannerY + bannerHeight + 48 + (ribbonBlk.gapBelow || 0);
         }
 
-        // Recipient Name (auto-fitted, crisp focal display) + Organization / University Name immediately below
-        const nameY =
-          (hasPreprintedBackdrop
-            ? 1125 + textOffsetY
-            : Math.max(cursorY + 26, (ribbonText ? 865 : 735) + textOffsetY)) +
-          (nameBlk.yOffset || 0);
-        const nameDisplay = applyBlockTransform(cleanPlaceholderText(participantName) || 'Recipient Name', 'name');
-        const nameMaxSz = nameBlk.fontSize || 144;
-        const nameSize = fitFontSize(
-          ctx,
-          nameDisplay,
-          2640,
-          nameMaxSz,
-          Math.min(72, nameMaxSz),
-          (sz) => makeBlockFont('name', 'display', sz, 800)
-        );
-        ctx.fillStyle = accentText;
-        ctx.font = makeBlockFont('name', 'display', nameSize, 800);
-        ctx.fillText(nameDisplay, centerX, nameY);
-
+        // Organization / University Name below Ribbon (or directly below Name when no Ribbon)
         const recipientOrgLine = applyBlockTransform(
           isMentorJury ? [cleanDesignation, orgDisplay].filter(Boolean).join(' • ') : orgDisplay,
           'organization'
         );
-        let afterIdentityY = nameY + (nameBlk.gapBelow || 0);
+        let afterIdentityY = afterRibbonY;
         if (recipientOrgLine) {
           const orgMaxSz = orgBlk.fontSize || 56;
           const orgSize = fitMultiLineFontSize(
@@ -1512,7 +1519,7 @@ export default function CertificateCanvas({
             ctx,
             recipientOrgLine,
             centerX,
-            nameY + 96 + (nameBlk.gapBelow || 0) + (orgBlk.yOffset || 0),
+            (ribbonText ? afterRibbonY + 6 : nameY + 96 + (nameBlk.gapBelow || 0)) + (orgBlk.yOffset || 0),
             2540,
             Math.round(orgSize * orgMult),
             makeBlockFont('organization', 'display', orgSize, 700),
@@ -1520,11 +1527,11 @@ export default function CertificateCanvas({
           ) + (orgBlk.gapBelow || 0);
         }
 
-        const bodyStartY = hasPreprintedBackdrop
-          ? (recipientOrgLine ? afterIdentityY + 56 : afterIdentityY + 135)
-          : recipientOrgLine
-          ? afterIdentityY + 54
-          : afterIdentityY + 115;
+        const bodyStartY = recipientOrgLine
+          ? afterIdentityY + 46
+          : ribbonText
+          ? afterRibbonY + 20
+          : nameY + 115 + (nameBlk.gapBelow || 0);
         const maxBodyBottomY = (hasPreprintedBackdrop ? 1680 : hasBottomBand ? 1455 : 1585) + sigShift;
 
         const bodyEndY = drawFittedMiddleBlock({
