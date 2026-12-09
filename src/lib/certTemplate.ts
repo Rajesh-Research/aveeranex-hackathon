@@ -1,5 +1,31 @@
 import type { CertificateTemplateConfig } from '@/components/CertificateCanvas';
-import type { CertificateOptionItem } from '@/lib/types';
+import type {
+  AwardLevel,
+  CertificateOptionItem,
+  CertificateTargetSlotKey,
+  CustomUploadedTemplateSlot,
+  UserCategory,
+} from '@/lib/types';
+
+export const CERT_ROLE_TARGET_SLOTS: Array<{
+  key: CertificateTargetSlotKey;
+  label: string;
+  shortLabel: string;
+  group: 'Master' | 'Winners' | 'Roles';
+  description: string;
+}> = [
+  { key: '__MASTER__', label: 'Master / Default (All)', shortLabel: 'Master', group: 'Master', description: 'Default uploaded template used unless overridden by a specific position, role, or track' },
+  { key: 'WINNER_ANY', label: 'All Winners / Certificate of Merit', shortLabel: 'All Winners', group: 'Winners', description: 'Automatically used for 1st, 2nd, 3rd, and Runner-Up assignments unless set per rank' },
+  { key: 'WINNER_1ST', label: '1st Place Winner (Gold)', shortLabel: '1st Prize', group: 'Winners', description: 'Uploaded template specifically for 1st Place Grand Winners' },
+  { key: 'WINNER_2ND', label: '2nd Place Winner (Silver)', shortLabel: '2nd Prize', group: 'Winners', description: 'Uploaded template specifically for 2nd Place Winners' },
+  { key: 'WINNER_3RD', label: '3rd Place Winner (Bronze)', shortLabel: '3rd Prize', group: 'Winners', description: 'Uploaded template specifically for 3rd Place Winners' },
+  { key: 'RUNNER_4TH', label: '4th Place Runner-Up', shortLabel: '4th Runner', group: 'Winners', description: 'Uploaded template specifically for 4th Place Finalists' },
+  { key: 'RUNNER_5TH', label: '5th Place Runner-Up', shortLabel: '5th Runner', group: 'Winners', description: 'Uploaded template specifically for 5th Place Commendations' },
+  { key: 'PARTICIPATION', label: 'Participation (Standard)', shortLabel: 'Participant', group: 'Roles', description: 'Uploaded template for standard Participation certificates' },
+  { key: 'MENTOR_JURY', label: 'Jury / Mentor Appreciation', shortLabel: 'Jury / Mentor', group: 'Roles', description: 'Uploaded template automatically fetched when Jury or Mentors are approved' },
+  { key: 'EVENT_COORDINATOR', label: 'Event Coordinator', shortLabel: 'Event Coord', group: 'Roles', description: 'Uploaded template automatically fetched when Event Coordinators are approved' },
+  { key: 'TECHNICAL_COORDINATOR', label: 'Technical Coordinator', shortLabel: 'Tech Coord', group: 'Roles', description: 'Uploaded template automatically fetched when Technical Coordinators are approved' },
+];
 
 export interface HostCertTemplateFields {
   certOrientation?: 'landscape' | 'portrait';
@@ -73,7 +99,9 @@ export function buildHostCertTemplate(
       saved.sections ||
       saved.topLogoStrip?.enabled ||
       saved.bottomLogoStrip?.enabled ||
-      saved.borderConfig
+      saved.borderConfig ||
+      (saved.customUploadedTemplate?.enabled && saved.customUploadedTemplate?.bgImageUrl) ||
+      (saved.roleTemplates && Object.keys(saved.roleTemplates).length > 0)
   );
 
   if (!hasCustomization) return undefined;
@@ -128,6 +156,14 @@ export function buildHostCertTemplate(
         : undefined,
     borderConfig:
       saved.borderConfig && typeof saved.borderConfig === 'object' ? saved.borderConfig : undefined,
+    customUploadedTemplate:
+      saved.customUploadedTemplate && typeof saved.customUploadedTemplate === 'object'
+        ? saved.customUploadedTemplate
+        : undefined,
+    roleTemplates:
+      saved.roleTemplates && typeof saved.roleTemplates === 'object'
+        ? saved.roleTemplates
+        : undefined,
     signatureYOffset: saved.signatureYOffset || 0,
     bottomLogosYOffset: saved.bottomLogosYOffset || 0,
     certificateOptions,
@@ -220,6 +256,88 @@ export function resolveOptionCertTemplate(
     borderConfig: ov.borderConfig
       ? { ...(baseTemplate.borderConfig || {}), ...ov.borderConfig }
       : baseTemplate.borderConfig,
+    customUploadedTemplate:
+      ov.customUploadedTemplate !== undefined
+        ? ov.customUploadedTemplate
+        : inheritLogos
+        ? baseTemplate.customUploadedTemplate
+        : undefined,
+    roleTemplates: ov.roleTemplates || baseTemplate.roleTemplates,
     isCleanDraft: true,
   };
+}
+
+/**
+ * Resolves the active Custom Uploaded Template slot for a specific recipient's
+ * category, assigned award rank (1st/2nd/3rd/Runner-Up/Participation), and optional
+ * requested track/participation option.
+ */
+export function resolveCustomUploadedSlot(
+  template: CertificateTemplateConfig | undefined,
+  opts: {
+    category?: UserCategory;
+    awardLevel?: AwardLevel;
+    optionItem?: CertificateOptionItem | null;
+  }
+): CustomUploadedTemplateSlot | undefined {
+  const { category = 'PARTICIPANT', awardLevel = 'PARTICIPATION', optionItem } = opts;
+
+  const optSlot = optionItem?.template?.customUploadedTemplate as
+    | CustomUploadedTemplateSlot
+    | undefined;
+  if (optSlot?.enabled && optSlot?.bgImageUrl) return optSlot;
+
+  const rt = template?.roleTemplates;
+  if (rt) {
+    if (
+      category === 'MENTOR_JURY' ||
+      category === 'EVENT_COORDINATOR' ||
+      category === 'TECHNICAL_COORDINATOR'
+    ) {
+      const roleSlot = rt[category];
+      if (roleSlot?.enabled && roleSlot?.bgImageUrl) return roleSlot;
+    } else if (category === 'PARTICIPANT') {
+      if (awardLevel && awardLevel !== 'PARTICIPATION') {
+        const exactRankSlot = rt[awardLevel];
+        if (exactRankSlot?.enabled && exactRankSlot?.bgImageUrl) return exactRankSlot;
+        const anyWinnerSlot = rt.WINNER_ANY;
+        if (anyWinnerSlot?.enabled && anyWinnerSlot?.bgImageUrl) return anyWinnerSlot;
+      } else {
+        const partSlot = rt.PARTICIPATION;
+        if (partSlot?.enabled && partSlot?.bgImageUrl) return partSlot;
+      }
+    }
+  }
+
+  const masterSlot = template?.customUploadedTemplate;
+  if (masterSlot?.enabled && masterSlot?.bgImageUrl) return masterSlot;
+  return undefined;
+}
+
+/**
+ * Resolves the full CertificateTemplateConfig for a recipient across Participation Options,
+ * Winner Awards (1st/2nd/3rd/Runner), and Stakeholder Roles (Jury/Coordinator/Participant).
+ */
+export function resolveRecipientCertTemplate(
+  baseTemplate: CertificateTemplateConfig | undefined,
+  opts: {
+    category?: UserCategory;
+    awardLevel?: AwardLevel;
+    optionItem?: CertificateOptionItem | null;
+  }
+): CertificateTemplateConfig | undefined {
+  const merged = opts.optionItem
+    ? resolveOptionCertTemplate(baseTemplate, opts.optionItem)
+    : baseTemplate;
+  if (!merged) return undefined;
+
+  const matchedSlot = resolveCustomUploadedSlot(merged, opts);
+  if (matchedSlot) {
+    return {
+      ...merged,
+      orientation: matchedSlot.orientation || merged.orientation,
+      customUploadedTemplate: matchedSlot,
+    };
+  }
+  return merged;
 }

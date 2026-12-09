@@ -45,7 +45,7 @@ import {
   CertificateOptionItem,
   CertificateRequestRecord,
 } from '@/lib/types';
-import { resolveOptionCertTemplate } from '@/lib/certTemplate';
+import { resolveOptionCertTemplate, resolveRecipientCertTemplate } from '@/lib/certTemplate';
 import {
   PublicEventOption,
   inferEventType,
@@ -3430,8 +3430,19 @@ export default function DashboardPage() {
                   ''
                 ).trim();
                 const certEventKey = normalizeEventName(certEventName);
-                const resolvedHostCertTemplate =
-                  hostCertTemplatesByEvent[certEventKey] || undefined;
+                const baseHostTemplate = hostCertTemplatesByEvent[certEventKey] || undefined;
+                const activeAward =
+                  certTab === 'PARTICIPATION' && effectiveRecord.participationCertificateId
+                    ? 'PARTICIPATION'
+                    : effectiveRecord.awardLevel;
+                const resolvedHostCertTemplate = resolveRecipientCertTemplate(
+                  baseHostTemplate,
+                  {
+                    category: effectiveRecord.category,
+                    awardLevel: activeAward,
+                    optionItem: null,
+                  }
+                );
                 const matchedEventOption = publicEventOptions.find((ev) =>
                   isSameEvent(ev.name, certEventName)
                 );
@@ -3678,7 +3689,11 @@ export default function DashboardPage() {
               {/* Render Each Approved Track / Option Certificate */}
               {approvedRequests.map((req) => {
                 const matchingOpt = publishedOptions.find((o) => o.id === req.optionId);
-                const mergedTpl = resolveOptionCertTemplate(hostBaseTemplate, matchingOpt);
+                const mergedTpl = resolveRecipientCertTemplate(hostBaseTemplate, {
+                  category: effectiveRecord.category,
+                  awardLevel: req.awardLevel || 'PARTICIPATION',
+                  optionItem: matchingOpt || null,
+                });
                 return (
                   <div
                     key={req.id}
@@ -3720,6 +3735,8 @@ export default function DashboardPage() {
                       eventDates={resolvedTrackDates || undefined}
                       issueDate={resolvedTrackDates || undefined}
                       presentedOn={req.eventName || trackEventName}
+                      optionLabel={req.optionLabel}
+                      optionType={req.optionType}
                       template={mergedTpl}
                       onDownloadSuccess={() => {
                         confetti({

@@ -14,8 +14,14 @@ import {
   CertificateSectionsMap,
   CertificateLogoStripConfig,
   CertificateBorderConfig,
+  CertificateOverlayFieldKey,
+  CertificateOverlayFieldConfig,
+  CertificateTargetSlotKey,
+  CustomUploadedTemplateSlot,
+  DEFAULT_CUSTOM_OVERLAY_FIELDS,
   CertificateOptionItem,
 } from '@/lib/types';
+import { resolveCustomUploadedSlot } from '@/lib/certTemplate';
 
 function cleanPlaceholderText(value?: string | null): string {
   const trimmed = (value || '').trim();
@@ -93,6 +99,10 @@ export interface CertificateTemplateConfig {
   topLogoStrip?: CertificateLogoStripConfig;
   bottomLogoStrip?: CertificateLogoStripConfig;
   borderConfig?: CertificateBorderConfig;
+  customUploadedTemplate?: CustomUploadedTemplateSlot;
+  roleTemplates?: Partial<
+    Record<Exclude<CertificateTargetSlotKey, '__MASTER__'>, CustomUploadedTemplateSlot>
+  >;
   signatureYOffset?: number;
   bottomLogosYOffset?: number;
   certificateOptions?: CertificateOptionItem[];
@@ -116,7 +126,11 @@ interface CertificateCanvasProps {
   designation?: string;
   specialization?: string;
   presentedOn?: string;
+  optionLabel?: string;
+  optionType?: string;
   template?: CertificateTemplateConfig;
+  onCanvasClickPct?: (xPct: number, yPct: number) => void;
+  activeOverlayFieldKey?: CertificateOverlayFieldKey | null;
   onDownloadSuccess?: () => void;
 }
 
@@ -419,7 +433,11 @@ export default function CertificateCanvas({
   designation,
   specialization,
   presentedOn = "AVEERANEX INNOVATE - NOV'26",
+  optionLabel,
+  optionType,
   template,
+  onCanvasClickPct,
+  activeOverlayFieldKey,
   onDownloadSuccess,
 }: CertificateCanvasProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -428,11 +446,21 @@ export default function CertificateCanvas({
   const [pdfGenerating, setPdfGenerating] = useState(false);
   const [qrDataUrl, setQrDataUrl] = useState<string>('');
 
+  const resolvedCustomSlot = resolveCustomUploadedSlot(template, {
+    category,
+    awardLevel,
+  });
+  const isCustomUploadedMode = Boolean(
+    resolvedCustomSlot?.enabled && resolvedCustomSlot?.bgImageUrl
+  );
+
   const isMentorJury = category === 'MENTOR_JURY';
   const isWinnerOrRunner = category === 'PARTICIPANT' && Boolean(awardLevel) && awardLevel !== 'PARTICIPATION';
 
   const orientation: 'landscape' | 'portrait' =
-    template?.orientation || (isMentorJury ? 'portrait' : awardOrientation || 'landscape');
+    (isCustomUploadedMode ? resolvedCustomSlot?.orientation : undefined) ||
+    template?.orientation ||
+    (isMentorJury ? 'portrait' : awardOrientation || 'landscape');
   const isPortrait = orientation === 'portrait';
 
   const resolveBgStyle = (): 'classic' | 'gold' | 'silver' | 'bronze' | 'dark' | 'white' | 'custom' => {
@@ -452,7 +480,12 @@ export default function CertificateCanvas({
     template?.fontStyle || (isMentorJury || isWinnerOrRunner ? 'royal' : 'modern');
 
   const certWidth = isPortrait ? 2400 : 3508;
-  const certHeight = isPortrait ? 3000 : 2479;
+  const certHeight =
+    isCustomUploadedMode && resolvedCustomSlot?.aspectRatio
+      ? Math.max(1200, Math.round(certWidth / resolvedCustomSlot.aspectRatio))
+      : isPortrait
+      ? 3000
+      : 2479;
 
   const getThemeColor = () => {
     if (template?.accentColor) return template.accentColor;
@@ -505,6 +538,7 @@ export default function CertificateCanvas({
     bottom: template?.bottomLogoStrip || null,
     border: template?.borderConfig || null,
   });
+  const customUploadedKey = JSON.stringify(resolvedCustomSlot || null);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -526,6 +560,167 @@ export default function CertificateCanvas({
 
     const renderCertificate = async () => {
       setIsReady(false);
+
+      // CUSTOM UPLOADED PDF / IMAGE TEMPLATE MODE (Overlays only fetched dynamic fields)
+      if (isCustomUploadedMode && resolvedCustomSlot?.bgImageUrl) {
+        const [bgImg, customQrImg] = await Promise.all([
+          loadImage(resolvedCustomSlot.bgImageUrl),
+          qrDataUrl ? loadImage(qrDataUrl) : Promise.resolve(null),
+        ]);
+
+        if (bgImg) {
+          ctx.drawImage(bgImg, 0, 0, certWidth, certHeight);
+        } else {
+          ctx.fillStyle = '#FFFFFF';
+          ctx.fillRect(0, 0, certWidth, certHeight);
+        }
+
+        const cCollege = cleanPlaceholderText(college);
+        const cOrg = cleanPlaceholderText(organization);
+        const cTeam = cleanPlaceholderText(teamName);
+        const cTopic = cleanPlaceholderText(topicTitle);
+        const cOption = cleanPlaceholderText(optionLabel);
+        const cOrgDisplay =
+          cCollege && cOrg && cCollege.toLowerCase() !== cOrg.toLowerCase()
+            ? `${cCollege} • ${cOrg}`
+            : cCollege || cOrg || '';
+
+        const resolveOverlayAwardLabel = (): string => {
+          if (category === 'MENTOR_JURY') return 'JURY & MENTOR';
+          if (category === 'EVENT_COORDINATOR') return 'EVENT COORDINATOR';
+          if (category === 'TECHNICAL_COORDINATOR') return 'TECHNICAL COORDINATOR';
+          if (category === 'ADMIN') return 'EVENT HOST';
+          if (awardLevel === 'WINNER_1ST') return '1ST PRIZE WINNER • GOLD';
+          if (awardLevel === 'WINNER_2ND') return '2ND PRIZE WINNER • SILVER';
+          if (awardLevel === 'WINNER_3RD') return '3RD PRIZE WINNER • BRONZE';
+          if (awardLevel === 'RUNNER_4TH') return '4TH PLACE RUNNER-UP';
+          if (awardLevel === 'RUNNER_5TH') return '5TH PLACE RUNNER-UP';
+          return cOption || 'CERTIFICATE OF MERIT';
+        };
+
+        const resolveOverlayCategoryLabel = (): string => {
+          if (category === 'MENTOR_JURY') return 'Jury & Mentor';
+          if (category === 'EVENT_COORDINATOR') return 'Event Coordinator';
+          if (category === 'TECHNICAL_COORDINATOR') return 'Technical Coordinator';
+          if (category === 'ADMIN') return 'Event Host Admin';
+          return 'Participant';
+        };
+
+        const resolveWeightNum = (
+          w?: CertificateOverlayFieldConfig['fontWeight'],
+          fallback = 600
+        ): number => {
+          if (w === 'normal') return 400;
+          if (w === 'medium') return 500;
+          if (w === 'semibold') return 600;
+          if (w === 'bold') return 700;
+          if (w === 'extrabold') return 800;
+          return fallback;
+        };
+
+        const fieldKeys = Object.keys(DEFAULT_CUSTOM_OVERLAY_FIELDS) as CertificateOverlayFieldKey[];
+        fieldKeys.forEach((key) => {
+          const def = DEFAULT_CUSTOM_OVERLAY_FIELDS[key];
+          const cfg: CertificateOverlayFieldConfig = {
+            ...def,
+            ...(resolvedCustomSlot.overlayFields?.[key] || {}),
+          };
+          if (!cfg.enabled) return;
+
+          const px = (Math.max(0, Math.min(100, cfg.xPct)) / 100) * certWidth;
+          const py = (Math.max(0, Math.min(100, cfg.yPct)) / 100) * certHeight;
+
+          if (key === 'qrCode') {
+            if (customQrImg) {
+              const qSize = Math.round((cfg.qrSize || 155) * (certWidth / 3508));
+              ctx.fillStyle = '#FFFFFF';
+              ctx.fillRect(px - qSize / 2 - 8, py - qSize / 2 - 8, qSize + 16, qSize + 16);
+              ctx.drawImage(customQrImg, px - qSize / 2, py - qSize / 2, qSize, qSize);
+            }
+            return;
+          }
+
+          let rawValue = '';
+          if (key === 'participantName') {
+            rawValue = cleanPlaceholderText(participantName) || 'Recipient Name';
+          } else if (key === 'teamName') {
+            rawValue = cTeam || (cfg.optionalHideWhenEmpty !== false ? '' : 'Team Name');
+          } else if (key === 'organization') {
+            rawValue = cOrgDisplay || (cfg.optionalHideWhenEmpty !== false ? '' : 'Institution / Organization');
+          } else if (key === 'awardTitle') {
+            rawValue = resolveOverlayAwardLabel();
+          } else if (key === 'optionLabel') {
+            rawValue =
+              cOption ||
+              (cfg.optionalHideWhenEmpty !== false ? '' : 'Hackathon / Workshop Track');
+          } else if (key === 'categoryLabel') {
+            rawValue = resolveOverlayCategoryLabel();
+          } else if (key === 'topicTitle') {
+            rawValue = cTopic || (cfg.optionalHideWhenEmpty !== false ? '' : 'Project Title');
+          } else if (key === 'eventName') {
+            rawValue = [cleanPlaceholderText(presentedOn), cleanPlaceholderText(eventDates)]
+              .filter(Boolean)
+              .join(' • ');
+          } else if (key === 'issueDate') {
+            rawValue = cleanPlaceholderText(issueDate);
+          } else if (key === 'certificateId') {
+            rawValue = certificateId;
+          } else if (key === 'verifyUrl') {
+            rawValue = `aveeranex-hackathon.vercel.app/verify/${certificateId}`;
+          }
+
+          if (!rawValue) return;
+          const prefix = cfg.prefix || '';
+          let fullText = `${prefix}${rawValue}`;
+          if (cfg.uppercase) fullText = fullText.toUpperCase();
+
+          const scaleRatio = certWidth / 3508;
+          const startSz = Math.round((cfg.fontSize || 48) * scaleRatio);
+          const minSz = Math.max(18, Math.round(startSz * 0.52));
+          const maxW = ((cfg.maxWidthPct || 74) / 100) * certWidth;
+          const fam = getFontFamily(
+            key === 'participantName' ? 'display' : 'body',
+            cfg.fontStyle || 'royal'
+          );
+          const wt = resolveWeightNum(cfg.fontWeight, 700);
+          const mkFont = (sz: number) => `${cfg.italic ? 'italic ' : ''}${wt} ${sz}px ${fam}`;
+          const finalSz = fitFontSize(ctx, fullText, maxW, startSz, minSz, mkFont);
+          const fontStr = mkFont(finalSz);
+
+          ctx.font = fontStr;
+          ctx.textAlign = cfg.align || 'center';
+          ctx.textBaseline = 'middle';
+
+          if (cfg.maskBehind) {
+            const metrics = ctx.measureText(fullText);
+            const coverW = Math.max(Math.min(maxW, metrics.width + 120), 420 * scaleRatio);
+            const coverH = Math.max(finalSz * 1.38, 64 * scaleRatio);
+            let boxX = px - coverW / 2;
+            if (cfg.align === 'left') boxX = px - 18;
+            if (cfg.align === 'right') boxX = px - coverW + 18;
+
+            let fillCover = cfg.maskColor || '';
+            if (!fillCover && bgImg) {
+              try {
+                const sampleX = Math.max(0, Math.min(certWidth - 1, Math.round(px - coverW * 0.42)));
+                const sampleY = Math.max(0, Math.min(certHeight - 1, Math.round(py)));
+                const p = ctx.getImageData(sampleX, sampleY, 1, 1).data;
+                fillCover = `rgb(${p[0]}, ${p[1]}, ${p[2]})`;
+              } catch {
+                fillCover = '#FAF6F0';
+              }
+            }
+            ctx.fillStyle = fillCover || '#FFFFFF';
+            ctx.fillRect(boxX, py - coverH / 2, coverW, coverH);
+          }
+
+          ctx.fillStyle = cfg.color || '#1E293B';
+          ctx.fillText(fullText, px, py);
+        });
+
+        setIsReady(true);
+        return;
+      }
 
       const isHostConsole = Boolean(template);
       const isDarkBg =
@@ -2172,6 +2367,9 @@ export default function CertificateCanvas({
     textStylesKey,
     sectionsKey,
     stripsAndBordersKey,
+    customUploadedKey,
+    optionLabel,
+    optionType,
     template?.signatureYOffset,
     template?.bottomLogosYOffset,
     template?.bottomLogosLabel,
@@ -2294,7 +2492,28 @@ export default function CertificateCanvas({
         >
           <canvas
             ref={canvasRef}
-            className="w-full h-full object-contain block"
+            onClick={(e) => {
+              if (!onCanvasClickPct || !canvasRef.current) return;
+              const rect = canvasRef.current.getBoundingClientRect();
+              if (!rect.width || !rect.height) return;
+              const xPct = Math.max(
+                0,
+                Math.min(100, Math.round(((e.clientX - rect.left) / rect.width) * 1000) / 10)
+              );
+              const yPct = Math.max(
+                0,
+                Math.min(100, Math.round(((e.clientY - rect.top) / rect.height) * 1000) / 10)
+              );
+              onCanvasClickPct(xPct, yPct);
+            }}
+            className={`w-full h-full object-contain block ${
+              onCanvasClickPct ? 'cursor-crosshair' : ''
+            }`}
+            title={
+              onCanvasClickPct && activeOverlayFieldKey
+                ? `Click anywhere to place ${activeOverlayFieldKey} on your uploaded template`
+                : undefined
+            }
             style={{ imageRendering: 'auto' }}
           />
 

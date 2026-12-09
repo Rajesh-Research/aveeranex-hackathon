@@ -407,6 +407,218 @@ export interface CertificateLogoStripConfig {
   brightenDarkLogos?: boolean;
 }
 
+export type CertificateOverlayFieldKey =
+  | 'participantName'
+  | 'teamName'
+  | 'organization'
+  | 'awardTitle'
+  | 'optionLabel'
+  | 'categoryLabel'
+  | 'topicTitle'
+  | 'eventName'
+  | 'issueDate'
+  | 'certificateId'
+  | 'verifyUrl'
+  | 'qrCode';
+
+export interface CertificateOverlayFieldConfig {
+  enabled: boolean;
+  optionalHideWhenEmpty?: boolean;
+  xPct: number;
+  yPct: number;
+  maxWidthPct?: number;
+  fontSize?: number;
+  fontStyle?: 'modern' | 'royal' | 'classic';
+  fontWeight?: 'normal' | 'medium' | 'semibold' | 'bold' | 'extrabold';
+  italic?: boolean;
+  uppercase?: boolean;
+  color?: string;
+  align?: 'left' | 'center' | 'right';
+  prefix?: string;
+  maskBehind?: boolean;
+  maskColor?: string;
+  qrSize?: number;
+}
+
+export type CertificateOverlayFieldsMap = Partial<
+  Record<CertificateOverlayFieldKey, CertificateOverlayFieldConfig>
+>;
+
+export type CertificateTargetSlotKey =
+  | '__MASTER__'
+  | 'WINNER_ANY'
+  | 'WINNER_1ST'
+  | 'WINNER_2ND'
+  | 'WINNER_3RD'
+  | 'RUNNER_4TH'
+  | 'RUNNER_5TH'
+  | 'PARTICIPATION'
+  | 'MENTOR_JURY'
+  | 'EVENT_COORDINATOR'
+  | 'TECHNICAL_COORDINATOR';
+
+export interface CustomUploadedTemplateSlot {
+  enabled?: boolean;
+  bgImageUrl?: string;
+  fileName?: string;
+  aspectRatio?: number;
+  orientation?: 'landscape' | 'portrait';
+  overlayFields?: CertificateOverlayFieldsMap;
+}
+
+export const DEFAULT_CUSTOM_OVERLAY_FIELDS: Record<
+  CertificateOverlayFieldKey,
+  CertificateOverlayFieldConfig
+> = {
+  participantName: {
+    enabled: true,
+    optionalHideWhenEmpty: false,
+    xPct: 50,
+    yPct: 43,
+    maxWidthPct: 76,
+    fontSize: 118,
+    fontStyle: 'royal',
+    fontWeight: 'bold',
+    color: '#2B161B',
+    align: 'center',
+  },
+  teamName: {
+    enabled: true,
+    optionalHideWhenEmpty: true,
+    xPct: 50,
+    yPct: 49.4,
+    maxWidthPct: 68,
+    fontSize: 44,
+    fontStyle: 'modern',
+    fontWeight: 'bold',
+    color: '#3B282C',
+    align: 'center',
+    prefix: 'Team: ',
+    maskBehind: true,
+  },
+  organization: {
+    enabled: false,
+    optionalHideWhenEmpty: true,
+    xPct: 50,
+    yPct: 53.5,
+    maxWidthPct: 74,
+    fontSize: 40,
+    fontStyle: 'modern',
+    fontWeight: 'semibold',
+    color: '#475569',
+    align: 'center',
+  },
+  awardTitle: {
+    enabled: false,
+    optionalHideWhenEmpty: true,
+    xPct: 50,
+    yPct: 31.5,
+    maxWidthPct: 70,
+    fontSize: 46,
+    fontStyle: 'modern',
+    fontWeight: 'bold',
+    uppercase: true,
+    color: '#854D0E',
+    align: 'center',
+  },
+  optionLabel: {
+    enabled: false,
+    optionalHideWhenEmpty: true,
+    xPct: 50,
+    yPct: 60.5,
+    maxWidthPct: 76,
+    fontSize: 44,
+    fontStyle: 'royal',
+    fontWeight: 'bold',
+    color: '#1E293B',
+    align: 'center',
+  },
+  categoryLabel: {
+    enabled: false,
+    optionalHideWhenEmpty: true,
+    xPct: 50,
+    yPct: 57,
+    maxWidthPct: 65,
+    fontSize: 38,
+    fontStyle: 'modern',
+    fontWeight: 'bold',
+    uppercase: true,
+    color: '#0F172A',
+    align: 'center',
+  },
+  topicTitle: {
+    enabled: false,
+    optionalHideWhenEmpty: true,
+    xPct: 50,
+    yPct: 64.5,
+    maxWidthPct: 76,
+    fontSize: 36,
+    fontStyle: 'modern',
+    fontWeight: 'medium',
+    color: '#334155',
+    align: 'center',
+    prefix: 'Project: ',
+  },
+  eventName: {
+    enabled: false,
+    optionalHideWhenEmpty: true,
+    xPct: 50,
+    yPct: 68,
+    maxWidthPct: 78,
+    fontSize: 40,
+    fontStyle: 'modern',
+    fontWeight: 'bold',
+    color: '#0F172A',
+    align: 'center',
+  },
+  issueDate: {
+    enabled: false,
+    optionalHideWhenEmpty: true,
+    xPct: 50,
+    yPct: 72,
+    maxWidthPct: 55,
+    fontSize: 32,
+    fontStyle: 'modern',
+    fontWeight: 'semibold',
+    color: '#475569',
+    align: 'center',
+    prefix: 'Issued on ',
+  },
+  certificateId: {
+    enabled: true,
+    optionalHideWhenEmpty: true,
+    xPct: 7,
+    yPct: 95.8,
+    maxWidthPct: 40,
+    fontSize: 24,
+    fontStyle: 'modern',
+    fontWeight: 'semibold',
+    color: '#94A3B8',
+    align: 'left',
+    prefix: 'ID: ',
+  },
+  verifyUrl: {
+    enabled: false,
+    optionalHideWhenEmpty: true,
+    xPct: 7,
+    yPct: 97.6,
+    maxWidthPct: 55,
+    fontSize: 22,
+    fontStyle: 'modern',
+    fontWeight: 'normal',
+    color: '#94A3B8',
+    align: 'left',
+    prefix: 'Verify: ',
+  },
+  qrCode: {
+    enabled: false,
+    optionalHideWhenEmpty: false,
+    xPct: 91,
+    yPct: 82,
+    qrSize: 155,
+  },
+};
+
 export interface CertificateBorderConfig {
   outerWidth?: number;
   outerColor?: string;

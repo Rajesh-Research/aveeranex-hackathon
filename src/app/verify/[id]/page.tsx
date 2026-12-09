@@ -186,6 +186,27 @@ export default function VerifyPage({ params }: { params: { id: string } }) {
                     <span>Distinguished Mentor / Jury Member</span>
                   </div>
                 )}
+                {data.category === 'EVENT_COORDINATOR' && (
+                  <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-500/20 border border-emerald-500/40 text-emerald-300 text-xs font-bold mt-1">
+                    <Award className="w-3.5 h-3.5" />
+                    <span>Official Event Coordinator</span>
+                  </div>
+                )}
+                {data.category === 'TECHNICAL_COORDINATOR' && (
+                  <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-cyan-500/20 border border-cyan-500/40 text-cyan-300 text-xs font-bold mt-1">
+                    <Award className="w-3.5 h-3.5" />
+                    <span>Official Technical Coordinator</span>
+                  </div>
+                )}
+                {data.optionLabel && (
+                  <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-purple-500/20 border border-purple-500/40 text-purple-200 text-xs font-bold mt-1 ml-1">
+                    <Award className="w-3.5 h-3.5" />
+                    <span>
+                      {data.optionType ? `${data.optionType}: ` : ''}
+                      {data.optionLabel}
+                    </span>
+                  </div>
+                )}
                 {data.awardLevel && data.awardLevel !== 'PARTICIPATION' && (
                   <div className="inline-flex items-center gap-1.5 px-3.5 py-1 rounded-full bg-amber-500/20 border border-amber-500/40 text-amber-300 text-xs font-bold mt-1">
                     <Medal className="w-3.5 h-3.5" />

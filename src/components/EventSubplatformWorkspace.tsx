@@ -60,10 +60,41 @@ import {
   CertificateSectionsMap,
   CertificateLogoStripConfig,
   CertificateBorderConfig,
+  CertificateOverlayFieldKey,
+  CertificateOverlayFieldConfig,
+  CertificateTargetSlotKey,
+  CustomUploadedTemplateSlot,
+  DEFAULT_CUSTOM_OVERLAY_FIELDS,
   CertificateOptionItem,
   CertificateRequestRecord,
   CERTIFICATE_OPTION_TYPES,
 } from '@/lib/types';
+import {
+  CERT_ROLE_TARGET_SLOTS,
+  resolveOptionCertTemplate,
+  resolveRecipientCertTemplate,
+} from '@/lib/certTemplate';
+import { convertCustomTemplateFileToDataUrl } from '@/lib/pdfToImage';
+
+const OVERLAY_FIELD_META: Array<{
+  key: CertificateOverlayFieldKey;
+  label: string;
+  shortLabel: string;
+  sampleNote: string;
+}> = [
+  { key: 'participantName', label: 'Recipient Name', shortLabel: 'Name', sampleNote: 'Fetched automatically from approved user' },
+  { key: 'teamName', label: 'Team Name (Optional)', shortLabel: 'Team Name (Opt.)', sampleNote: 'Fetched if participant has a team' },
+  { key: 'organization', label: 'Organization / College', shortLabel: 'Org / Univ', sampleNote: 'Participant college or company' },
+  { key: 'awardTitle', label: 'Award / Winner Position', shortLabel: 'Award / Rank', sampleNote: '1st, 2nd, 3rd, Runner, or Role title' },
+  { key: 'optionLabel', label: 'Participation Type / Track', shortLabel: 'Track / Option', sampleNote: 'Hackathon, Workshop, Summit label' },
+  { key: 'categoryLabel', label: 'Category / Role Badge', shortLabel: 'Role Category', sampleNote: 'Jury, Event Coordinator, Participant' },
+  { key: 'topicTitle', label: 'Project / Topic Title', shortLabel: 'Project / Topic', sampleNote: 'Submitted topic if present' },
+  { key: 'eventName', label: 'Event Name & Dates', shortLabel: 'Event & Dates', sampleNote: 'Event title + schedule dates' },
+  { key: 'issueDate', label: 'Issued Date', shortLabel: 'Issued Date', sampleNote: 'Approval / event date' },
+  { key: 'certificateId', label: 'Certificate ID', shortLabel: 'Cert ID', sampleNote: 'Unique cryptographic ID (AVX-...)' },
+  { key: 'verifyUrl', label: 'Verification URL', shortLabel: 'Verify Link', sampleNote: 'Public verification link' },
+  { key: 'qrCode', label: 'Verification QR Code', shortLabel: 'QR Code', sampleNote: 'Scannable QR verification square' },
+];
 
 const CERTIFICATE_SECTION_DEFS: Array<{
   key: CertificateSectionKey;
@@ -88,7 +119,6 @@ const CERTIFICATE_SECTION_DEFS: Array<{
   { key: 'verificationMeta', label: 'Certificate ID & Verify URL', group: 'Footer', description: 'Bottom-left Certificate ID & verify link' },
   { key: 'qrCode', label: 'Verification QR Code', group: 'Footer', description: 'Bottom-right scannable QR code badge' },
 ];
-import { resolveOptionCertTemplate } from '@/lib/certTemplate';
 import CertificateCanvas, {
   CertificateLogoItem,
   CertificateLogoPlacement,
@@ -220,6 +250,24 @@ export default function EventSubplatformWorkspace({
   const [borderConfig, setBorderConfig] = useState<CertificateBorderConfig>(
     () => (savedConfig.borderConfig && typeof savedConfig.borderConfig === 'object' ? savedConfig.borderConfig : {})
   );
+  const [customUploadedTemplate, setCustomUploadedTemplate] = useState<CustomUploadedTemplateSlot>(
+    () =>
+      savedConfig.customUploadedTemplate && typeof savedConfig.customUploadedTemplate === 'object'
+        ? savedConfig.customUploadedTemplate
+        : {}
+  );
+  const [roleTemplates, setRoleTemplates] = useState<
+    Partial<Record<Exclude<CertificateTargetSlotKey, '__MASTER__'>, CustomUploadedTemplateSlot>>
+  >(() =>
+    savedConfig.roleTemplates && typeof savedConfig.roleTemplates === 'object'
+      ? savedConfig.roleTemplates
+      : {}
+  );
+  const [activeRoleSlot, setActiveRoleSlot] = useState<CertificateTargetSlotKey>('__MASTER__');
+  const [activeOverlayField, setActiveOverlayField] =
+    useState<CertificateOverlayFieldKey>('participantName');
+  const [uploadingCustomTemplate, setUploadingCustomTemplate] = useState(false);
+  const [reqAwardChoice, setReqAwardChoice] = useState<Record<string, AwardLevel>>({});
   const [activeTextBlock, setActiveTextBlock] = useState<CertificateTextStyleKey>('title');
   const [signatureYOffset, setSignatureYOffset] = useState<number>(
     savedConfig.signatureYOffset || 0
@@ -308,7 +356,7 @@ export default function EventSubplatformWorkspace({
     return []; // Clean empty draft by default!
   });
   const [savingTemplate, setSavingTemplate] = useState(false);
-  const [studioSubTab, setStudioSubTab] = useState<'THEME' | 'LOGOS' | 'SIGNATURES' | 'TEXTS' | 'SECTIONS'>('THEME');
+  const [studioSubTab, setStudioSubTab] = useState<'THEME' | 'LOGOS' | 'SIGNATURES' | 'TEXTS' | 'CUSTOM_PDF' | 'SECTIONS'>('THEME');
   const [previewAward, setPreviewAward] = useState<AwardLevel>('PARTICIPATION');
   const [previewRecipientId, setPreviewRecipientId] = useState<string>('__AUTO__');
   const bodyTextareaRef = useRef<HTMLTextAreaElement>(null);
@@ -540,6 +588,15 @@ export default function EventSubplatformWorkspace({
             setTopLogoStrip(ct.topLogoStrip && typeof ct.topLogoStrip === 'object' ? ct.topLogoStrip : {});
             setBottomLogoStrip(ct.bottomLogoStrip && typeof ct.bottomLogoStrip === 'object' ? ct.bottomLogoStrip : {});
             setBorderConfig(ct.borderConfig && typeof ct.borderConfig === 'object' ? ct.borderConfig : {});
+            setCustomUploadedTemplate(
+              ct.customUploadedTemplate && typeof ct.customUploadedTemplate === 'object'
+                ? ct.customUploadedTemplate
+                : {}
+            );
+            setRoleTemplates(
+              ct.roleTemplates && typeof ct.roleTemplates === 'object' ? ct.roleTemplates : {}
+            );
+            setActiveRoleSlot('__MASTER__');
             setSignatureYOffset(ct.signatureYOffset || 0);
             setBottomLogosYOffset(ct.bottomLogosYOffset || 0);
             setCertificateOptions(Array.isArray(ct.certificateOptions) ? ct.certificateOptions : []);
@@ -1364,6 +1421,9 @@ export default function EventSubplatformWorkspace({
     setTopLogoStrip({});
     setBottomLogoStrip({});
     setBorderConfig({});
+    setCustomUploadedTemplate({});
+    setRoleTemplates({});
+    setActiveRoleSlot('__MASTER__');
     setSignatureYOffset(0);
     setBottomLogosYOffset(0);
     setCustomLogoUrl('');
@@ -1582,6 +1642,8 @@ export default function EventSubplatformWorkspace({
         topLogoStrip,
         bottomLogoStrip,
         borderConfig,
+        customUploadedTemplate,
+        roleTemplates,
         signatureYOffset,
         bottomLogosYOffset,
         certificateOptions,
@@ -1659,6 +1721,8 @@ export default function EventSubplatformWorkspace({
     topLogoStrip,
     bottomLogoStrip,
     borderConfig,
+    customUploadedTemplate,
+    roleTemplates,
     signatureYOffset,
     bottomLogosYOffset,
     certificateOptions,
@@ -1703,8 +1767,95 @@ export default function EventSubplatformWorkspace({
     if (patch.topLogoStrip !== undefined) setTopLogoStrip(patch.topLogoStrip);
     if (patch.bottomLogoStrip !== undefined) setBottomLogoStrip(patch.bottomLogoStrip);
     if (patch.borderConfig !== undefined) setBorderConfig(patch.borderConfig);
+    if (patch.customUploadedTemplate !== undefined) setCustomUploadedTemplate(patch.customUploadedTemplate);
+    if (patch.roleTemplates !== undefined) setRoleTemplates(patch.roleTemplates);
     if (patch.signatureYOffset !== undefined) setSignatureYOffset(patch.signatureYOffset);
     if (patch.bottomLogosYOffset !== undefined) setBottomLogosYOffset(patch.bottomLogosYOffset);
+  };
+
+  const getActiveCustomSlot = (): CustomUploadedTemplateSlot => {
+    if (activeOptionObj) {
+      return (activeOptionObj.template?.customUploadedTemplate as CustomUploadedTemplateSlot) || {};
+    }
+    if (activeRoleSlot === '__MASTER__') {
+      return customUploadedTemplate || {};
+    }
+    return roleTemplates[activeRoleSlot] || {};
+  };
+
+  const updateActiveCustomSlot = (
+    updater:
+      | Partial<CustomUploadedTemplateSlot>
+      | ((prev: CustomUploadedTemplateSlot) => CustomUploadedTemplateSlot)
+  ) => {
+    const prev = getActiveCustomSlot();
+    const next: CustomUploadedTemplateSlot =
+      typeof updater === 'function' ? updater(prev) : { ...prev, ...updater };
+
+    if (activeOptionObj) {
+      handleUpdateCertificateOption(activeOptionObj.id, {
+        template: {
+          ...(activeOptionObj.template || {}),
+          customUploadedTemplate: next,
+        },
+      });
+      return;
+    }
+    if (activeRoleSlot === '__MASTER__') {
+      setCustomUploadedTemplate(next);
+      return;
+    }
+    setRoleTemplates((curr) => ({
+      ...curr,
+      [activeRoleSlot]: next,
+    }));
+  };
+
+  const updateActiveOverlayField = (
+    fieldKey: CertificateOverlayFieldKey,
+    patch: Partial<CertificateOverlayFieldConfig>
+  ) => {
+    updateActiveCustomSlot((prev) => {
+      const baseFields = prev.overlayFields || { ...DEFAULT_CUSTOM_OVERLAY_FIELDS };
+      const currFld: CertificateOverlayFieldConfig = {
+        ...DEFAULT_CUSTOM_OVERLAY_FIELDS[fieldKey],
+        ...(baseFields[fieldKey] || {}),
+      };
+      return {
+        ...prev,
+        overlayFields: {
+          ...baseFields,
+          [fieldKey]: { ...currFld, ...patch },
+        },
+      };
+    });
+  };
+
+  const handleCustomTemplateFileUpload = async (file: File) => {
+    setUploadingCustomTemplate(true);
+    setStatusMsg(null);
+    try {
+      const converted = await convertCustomTemplateFileToDataUrl(file);
+      updateActiveCustomSlot((prev) => ({
+        ...prev,
+        enabled: true,
+        bgImageUrl: converted.dataUrl,
+        fileName: converted.fileName,
+        aspectRatio: converted.aspectRatio,
+        orientation: converted.orientation,
+        overlayFields:
+          prev.overlayFields && Object.keys(prev.overlayFields).length > 0
+            ? prev.overlayFields
+            : { ...DEFAULT_CUSTOM_OVERLAY_FIELDS },
+      }));
+      setStatusMsg(
+        `Uploaded custom template "${converted.fileName}" (${converted.width}×${converted.height}, ${converted.orientation}). Click on the preview to position Name & Team Name!`
+      );
+    } catch (err: any) {
+      setStatusMsg(err?.message || 'Failed to load custom certificate PDF or image.');
+    } finally {
+      setUploadingCustomTemplate(false);
+    }
   };
 
   const renderLogoStripControls = (target: 'top' | 'bottom') => {
@@ -2851,11 +3002,34 @@ export default function EventSubplatformWorkspace({
                           </td>
                           <td className="p-3 text-right">
                             {cr.status !== 'APPROVED' ? (
-                              <div className="inline-flex items-center gap-1.5">
+                              <div className="inline-flex flex-wrap items-center justify-end gap-1.5">
+                                <select
+                                  value={reqAwardChoice[cr.id] || cr.awardLevel || 'PARTICIPATION'}
+                                  onChange={(e) =>
+                                    setReqAwardChoice((prev) => ({
+                                      ...prev,
+                                      [cr.id]: e.target.value as AwardLevel,
+                                    }))
+                                  }
+                                  className="px-2 py-1 rounded-lg bg-slate-900 border border-slate-700 text-slate-200 text-[10px] font-semibold outline-none"
+                                  title="Assign award / position for this track request"
+                                >
+                                  <option value="PARTICIPATION">Participant</option>
+                                  <option value="WINNER_1ST">1st Winner</option>
+                                  <option value="WINNER_2ND">2nd Winner</option>
+                                  <option value="WINNER_3RD">3rd Winner</option>
+                                  <option value="RUNNER_4TH">4th Runner</option>
+                                  <option value="RUNNER_5TH">5th Runner</option>
+                                </select>
                                 <button
                                   type="button"
                                   disabled={awardingId === cr.id}
-                                  onClick={() => handleApproveCertRequest(cr.id, cr.awardLevel || 'PARTICIPATION')}
+                                  onClick={() =>
+                                    handleApproveCertRequest(
+                                      cr.id,
+                                      reqAwardChoice[cr.id] || cr.awardLevel || 'PARTICIPATION'
+                                    )
+                                  }
                                   className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-[10px] font-bold disabled:opacity-50"
                                 >
                                   Approve &amp; Issue
@@ -4864,8 +5038,16 @@ export default function EventSubplatformWorkspace({
                   const hiddenSectionCount = CERTIFICATE_SECTION_DEFS.filter(
                     (s) => !isSectionEnabled(s.key)
                   ).length;
+                  const customPdfCount =
+                    (customUploadedTemplate?.enabled && customUploadedTemplate?.bgImageUrl ? 1 : 0) +
+                    Object.values(roleTemplates || {}).filter(
+                      (rt) => rt?.enabled && rt?.bgImageUrl
+                    ).length +
+                    certificateOptions.filter(
+                      (o) => o.template?.customUploadedTemplate?.enabled && o.template?.customUploadedTemplate?.bgImageUrl
+                    ).length;
                   return (
-                    <div className="grid grid-cols-5 gap-1 p-1 bg-slate-950 rounded-xl border border-slate-800 text-[11px] font-bold">
+                    <div className="grid grid-cols-3 gap-1 p-1 bg-slate-950 rounded-xl border border-slate-800 text-[11px] font-bold">
                       <button
                         type="button"
                         onClick={() => setStudioSubTab('THEME')}
@@ -4909,6 +5091,22 @@ export default function EventSubplatformWorkspace({
                         }`}
                       >
                         Texts
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setStudioSubTab('CUSTOM_PDF')}
+                        className={`py-1.5 rounded-lg transition-all flex items-center justify-center gap-1 ${
+                          studioSubTab === 'CUSTOM_PDF'
+                            ? 'bg-gradient-to-r from-cyan-600 to-purple-600 text-white shadow'
+                            : 'text-cyan-300 hover:text-white bg-cyan-950/30'
+                        }`}
+                      >
+                        <span>Custom PDF</span>
+                        {customPdfCount > 0 && (
+                          <span className="px-1 rounded bg-emerald-500/25 text-emerald-300 text-[9px] font-mono">
+                            {customPdfCount}
+                          </span>
+                        )}
                       </button>
                       <button
                         type="button"
@@ -6469,7 +6667,544 @@ export default function EventSubplatformWorkspace({
                   </div>
                 )}
 
-                {/* SUBTAB 5: SECTIONS (ADD / DELETE ANY CERTIFICATE PART) */}
+                {/* SUBTAB 5: CUSTOM UPLOADED PDF / IMAGE TEMPLATE + FETCHED FIELD OVERLAYS */}
+                {studioSubTab === 'CUSTOM_PDF' && (() => {
+                  const slot = getActiveCustomSlot();
+                  const isActiveUploaded = Boolean(slot?.bgImageUrl);
+                  const activeSlotMeta = CERT_ROLE_TARGET_SLOTS.find((s) => s.key === activeRoleSlot);
+                  const mergedFields = {
+                    ...DEFAULT_CUSTOM_OVERLAY_FIELDS,
+                    ...(slot.overlayFields || {}),
+                  };
+                  const activeFieldCfg: CertificateOverlayFieldConfig = {
+                    ...DEFAULT_CUSTOM_OVERLAY_FIELDS[activeOverlayField],
+                    ...(mergedFields[activeOverlayField] || {}),
+                  };
+                  const activeFieldMeta = OVERLAY_FIELD_META.find((m) => m.key === activeOverlayField);
+
+                  return (
+                    <div className="space-y-3 animate-in fade-in duration-150">
+                      {/* Target Slot Selector: Winners, Roles, or Selected Track Option */}
+                      {activeOptionObj ? (
+                        <div className="p-3 rounded-xl bg-purple-950/35 border border-purple-500/40 space-y-1.5">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-[11px] font-bold text-purple-200">
+                              Target Track Option: {activeOptionObj.label} ({activeOptionObj.optionType})
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => setActiveOptionId('__MASTER__')}
+                              className="text-[10px] text-cyan-300 hover:underline font-semibold"
+                            >
+                              Switch to Roles / Winners →
+                            </button>
+                          </div>
+                          <p className="text-[10px] text-slate-400">
+                            Uploaded PDF/Image here applies automatically whenever a participant&apos;s request for{' '}
+                            <strong className="text-white">{activeOptionObj.label}</strong> is approved.
+                          </p>
+                        </div>
+                      ) : (
+                        <div className="p-3 rounded-xl bg-slate-950 border border-slate-800 space-y-2">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-[11px] font-bold text-cyan-300">
+                              Assign Uploaded Template To Role / Winner Position
+                            </span>
+                          </div>
+                          <div className="flex flex-wrap gap-1">
+                            {CERT_ROLE_TARGET_SLOTS.map((s) => {
+                              const hasTpl =
+                                s.key === '__MASTER__'
+                                  ? Boolean(customUploadedTemplate?.enabled && customUploadedTemplate?.bgImageUrl)
+                                  : Boolean(roleTemplates[s.key]?.enabled && roleTemplates[s.key]?.bgImageUrl);
+                              const isSel = activeRoleSlot === s.key;
+                              return (
+                                <button
+                                  key={s.key}
+                                  type="button"
+                                  onClick={() => {
+                                    setActiveRoleSlot(s.key);
+                                    if (
+                                      s.key === 'WINNER_1ST' ||
+                                      s.key === 'WINNER_2ND' ||
+                                      s.key === 'WINNER_3RD' ||
+                                      s.key === 'RUNNER_4TH' ||
+                                      s.key === 'RUNNER_5TH' ||
+                                      s.key === 'PARTICIPATION'
+                                    ) {
+                                      setPreviewAward(s.key);
+                                    } else if (s.key === 'WINNER_ANY') {
+                                      setPreviewAward('WINNER_1ST');
+                                    }
+                                  }}
+                                  className={`px-2 py-1 rounded-lg text-[10px] font-bold border inline-flex items-center gap-1 transition-all ${
+                                    isSel
+                                      ? 'bg-cyan-600 border-cyan-400 text-white shadow'
+                                      : hasTpl
+                                      ? 'bg-emerald-950/40 border-emerald-600/60 text-emerald-200 hover:border-emerald-400'
+                                      : 'bg-slate-900 border-slate-800 text-slate-400 hover:text-white'
+                                  }`}
+                                >
+                                  {hasTpl && <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />}
+                                  <span>{s.shortLabel}</span>
+                                </button>
+                              );
+                            })}
+                          </div>
+                          <p className="text-[10px] text-slate-400 leading-snug">
+                            <strong className="text-slate-200">{activeSlotMeta?.label}:</strong>{' '}
+                            {activeSlotMeta?.description}
+                          </p>
+                        </div>
+                      )}
+
+                      {/* PDF / Image Upload Box */}
+                      <div className="p-3 rounded-xl bg-slate-950 border border-purple-500/35 space-y-2.5">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div>
+                            <span className="text-xs font-bold text-white flex items-center gap-1.5">
+                              <Upload className="w-3.5 h-3.5 text-cyan-400" />
+                              <span>Upload Custom Certificate (PDF / Image)</span>
+                            </span>
+                            <span className="text-[10px] text-slate-400 block mt-0.5">
+                              Page 1 of your PDF (or PNG/JPG) renders crisp as the base template.
+                            </span>
+                          </div>
+                          {isActiveUploaded && (
+                            <button
+                              type="button"
+                              onClick={() => updateActiveCustomSlot({ enabled: !slot.enabled })}
+                              className={`px-2 py-1 rounded-lg text-[10px] font-bold border ${
+                                slot.enabled !== false
+                                  ? 'bg-emerald-950/70 border-emerald-500/60 text-emerald-300'
+                                  : 'bg-slate-900 border-slate-700 text-slate-400'
+                              }`}
+                            >
+                              {slot.enabled !== false ? 'Custom Active ✓' : 'Paused (Enable)'}
+                            </button>
+                          )}
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-2">
+                          <input
+                            type="file"
+                            id="customTemplateUploadInput"
+                            accept="application/pdf,image/*"
+                            className="sr-only"
+                            onChange={async (e) => {
+                              const file = e.target.files?.[0];
+                              e.target.value = '';
+                              if (file) {
+                                await handleCustomTemplateFileUpload(file);
+                              }
+                            }}
+                          />
+                          <label
+                            htmlFor="customTemplateUploadInput"
+                            className="px-3 py-1.5 rounded-lg bg-gradient-to-r from-cyan-600 to-purple-600 hover:brightness-110 text-white text-xs font-bold cursor-pointer inline-flex items-center gap-1.5 shadow"
+                          >
+                            <Upload className="w-3.5 h-3.5" />
+                            <span>
+                              {uploadingCustomTemplate
+                                ? 'Processing PDF / Image...'
+                                : isActiveUploaded
+                                ? 'Replace PDF / Image'
+                                : 'Upload PDF or Image'}
+                            </span>
+                          </label>
+
+                          {!isActiveUploaded &&
+                            activeRoleSlot !== '__MASTER__' &&
+                            !activeOptionObj &&
+                            customUploadedTemplate?.bgImageUrl && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  updateActiveCustomSlot({
+                                    ...customUploadedTemplate,
+                                    enabled: true,
+                                  })
+                                }
+                                className="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-cyan-300 border border-slate-700 text-[10px] font-bold"
+                              >
+                                Copy From Master
+                              </button>
+                            )}
+
+                          {isActiveUploaded && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                updateActiveCustomSlot({
+                                  enabled: false,
+                                  bgImageUrl: undefined,
+                                  fileName: undefined,
+                                })
+                              }
+                              className="px-2.5 py-1.5 rounded-lg bg-rose-950/60 hover:bg-rose-900 text-rose-300 border border-rose-800/80 text-[10px] font-bold inline-flex items-center gap-1 ml-auto"
+                            >
+                              <Trash2 className="w-3 h-3" />
+                              <span>Delete Template</span>
+                            </button>
+                          )}
+                        </div>
+
+                        {isActiveUploaded && (
+                          <div className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-slate-900/90 border border-slate-800 text-[10px]">
+                            <span className="text-emerald-300 font-mono truncate">
+                              ✓ {slot.fileName || 'Custom Certificate Template'}
+                            </span>
+                            <span className="text-slate-400 shrink-0 uppercase">
+                              {slot.orientation || 'landscape'}
+                            </span>
+                          </div>
+                        )}
+                      </div>
+
+                      {/* Dynamic Fetched Fields & Overlay Menu Items */}
+                      {isActiveUploaded && (
+                        <div className="p-3 rounded-xl bg-slate-950 border border-cyan-500/35 space-y-2.5">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-xs font-bold text-cyan-300">
+                              Fields to Fetch &amp; Place on Template
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                updateActiveCustomSlot({
+                                  overlayFields: { ...DEFAULT_CUSTOM_OVERLAY_FIELDS },
+                                })
+                              }
+                              className="text-[10px] text-slate-400 hover:text-cyan-300"
+                            >
+                              Reset Positions
+                            </button>
+                          </div>
+
+                          <p className="text-[10px] text-slate-400">
+                            Check any item to show on your uploaded PDF, then{' '}
+                            <strong className="text-white">click directly on the certificate preview</strong>{' '}
+                            to position the selected item.
+                          </p>
+
+                          <div className="grid grid-cols-2 gap-1.5">
+                            {OVERLAY_FIELD_META.map((item) => {
+                              const cfg = mergedFields[item.key] || DEFAULT_CUSTOM_OVERLAY_FIELDS[item.key];
+                              const isSel = activeOverlayField === item.key;
+                              return (
+                                <div
+                                  key={item.key}
+                                  className={`flex items-center gap-1.5 px-2 py-1.5 rounded-lg border text-[10px] transition-all ${
+                                    isSel
+                                      ? 'bg-cyan-950/70 border-cyan-400 text-white'
+                                      : cfg.enabled
+                                      ? 'bg-slate-900 border-emerald-700/50 text-slate-200'
+                                      : 'bg-slate-900/40 border-slate-800 text-slate-500'
+                                  }`}
+                                >
+                                  <input
+                                    type="checkbox"
+                                    checked={Boolean(cfg.enabled)}
+                                    onChange={(e) => {
+                                      updateActiveOverlayField(item.key, { enabled: e.target.checked });
+                                      if (e.target.checked) setActiveOverlayField(item.key);
+                                    }}
+                                    className="accent-cyan-400 rounded shrink-0 cursor-pointer"
+                                    title={`Toggle ${item.label}`}
+                                  />
+                                  <button
+                                    type="button"
+                                    onClick={() => setActiveOverlayField(item.key)}
+                                    className="min-w-0 flex-1 text-left font-bold truncate"
+                                    title={item.sampleNote}
+                                  >
+                                    {item.shortLabel}
+                                  </button>
+                                </div>
+                              );
+                            })}
+                          </div>
+
+                          {/* Active Overlay Field Position & Typography Controls */}
+                          <div className="p-2.5 rounded-xl bg-slate-900/90 border border-slate-800 space-y-2.5">
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="text-[11px] font-bold text-white">
+                                Positioning: <span className="text-cyan-300">{activeFieldMeta?.label}</span>
+                              </span>
+                              <span className="text-[10px] font-mono text-purple-300">
+                                ({activeFieldCfg.xPct.toFixed(1)}%, {activeFieldCfg.yPct.toFixed(1)}%)
+                              </span>
+                            </div>
+
+                            <div className="grid grid-cols-2 gap-2 text-[10px] text-slate-300">
+                              <div>
+                                <div className="flex justify-between mb-0.5">
+                                  <span>X Position (%)</span>
+                                  <span className="font-mono text-cyan-300">{activeFieldCfg.xPct.toFixed(1)}%</span>
+                                </div>
+                                <input
+                                  type="range"
+                                  min="2"
+                                  max="98"
+                                  step="0.5"
+                                  value={activeFieldCfg.xPct}
+                                  onChange={(e) =>
+                                    updateActiveOverlayField(activeOverlayField, {
+                                      xPct: Number(e.target.value),
+                                    })
+                                  }
+                                  className="w-full accent-cyan-400"
+                                />
+                              </div>
+                              <div>
+                                <div className="flex justify-between mb-0.5">
+                                  <span>Y Position (%)</span>
+                                  <span className="font-mono text-cyan-300">{activeFieldCfg.yPct.toFixed(1)}%</span>
+                                </div>
+                                <input
+                                  type="range"
+                                  min="2"
+                                  max="98"
+                                  step="0.5"
+                                  value={activeFieldCfg.yPct}
+                                  onChange={(e) =>
+                                    updateActiveOverlayField(activeOverlayField, {
+                                      yPct: Number(e.target.value),
+                                    })
+                                  }
+                                  className="w-full accent-cyan-400"
+                                />
+                              </div>
+                            </div>
+
+                            {activeOverlayField === 'qrCode' ? (
+                              <div className="text-[10px] text-slate-300">
+                                <div className="flex justify-between mb-0.5">
+                                  <span>QR Size</span>
+                                  <span className="font-mono text-cyan-300">{activeFieldCfg.qrSize || 155}px</span>
+                                </div>
+                                <input
+                                  type="range"
+                                  min="80"
+                                  max="280"
+                                  step="5"
+                                  value={activeFieldCfg.qrSize || 155}
+                                  onChange={(e) =>
+                                    updateActiveOverlayField('qrCode', {
+                                      qrSize: Number(e.target.value),
+                                    })
+                                  }
+                                  className="w-full accent-purple-400"
+                                />
+                              </div>
+                            ) : (
+                              <>
+                                <div className="grid grid-cols-2 gap-2 text-[10px] text-slate-300">
+                                  <div>
+                                    <div className="flex justify-between mb-0.5">
+                                      <span>Font Size</span>
+                                      <span className="font-mono text-cyan-300">
+                                        {activeFieldCfg.fontSize || 48}px
+                                      </span>
+                                    </div>
+                                    <input
+                                      type="range"
+                                      min="18"
+                                      max="180"
+                                      step="2"
+                                      value={activeFieldCfg.fontSize || 48}
+                                      onChange={(e) =>
+                                        updateActiveOverlayField(activeOverlayField, {
+                                          fontSize: Number(e.target.value),
+                                        })
+                                      }
+                                      className="w-full accent-purple-400"
+                                    />
+                                  </div>
+                                  <div>
+                                    <div className="flex justify-between mb-0.5">
+                                      <span>Max Width %</span>
+                                      <span className="font-mono text-cyan-300">
+                                        {activeFieldCfg.maxWidthPct || 74}%
+                                      </span>
+                                    </div>
+                                    <input
+                                      type="range"
+                                      min="15"
+                                      max="95"
+                                      step="1"
+                                      value={activeFieldCfg.maxWidthPct || 74}
+                                      onChange={(e) =>
+                                        updateActiveOverlayField(activeOverlayField, {
+                                          maxWidthPct: Number(e.target.value),
+                                        })
+                                      }
+                                      className="w-full accent-purple-400"
+                                    />
+                                  </div>
+                                </div>
+
+                                <div className="grid grid-cols-2 gap-2 text-[10px]">
+                                  <select
+                                    value={activeFieldCfg.fontStyle || 'royal'}
+                                    onChange={(e) =>
+                                      updateActiveOverlayField(activeOverlayField, {
+                                        fontStyle: e.target.value as any,
+                                      })
+                                    }
+                                    className="px-2 py-1 rounded bg-slate-950 border border-slate-700 text-white outline-none"
+                                  >
+                                    <option value="royal">Royal Serif (Playfair / Cinzel)</option>
+                                    <option value="modern">Modern Sans (Outfit)</option>
+                                    <option value="classic">Classic Editorial (Georgia)</option>
+                                  </select>
+                                  <select
+                                    value={activeFieldCfg.fontWeight || 'bold'}
+                                    onChange={(e) =>
+                                      updateActiveOverlayField(activeOverlayField, {
+                                        fontWeight: e.target.value as any,
+                                      })
+                                    }
+                                    className="px-2 py-1 rounded bg-slate-950 border border-slate-700 text-white outline-none"
+                                  >
+                                    <option value="normal">Regular (400)</option>
+                                    <option value="medium">Medium (500)</option>
+                                    <option value="semibold">Semi-Bold (600)</option>
+                                    <option value="bold">Bold (700)</option>
+                                    <option value="extrabold">Extra Bold (800)</option>
+                                  </select>
+                                </div>
+
+                                <div className="flex flex-wrap items-center justify-between gap-2 text-[10px]">
+                                  <div className="flex items-center gap-1">
+                                    {(['left', 'center', 'right'] as const).map((al) => (
+                                      <button
+                                        key={al}
+                                        type="button"
+                                        onClick={() =>
+                                          updateActiveOverlayField(activeOverlayField, { align: al })
+                                        }
+                                        className={`px-2 py-0.5 rounded border font-bold uppercase ${
+                                          (activeFieldCfg.align || 'center') === al
+                                            ? 'bg-cyan-600 border-cyan-400 text-white'
+                                            : 'bg-slate-950 border-slate-700 text-slate-400'
+                                        }`}
+                                      >
+                                        {al[0]}
+                                      </button>
+                                    ))}
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        updateActiveOverlayField(activeOverlayField, {
+                                          italic: !activeFieldCfg.italic,
+                                        })
+                                      }
+                                      className={`px-2 py-0.5 rounded border italic font-serif ${
+                                        activeFieldCfg.italic
+                                          ? 'bg-purple-600 border-purple-400 text-white'
+                                          : 'bg-slate-950 border-slate-700 text-slate-400'
+                                      }`}
+                                    >
+                                      I
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        updateActiveOverlayField(activeOverlayField, {
+                                          uppercase: !activeFieldCfg.uppercase,
+                                        })
+                                      }
+                                      className={`px-2 py-0.5 rounded border font-bold ${
+                                        activeFieldCfg.uppercase
+                                          ? 'bg-purple-600 border-purple-400 text-white'
+                                          : 'bg-slate-950 border-slate-700 text-slate-400'
+                                      }`}
+                                    >
+                                      AA
+                                    </button>
+                                  </div>
+
+                                  <div className="flex items-center gap-1.5">
+                                    {['#2B161B', '#09090B', '#1E3A8A', '#854D0E', '#FFFFFF'].map(
+                                      (col) => (
+                                        <button
+                                          key={col}
+                                          type="button"
+                                          onClick={() =>
+                                            updateActiveOverlayField(activeOverlayField, { color: col })
+                                          }
+                                          style={{ backgroundColor: col }}
+                                          className="w-4 h-4 rounded border border-slate-600"
+                                          title={col}
+                                        />
+                                      )
+                                    )}
+                                    <input
+                                      type="color"
+                                      value={activeFieldCfg.color || '#2B161B'}
+                                      onChange={(e) =>
+                                        updateActiveOverlayField(activeOverlayField, {
+                                          color: e.target.value,
+                                        })
+                                      }
+                                      className="w-5 h-5 rounded border border-slate-700 bg-transparent cursor-pointer"
+                                    />
+                                  </div>
+                                </div>
+
+                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 items-center text-[10px]">
+                                  <input
+                                    type="text"
+                                    value={activeFieldCfg.prefix ?? ''}
+                                    onChange={(e) =>
+                                      updateActiveOverlayField(activeOverlayField, {
+                                        prefix: e.target.value,
+                                      })
+                                    }
+                                    placeholder='Optional prefix (e.g. "Team: ")'
+                                    className="px-2 py-1 rounded bg-slate-950 border border-slate-700 text-white outline-none focus:border-cyan-400"
+                                  />
+                                  <label className="flex items-center gap-1.5 text-slate-300 cursor-pointer">
+                                    <input
+                                      type="checkbox"
+                                      checked={activeFieldCfg.optionalHideWhenEmpty !== false}
+                                      onChange={(e) =>
+                                        updateActiveOverlayField(activeOverlayField, {
+                                          optionalHideWhenEmpty: e.target.checked,
+                                        })
+                                      }
+                                      className="accent-cyan-400 rounded"
+                                    />
+                                    <span>Hide automatically if empty</span>
+                                  </label>
+                                </div>
+
+                                <label className="flex items-center gap-1.5 text-[10px] text-amber-200 cursor-pointer">
+                                  <input
+                                    type="checkbox"
+                                    checked={Boolean(activeFieldCfg.maskBehind)}
+                                    onChange={(e) =>
+                                      updateActiveOverlayField(activeOverlayField, {
+                                        maskBehind: e.target.checked,
+                                      })
+                                    }
+                                    className="accent-amber-400 rounded"
+                                  />
+                                  <span>
+                                    Cover placeholder text printed in PDF (auto-samples paper color behind field)
+                                  </span>
+                                </label>
+                              </>
+                            )}
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })()}
+
+                {/* SUBTAB 6: SECTIONS (ADD / DELETE ANY CERTIFICATE PART) */}
                 {studioSubTab === 'SECTIONS' && (() => {
                   const activeSecs = CERTIFICATE_SECTION_DEFS.filter((s) => isSectionEnabled(s.key));
                   const deletedSecs = CERTIFICATE_SECTION_DEFS.filter((s) => !isSectionEnabled(s.key));
@@ -6657,8 +7392,17 @@ export default function EventSubplatformWorkspace({
                   return !s || /^(n\s*\/?\s*a|none|null|undefined|-+|_+|\.+)$/i.test(s) ? '' : s;
                 };
                 const realPool = eventUsers.filter((u) => u.role !== 'super_admin');
+                const slotPreviewCat: UserCategory =
+                  !activeOptionObj &&
+                  (activeRoleSlot === 'MENTOR_JURY' ||
+                    activeRoleSlot === 'EVENT_COORDINATOR' ||
+                    activeRoleSlot === 'TECHNICAL_COORDINATOR')
+                    ? activeRoleSlot
+                    : !activeOptionObj && activeRoleSlot === 'PARTICIPATION'
+                    ? 'PARTICIPANT'
+                    : 'PARTICIPANT';
                 const participantPool = realPool.filter(
-                  (u) => (u.category || 'PARTICIPANT') === 'PARTICIPANT'
+                  (u) => (u.category || 'PARTICIPANT') === slotPreviewCat
                 );
                 const firstReal = participantPool[0] || realPool[0] || null;
                 const activePreviewUser =
@@ -6667,6 +7411,41 @@ export default function EventSubplatformWorkspace({
                     : previewRecipientId === '__AUTO__'
                     ? firstReal
                     : realPool.find((u) => u.id === previewRecipientId) || firstReal;
+
+                const effectivePreviewCat: UserCategory =
+                  previewRecipientId === '__SAMPLE__'
+                    ? slotPreviewCat
+                    : activePreviewUser?.category || slotPreviewCat;
+
+                const previewTemplateForCanvas = (() => {
+                  if (activeOptionObj) {
+                    return resolveRecipientCertTemplate(studioDesign, {
+                      category: effectivePreviewCat,
+                      awardLevel: previewAward,
+                      optionItem: activeOptionObj,
+                    });
+                  }
+                  if (studioSubTab === 'CUSTOM_PDF' && activeRoleSlot !== '__MASTER__') {
+                    const directSlot = roleTemplates[activeRoleSlot];
+                    if (directSlot?.enabled && directSlot?.bgImageUrl) {
+                      return {
+                        ...studioDesign,
+                        orientation: directSlot.orientation || studioDesign.orientation,
+                        customUploadedTemplate: directSlot,
+                      };
+                    }
+                  }
+                  return resolveRecipientCertTemplate(studioDesign, {
+                    category: effectivePreviewCat,
+                    awardLevel: previewAward,
+                  });
+                })();
+
+                const customModeActiveOnPreview = Boolean(
+                  studioSubTab === 'CUSTOM_PDF' &&
+                    previewTemplateForCanvas?.customUploadedTemplate?.enabled &&
+                    previewTemplateForCanvas?.customUploadedTemplate?.bgImageUrl
+                );
 
                 const previewName = activePreviewUser?.name || 'Pooja Sharma';
                 const previewCollege =
@@ -6686,7 +7465,8 @@ export default function EventSubplatformWorkspace({
                 const previewCertId = activePreviewUser?.certificateId || 'AVX-PREVIEW-2026';
                 const resolvedDates =
                   eventDates && eventDates !== 'Upcoming' ? eventDates : '8–9 December 2026';
-                const activePreviewOri = studioDesign.orientation || orientation;
+                const activePreviewOri =
+                  previewTemplateForCanvas?.orientation || studioDesign.orientation || orientation;
 
                 return (
                   <div className="lg:col-span-7 p-5 rounded-2xl bg-slate-900/60 border border-slate-800 space-y-4">
@@ -6697,7 +7477,8 @@ export default function EventSubplatformWorkspace({
                             <Eye className="w-3.5 h-3.5" />
                             <span>
                               Live Canvas Preview ({activePreviewOri}
-                              {activeOptionObj ? ` • ${activeOptionObj.optionType}` : ''})
+                              {activeOptionObj ? ` • ${activeOptionObj.optionType}` : ''}
+                              {previewTemplateForCanvas?.customUploadedTemplate?.enabled ? ' • Custom PDF' : ''})
                             </span>
                           </span>
                           <span className="text-[11px] text-slate-400">
@@ -6756,6 +7537,20 @@ export default function EventSubplatformWorkspace({
                       </div>
                     </div>
 
+                    {customModeActiveOnPreview && (
+                      <div className="px-3 py-2 rounded-xl bg-cyan-950/40 border border-cyan-500/40 text-[11px] text-cyan-200 flex items-center justify-between gap-2">
+                        <span>
+                          Click anywhere on the certificate below to position:{' '}
+                          <strong className="text-white">
+                            {OVERLAY_FIELD_META.find((m) => m.key === activeOverlayField)?.label}
+                          </strong>
+                        </span>
+                        <span className="font-mono text-[10px] text-cyan-300 shrink-0">
+                          Click-to-Place Active
+                        </span>
+                      </div>
+                    )}
+
                     <div className="w-full flex justify-center overflow-x-auto py-2">
                       <CertificateCanvas
                         participantName={previewName}
@@ -6766,14 +7561,27 @@ export default function EventSubplatformWorkspace({
                         organization={previewOrg}
                         designation={cleanStr(activePreviewUser?.designation)}
                         specialization={cleanStr(activePreviewUser?.specialization)}
-                        category={activePreviewUser?.category || 'PARTICIPANT'}
+                        category={effectivePreviewCat}
                         awardLevel={previewAward}
                         awardOrientation={activePreviewOri}
                         runnerTheme="white"
                         issueDate={resolvedDates}
                         eventDates={resolvedDates}
                         presentedOn={eventTitle}
-                        template={studioDesign}
+                        optionLabel={activeOptionObj?.label}
+                        optionType={activeOptionObj?.optionType}
+                        template={previewTemplateForCanvas}
+                        activeOverlayFieldKey={customModeActiveOnPreview ? activeOverlayField : null}
+                        onCanvasClickPct={
+                          customModeActiveOnPreview
+                            ? (xPct, yPct) =>
+                                updateActiveOverlayField(activeOverlayField, {
+                                  xPct,
+                                  yPct,
+                                  enabled: true,
+                                })
+                            : undefined
+                        }
                       />
                     </div>
                   </div>
