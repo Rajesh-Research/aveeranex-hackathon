@@ -1775,12 +1775,113 @@ export default function EventSubplatformWorkspace({
 
   const getActiveCustomSlot = (): CustomUploadedTemplateSlot => {
     if (activeOptionObj) {
-      return (activeOptionObj.template?.customUploadedTemplate as CustomUploadedTemplateSlot) || {};
+      const optOwn = activeOptionObj.template?.customUploadedTemplate as
+        | CustomUploadedTemplateSlot
+        | undefined;
+      if (optOwn !== undefined) return optOwn;
+      const inherited = resolveRecipientCertTemplate(studioDesign, {
+        category: 'PARTICIPANT',
+        awardLevel: previewAward,
+        optionItem: activeOptionObj,
+      })?.customUploadedTemplate;
+      return inherited || {};
     }
     if (activeRoleSlot === '__MASTER__') {
       return customUploadedTemplate || {};
     }
     return roleTemplates[activeRoleSlot] || {};
+  };
+
+  const resolveVisibleOverlayTarget = (): {
+    kind: 'option' | 'master' | 'role';
+    roleKey?: Exclude<CertificateTargetSlotKey, '__MASTER__'>;
+    slot: CustomUploadedTemplateSlot;
+    label: string;
+  } => {
+    if (activeOptionObj) {
+      const optOwn = activeOptionObj.template?.customUploadedTemplate as
+        | CustomUploadedTemplateSlot
+        | undefined;
+      if (optOwn?.enabled && optOwn?.bgImageUrl) {
+        return {
+          kind: 'option',
+          slot: optOwn,
+          label: `Track Option: ${activeOptionObj.label}`,
+        };
+      }
+      const fallbackRoleKey: Exclude<CertificateTargetSlotKey, '__MASTER__'> | null =
+        previewAward !== 'PARTICIPATION'
+          ? roleTemplates[previewAward]?.enabled && roleTemplates[previewAward]?.bgImageUrl
+            ? previewAward
+            : roleTemplates.WINNER_ANY?.enabled && roleTemplates.WINNER_ANY?.bgImageUrl
+            ? 'WINNER_ANY'
+            : null
+          : roleTemplates.PARTICIPATION?.enabled && roleTemplates.PARTICIPATION?.bgImageUrl
+          ? 'PARTICIPATION'
+          : null;
+      if (activeOptionObj.inheritLogosFromBase !== false) {
+        if (fallbackRoleKey) {
+          return {
+            kind: 'option',
+            slot: roleTemplates[fallbackRoleKey]!,
+            label: `${activeOptionObj.label} (inherited PDF)`,
+          };
+        }
+        if (customUploadedTemplate?.enabled && customUploadedTemplate?.bgImageUrl) {
+          return {
+            kind: 'option',
+            slot: customUploadedTemplate,
+            label: `${activeOptionObj.label} (inherited Master PDF)`,
+          };
+        }
+      }
+      return {
+        kind: 'option',
+        slot: optOwn || {},
+        label: `Track Option: ${activeOptionObj.label}`,
+      };
+    }
+
+    if (studioSubTab === 'CUSTOM_PDF' && activeRoleSlot !== '__MASTER__') {
+      return {
+        kind: 'role',
+        roleKey: activeRoleSlot,
+        slot: roleTemplates[activeRoleSlot] || {},
+        label: CERT_ROLE_TARGET_SLOTS.find((s) => s.key === activeRoleSlot)?.label || activeRoleSlot,
+      };
+    }
+
+    if (activeRoleSlot === '__MASTER__') {
+      if (customUploadedTemplate?.enabled && customUploadedTemplate?.bgImageUrl) {
+        return { kind: 'master', slot: customUploadedTemplate, label: 'Master PDF Template' };
+      }
+      const matchedKey: Exclude<CertificateTargetSlotKey, '__MASTER__'> | null =
+        previewAward !== 'PARTICIPATION'
+          ? roleTemplates[previewAward]?.enabled && roleTemplates[previewAward]?.bgImageUrl
+            ? previewAward
+            : roleTemplates.WINNER_ANY?.enabled && roleTemplates.WINNER_ANY?.bgImageUrl
+            ? 'WINNER_ANY'
+            : null
+          : roleTemplates.PARTICIPATION?.enabled && roleTemplates.PARTICIPATION?.bgImageUrl
+          ? 'PARTICIPATION'
+          : null;
+      if (matchedKey) {
+        return {
+          kind: 'role',
+          roleKey: matchedKey,
+          slot: roleTemplates[matchedKey]!,
+          label: CERT_ROLE_TARGET_SLOTS.find((s) => s.key === matchedKey)?.label || matchedKey,
+        };
+      }
+      return { kind: 'master', slot: customUploadedTemplate || {}, label: 'Master PDF Template' };
+    }
+
+    return {
+      kind: 'role',
+      roleKey: activeRoleSlot,
+      slot: roleTemplates[activeRoleSlot] || {},
+      label: CERT_ROLE_TARGET_SLOTS.find((s) => s.key === activeRoleSlot)?.label || activeRoleSlot,
+    };
   };
 
   const updateActiveCustomSlot = (
@@ -1815,20 +1916,502 @@ export default function EventSubplatformWorkspace({
     fieldKey: CertificateOverlayFieldKey,
     patch: Partial<CertificateOverlayFieldConfig>
   ) => {
-    updateActiveCustomSlot((prev) => {
-      const baseFields = prev.overlayFields || { ...DEFAULT_CUSTOM_OVERLAY_FIELDS };
-      const currFld: CertificateOverlayFieldConfig = {
-        ...DEFAULT_CUSTOM_OVERLAY_FIELDS[fieldKey],
-        ...(baseFields[fieldKey] || {}),
-      };
-      return {
-        ...prev,
-        overlayFields: {
-          ...baseFields,
-          [fieldKey]: { ...currFld, ...patch },
+    const target = resolveVisibleOverlayTarget();
+    const prevSlot = target.slot || {};
+    const baseFields = prevSlot.overlayFields || { ...DEFAULT_CUSTOM_OVERLAY_FIELDS };
+    const currFld: CertificateOverlayFieldConfig = {
+      ...DEFAULT_CUSTOM_OVERLAY_FIELDS[fieldKey],
+      ...(baseFields[fieldKey] || {}),
+    };
+    const updatedSlot: CustomUploadedTemplateSlot = {
+      ...prevSlot,
+      enabled: prevSlot.enabled !== false,
+      overlayFields: {
+        ...baseFields,
+        [fieldKey]: { ...currFld, ...patch },
+      },
+    };
+
+    if (target.kind === 'option' && activeOptionObj) {
+      handleUpdateCertificateOption(activeOptionObj.id, {
+        template: {
+          ...(activeOptionObj.template || {}),
+          customUploadedTemplate: updatedSlot,
         },
-      };
-    });
+      });
+      return;
+    }
+    if (target.kind === 'role' && target.roleKey) {
+      const rKey = target.roleKey;
+      setRoleTemplates((curr) => ({
+        ...curr,
+        [rKey]: updatedSlot,
+      }));
+      return;
+    }
+    setCustomUploadedTemplate(updatedSlot);
+  };
+
+  const handleResetOverlayPositions = () => {
+    const target = resolveVisibleOverlayTarget();
+    const updatedSlot: CustomUploadedTemplateSlot = {
+      ...target.slot,
+      overlayFields: { ...DEFAULT_CUSTOM_OVERLAY_FIELDS },
+    };
+    if (target.kind === 'option' && activeOptionObj) {
+      handleUpdateCertificateOption(activeOptionObj.id, {
+        template: {
+          ...(activeOptionObj.template || {}),
+          customUploadedTemplate: updatedSlot,
+        },
+      });
+      return;
+    }
+    if (target.kind === 'role' && target.roleKey) {
+      const rKey = target.roleKey;
+      setRoleTemplates((curr) => ({
+        ...curr,
+        [rKey]: updatedSlot,
+      }));
+      return;
+    }
+    setCustomUploadedTemplate(updatedSlot);
+  };
+
+  const renderCustomOverlayFieldsEditor = (slot: CustomUploadedTemplateSlot, sourceLabel?: string) => {
+    const mergedFields = {
+      ...DEFAULT_CUSTOM_OVERLAY_FIELDS,
+      ...(slot.overlayFields || {}),
+    };
+    const activeFieldCfg: CertificateOverlayFieldConfig = {
+      ...DEFAULT_CUSTOM_OVERLAY_FIELDS[activeOverlayField],
+      ...(mergedFields[activeOverlayField] || {}),
+    };
+    const activeFieldMeta = OVERLAY_FIELD_META.find((m) => m.key === activeOverlayField);
+
+    const clampPct = (v: number) => Math.max(2, Math.min(98, Math.round(v * 10) / 10));
+
+    return (
+      <div className="p-3 rounded-xl bg-slate-950 border border-cyan-500/35 space-y-2.5">
+        <div className="flex items-center justify-between gap-2">
+          <div>
+            <span className="text-xs font-bold text-cyan-300 block">
+              Fields to Fetch &amp; Move on Uploaded Template
+            </span>
+            {sourceLabel && (
+              <span className="text-[10px] text-emerald-300 font-mono">{sourceLabel}</span>
+            )}
+          </div>
+          <button
+            type="button"
+            onClick={handleResetOverlayPositions}
+            className="text-[10px] text-slate-400 hover:text-cyan-300 shrink-0"
+          >
+            Reset Positions
+          </button>
+        </div>
+
+        <p className="text-[10px] text-slate-400">
+          Select any field below, then <strong className="text-white">click directly on the certificate preview</strong> or use the{' '}
+          <strong className="text-cyan-300">↑ Up / ↓ Down</strong> buttons &amp; sliders.
+        </p>
+
+        <div className="grid grid-cols-2 gap-1.5">
+          {OVERLAY_FIELD_META.map((item) => {
+            const cfg = mergedFields[item.key] || DEFAULT_CUSTOM_OVERLAY_FIELDS[item.key];
+            const isSel = activeOverlayField === item.key;
+            return (
+              <div
+                key={item.key}
+                className={`flex items-center gap-1.5 px-2 py-1.5 rounded-lg border text-[10px] transition-all ${
+                  isSel
+                    ? 'bg-cyan-950/70 border-cyan-400 text-white'
+                    : cfg.enabled
+                    ? 'bg-slate-900 border-emerald-700/50 text-slate-200'
+                    : 'bg-slate-900/40 border-slate-800 text-slate-500'
+                }`}
+              >
+                <input
+                  type="checkbox"
+                  checked={Boolean(cfg.enabled)}
+                  onChange={(e) => {
+                    updateActiveOverlayField(item.key, { enabled: e.target.checked });
+                    if (e.target.checked) setActiveOverlayField(item.key);
+                  }}
+                  className="accent-cyan-400 rounded shrink-0 cursor-pointer"
+                  title={`Toggle ${item.label}`}
+                />
+                <button
+                  type="button"
+                  onClick={() => setActiveOverlayField(item.key)}
+                  className="min-w-0 flex-1 text-left font-bold truncate"
+                  title={item.sampleNote}
+                >
+                  {item.shortLabel}
+                </button>
+              </div>
+            );
+          })}
+        </div>
+
+        {/* Active Overlay Field Position & Typography Controls */}
+        <div className="p-2.5 rounded-xl bg-slate-900/90 border border-slate-800 space-y-2.5 overflow-hidden">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[11px] font-bold text-white">
+              Moving: <span className="text-cyan-300">{activeFieldMeta?.label}</span>
+            </span>
+            <span className="text-[10px] font-mono text-purple-300">
+              X {activeFieldCfg.xPct.toFixed(1)}% &bull; Y {activeFieldCfg.yPct.toFixed(1)}%
+            </span>
+          </div>
+
+          {/* Dedicated Precision Move Up / Down (Y%) Bar */}
+          <div className="p-2 rounded-lg bg-slate-950/80 border border-slate-800 space-y-1.5 text-[10px]">
+            <div className="flex items-center justify-between">
+              <span className="text-slate-300 font-semibold">Move Up / Down (Y Position %)</span>
+              <span className="font-mono text-cyan-300 font-bold">{activeFieldCfg.yPct.toFixed(1)}%</span>
+            </div>
+            <div className="flex items-center gap-1 min-w-0">
+              <button
+                type="button"
+                onClick={() =>
+                  updateActiveOverlayField(activeOverlayField, {
+                    yPct: clampPct(activeFieldCfg.yPct - 1.5),
+                    enabled: true,
+                  })
+                }
+                className="px-2 py-1 rounded bg-slate-800 hover:bg-purple-700 text-white font-bold border border-slate-700 shrink-0"
+                title="Move Up Faster (-1.5%)"
+              >
+                ↑↑ Up
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  updateActiveOverlayField(activeOverlayField, {
+                    yPct: clampPct(activeFieldCfg.yPct - 0.5),
+                    enabled: true,
+                  })
+                }
+                className="px-2 py-1 rounded bg-slate-800 hover:bg-purple-700 text-white font-bold border border-slate-700 shrink-0"
+                title="Move Up Fine (-0.5%)"
+              >
+                ↑
+              </button>
+              <input
+                type="range"
+                min="2"
+                max="98"
+                step="0.2"
+                value={activeFieldCfg.yPct}
+                onChange={(e) =>
+                  updateActiveOverlayField(activeOverlayField, {
+                    yPct: Number(e.target.value),
+                    enabled: true,
+                  })
+                }
+                className="min-w-0 flex-1 w-full accent-purple-400"
+              />
+              <button
+                type="button"
+                onClick={() =>
+                  updateActiveOverlayField(activeOverlayField, {
+                    yPct: clampPct(activeFieldCfg.yPct + 0.5),
+                    enabled: true,
+                  })
+                }
+                className="px-2 py-1 rounded bg-slate-800 hover:bg-purple-700 text-white font-bold border border-slate-700 shrink-0"
+                title="Move Down Fine (+0.5%)"
+              >
+                ↓
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  updateActiveOverlayField(activeOverlayField, {
+                    yPct: clampPct(activeFieldCfg.yPct + 1.5),
+                    enabled: true,
+                  })
+                }
+                className="px-2 py-1 rounded bg-slate-800 hover:bg-purple-700 text-white font-bold border border-slate-700 shrink-0"
+                title="Move Down Faster (+1.5%)"
+              >
+                ↓↓ Down
+              </button>
+            </div>
+          </div>
+
+          {/* Horizontal X Position Bar */}
+          <div className="p-2 rounded-lg bg-slate-950/80 border border-slate-800 space-y-1 text-[10px]">
+            <div className="flex items-center justify-between">
+              <span className="text-slate-300 font-semibold">Move Left / Right (X Position %)</span>
+              <span className="font-mono text-cyan-300 font-bold">{activeFieldCfg.xPct.toFixed(1)}%</span>
+            </div>
+            <div className="flex items-center gap-1 min-w-0">
+              <button
+                type="button"
+                onClick={() =>
+                  updateActiveOverlayField(activeOverlayField, {
+                    xPct: clampPct(activeFieldCfg.xPct - 1.0),
+                    enabled: true,
+                  })
+                }
+                className="px-2 py-1 rounded bg-slate-800 hover:bg-cyan-700 text-white font-bold border border-slate-700 shrink-0"
+              >
+                ←
+              </button>
+              <input
+                type="range"
+                min="2"
+                max="98"
+                step="0.2"
+                value={activeFieldCfg.xPct}
+                onChange={(e) =>
+                  updateActiveOverlayField(activeOverlayField, {
+                    xPct: Number(e.target.value),
+                    enabled: true,
+                  })
+                }
+                className="min-w-0 flex-1 w-full accent-cyan-400"
+              />
+              <button
+                type="button"
+                onClick={() =>
+                  updateActiveOverlayField(activeOverlayField, {
+                    xPct: clampPct(activeFieldCfg.xPct + 1.0),
+                    enabled: true,
+                  })
+                }
+                className="px-2 py-1 rounded bg-slate-800 hover:bg-cyan-700 text-white font-bold border border-slate-700 shrink-0"
+              >
+                →
+              </button>
+            </div>
+          </div>
+
+          {activeOverlayField === 'qrCode' ? (
+            <div className="text-[10px] text-slate-300">
+              <div className="flex justify-between mb-0.5">
+                <span>QR Size</span>
+                <span className="font-mono text-cyan-300">{activeFieldCfg.qrSize || 155}px</span>
+              </div>
+              <input
+                type="range"
+                min="80"
+                max="280"
+                step="5"
+                value={activeFieldCfg.qrSize || 155}
+                onChange={(e) =>
+                  updateActiveOverlayField('qrCode', {
+                    qrSize: Number(e.target.value),
+                  })
+                }
+                className="w-full accent-purple-400"
+              />
+            </div>
+          ) : (
+            <>
+              <div className="grid grid-cols-2 gap-2 text-[10px] text-slate-300">
+                <div>
+                  <div className="flex justify-between mb-0.5">
+                    <span>Font Size</span>
+                    <span className="font-mono text-cyan-300">
+                      {activeFieldCfg.fontSize || 48}px
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min="18"
+                    max="180"
+                    step="2"
+                    value={activeFieldCfg.fontSize || 48}
+                    onChange={(e) =>
+                      updateActiveOverlayField(activeOverlayField, {
+                        fontSize: Number(e.target.value),
+                      })
+                    }
+                    className="w-full accent-purple-400"
+                  />
+                </div>
+                <div>
+                  <div className="flex justify-between mb-0.5">
+                    <span>Max Width %</span>
+                    <span className="font-mono text-cyan-300">
+                      {activeFieldCfg.maxWidthPct || 74}%
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min="15"
+                    max="95"
+                    step="1"
+                    value={activeFieldCfg.maxWidthPct || 74}
+                    onChange={(e) =>
+                      updateActiveOverlayField(activeOverlayField, {
+                        maxWidthPct: Number(e.target.value),
+                      })
+                    }
+                    className="w-full accent-purple-400"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2 text-[10px]">
+                <select
+                  value={activeFieldCfg.fontStyle || 'royal'}
+                  onChange={(e) =>
+                    updateActiveOverlayField(activeOverlayField, {
+                      fontStyle: e.target.value as any,
+                    })
+                  }
+                  className="px-2 py-1 rounded bg-slate-950 border border-slate-700 text-white outline-none"
+                >
+                  <option value="royal">Royal Serif (Playfair / Cinzel)</option>
+                  <option value="modern">Modern Sans (Outfit)</option>
+                  <option value="classic">Classic Editorial (Georgia)</option>
+                </select>
+                <select
+                  value={activeFieldCfg.fontWeight || 'bold'}
+                  onChange={(e) =>
+                    updateActiveOverlayField(activeOverlayField, {
+                      fontWeight: e.target.value as any,
+                    })
+                  }
+                  className="px-2 py-1 rounded bg-slate-950 border border-slate-700 text-white outline-none"
+                >
+                  <option value="normal">Regular (400)</option>
+                  <option value="medium">Medium (500)</option>
+                  <option value="semibold">Semi-Bold (600)</option>
+                  <option value="bold">Bold (700)</option>
+                  <option value="extrabold">Extra Bold (800)</option>
+                </select>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2 text-[10px]">
+                <div className="flex items-center gap-1">
+                  {(['left', 'center', 'right'] as const).map((al) => (
+                    <button
+                      key={al}
+                      type="button"
+                      onClick={() =>
+                        updateActiveOverlayField(activeOverlayField, { align: al })
+                      }
+                      className={`px-2 py-0.5 rounded border font-bold uppercase ${
+                        (activeFieldCfg.align || 'center') === al
+                          ? 'bg-cyan-600 border-cyan-400 text-white'
+                          : 'bg-slate-950 border-slate-700 text-slate-400'
+                      }`}
+                    >
+                      {al[0]}
+                    </button>
+                  ))}
+                  <button
+                    type="button"
+                    onClick={() =>
+                      updateActiveOverlayField(activeOverlayField, {
+                        italic: !activeFieldCfg.italic,
+                      })
+                    }
+                    className={`px-2 py-0.5 rounded border italic font-serif ${
+                      activeFieldCfg.italic
+                        ? 'bg-purple-600 border-purple-400 text-white'
+                        : 'bg-slate-950 border-slate-700 text-slate-400'
+                    }`}
+                  >
+                    I
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      updateActiveOverlayField(activeOverlayField, {
+                        uppercase: !activeFieldCfg.uppercase,
+                      })
+                    }
+                    className={`px-2 py-0.5 rounded border font-bold ${
+                      activeFieldCfg.uppercase
+                        ? 'bg-purple-600 border-purple-400 text-white'
+                        : 'bg-slate-950 border-slate-700 text-slate-400'
+                    }`}
+                  >
+                    AA
+                  </button>
+                </div>
+
+                <div className="flex items-center gap-1.5">
+                  {['#2B161B', '#09090B', '#1E3A8A', '#854D0E', '#FFFFFF'].map(
+                    (col) => (
+                      <button
+                        key={col}
+                        type="button"
+                        onClick={() =>
+                          updateActiveOverlayField(activeOverlayField, { color: col })
+                        }
+                        style={{ backgroundColor: col }}
+                        className="w-4 h-4 rounded border border-slate-600"
+                        title={col}
+                      />
+                    )
+                  )}
+                  <input
+                    type="color"
+                    value={activeFieldCfg.color || '#2B161B'}
+                    onChange={(e) =>
+                      updateActiveOverlayField(activeOverlayField, {
+                        color: e.target.value,
+                      })
+                    }
+                    className="w-5 h-5 rounded border border-slate-700 bg-transparent cursor-pointer"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 items-center text-[10px]">
+                <input
+                  type="text"
+                  value={activeFieldCfg.prefix ?? ''}
+                  onChange={(e) =>
+                    updateActiveOverlayField(activeOverlayField, {
+                      prefix: e.target.value,
+                    })
+                  }
+                  placeholder='Optional prefix (e.g. "Team: ")'
+                  className="px-2 py-1 rounded bg-slate-950 border border-slate-700 text-white outline-none focus:border-cyan-400"
+                />
+                <label className="flex items-center gap-1.5 text-slate-300 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={activeFieldCfg.optionalHideWhenEmpty !== false}
+                    onChange={(e) =>
+                      updateActiveOverlayField(activeOverlayField, {
+                        optionalHideWhenEmpty: e.target.checked,
+                      })
+                    }
+                    className="accent-cyan-400 rounded"
+                  />
+                  <span>Hide automatically if empty</span>
+                </label>
+              </div>
+
+              <label className="flex items-center gap-1.5 text-[10px] text-amber-200 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={Boolean(activeFieldCfg.maskBehind)}
+                  onChange={(e) =>
+                    updateActiveOverlayField(activeOverlayField, {
+                      maskBehind: e.target.checked,
+                    })
+                  }
+                  className="accent-amber-400 rounded"
+                />
+                <span>
+                  Cover placeholder text printed in PDF (auto-samples paper color behind field)
+                </span>
+              </label>
+            </>
+          )}
+        </div>
+      </div>
+    );
   };
 
   const handleCustomTemplateFileUpload = async (file: File) => {
@@ -6137,8 +6720,14 @@ export default function EventSubplatformWorkspace({
                 )}
 
                 {/* SUBTAB 4: FREE TEXTS, FONT SIZES, STYLES, POSITIONS & SPACING */}
-                {studioSubTab === 'TEXTS' && (
-                  <div className="space-y-3 animate-in fade-in duration-150">
+                {studioSubTab === 'TEXTS' && (() => {
+                  const visibleCustomTarget = resolveVisibleOverlayTarget();
+                  const hasVisibleCustomPdf = Boolean(
+                    visibleCustomTarget.slot?.enabled && visibleCustomTarget.slot?.bgImageUrl
+                  );
+
+                  const builtInTextControls = (
+                    <div className="space-y-3">
                     {(() => {
                       const textSectionKeys: Array<{ key: CertificateSectionKey; shortLabel: string }> = [
                         { key: 'title', shortLabel: 'Main Title' },
@@ -6664,23 +7253,55 @@ export default function EventSubplatformWorkspace({
                         </div>
                       );
                     })()}
-                  </div>
-                )}
+                    </div>
+                  );
+
+                  return (
+                    <div className="space-y-3 animate-in fade-in duration-150">
+                      {hasVisibleCustomPdf ? (
+                        <>
+                          <div className="p-2.5 rounded-xl bg-gradient-to-r from-cyan-950/60 to-purple-950/50 border border-cyan-500/40 flex items-center justify-between gap-2 text-[11px]">
+                            <div>
+                              <div className="font-bold text-white">
+                                Uploaded PDF Active ({visibleCustomTarget.label})
+                              </div>
+                              <div className="text-[10px] text-cyan-200">
+                                Use the controls below to move &amp; style Recipient Name, Team Name, Org, etc. directly on your uploaded PDF!
+                              </div>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => setStudioSubTab('CUSTOM_PDF')}
+                              className="px-2 py-1 rounded-lg bg-slate-900 text-cyan-300 border border-cyan-700 text-[10px] font-bold shrink-0"
+                            >
+                              Custom PDF →
+                            </button>
+                          </div>
+
+                          {renderCustomOverlayFieldsEditor(
+                            visibleCustomTarget.slot,
+                            `Editing: ${visibleCustomTarget.label}`
+                          )}
+
+                          <details className="rounded-xl border border-slate-800 bg-slate-950/50 p-2.5">
+                            <summary className="cursor-pointer text-[11px] font-semibold text-slate-400 hover:text-slate-200">
+                              Standard Built-In Certificate Text Controls (for non-PDF templates)
+                            </summary>
+                            <div className="pt-3">{builtInTextControls}</div>
+                          </details>
+                        </>
+                      ) : (
+                        builtInTextControls
+                      )}
+                    </div>
+                  );
+                })()}
 
                 {/* SUBTAB 5: CUSTOM UPLOADED PDF / IMAGE TEMPLATE + FETCHED FIELD OVERLAYS */}
                 {studioSubTab === 'CUSTOM_PDF' && (() => {
                   const slot = getActiveCustomSlot();
                   const isActiveUploaded = Boolean(slot?.bgImageUrl);
                   const activeSlotMeta = CERT_ROLE_TARGET_SLOTS.find((s) => s.key === activeRoleSlot);
-                  const mergedFields = {
-                    ...DEFAULT_CUSTOM_OVERLAY_FIELDS,
-                    ...(slot.overlayFields || {}),
-                  };
-                  const activeFieldCfg: CertificateOverlayFieldConfig = {
-                    ...DEFAULT_CUSTOM_OVERLAY_FIELDS[activeOverlayField],
-                    ...(mergedFields[activeOverlayField] || {}),
-                  };
-                  const activeFieldMeta = OVERLAY_FIELD_META.find((m) => m.key === activeOverlayField);
 
                   return (
                     <div className="space-y-3 animate-in fade-in duration-150">
@@ -6862,344 +7483,13 @@ export default function EventSubplatformWorkspace({
                       </div>
 
                       {/* Dynamic Fetched Fields & Overlay Menu Items */}
-                      {isActiveUploaded && (
-                        <div className="p-3 rounded-xl bg-slate-950 border border-cyan-500/35 space-y-2.5">
-                          <div className="flex items-center justify-between gap-2">
-                            <span className="text-xs font-bold text-cyan-300">
-                              Fields to Fetch &amp; Place on Template
-                            </span>
-                            <button
-                              type="button"
-                              onClick={() =>
-                                updateActiveCustomSlot({
-                                  overlayFields: { ...DEFAULT_CUSTOM_OVERLAY_FIELDS },
-                                })
-                              }
-                              className="text-[10px] text-slate-400 hover:text-cyan-300"
-                            >
-                              Reset Positions
-                            </button>
-                          </div>
-
-                          <p className="text-[10px] text-slate-400">
-                            Check any item to show on your uploaded PDF, then{' '}
-                            <strong className="text-white">click directly on the certificate preview</strong>{' '}
-                            to position the selected item.
-                          </p>
-
-                          <div className="grid grid-cols-2 gap-1.5">
-                            {OVERLAY_FIELD_META.map((item) => {
-                              const cfg = mergedFields[item.key] || DEFAULT_CUSTOM_OVERLAY_FIELDS[item.key];
-                              const isSel = activeOverlayField === item.key;
-                              return (
-                                <div
-                                  key={item.key}
-                                  className={`flex items-center gap-1.5 px-2 py-1.5 rounded-lg border text-[10px] transition-all ${
-                                    isSel
-                                      ? 'bg-cyan-950/70 border-cyan-400 text-white'
-                                      : cfg.enabled
-                                      ? 'bg-slate-900 border-emerald-700/50 text-slate-200'
-                                      : 'bg-slate-900/40 border-slate-800 text-slate-500'
-                                  }`}
-                                >
-                                  <input
-                                    type="checkbox"
-                                    checked={Boolean(cfg.enabled)}
-                                    onChange={(e) => {
-                                      updateActiveOverlayField(item.key, { enabled: e.target.checked });
-                                      if (e.target.checked) setActiveOverlayField(item.key);
-                                    }}
-                                    className="accent-cyan-400 rounded shrink-0 cursor-pointer"
-                                    title={`Toggle ${item.label}`}
-                                  />
-                                  <button
-                                    type="button"
-                                    onClick={() => setActiveOverlayField(item.key)}
-                                    className="min-w-0 flex-1 text-left font-bold truncate"
-                                    title={item.sampleNote}
-                                  >
-                                    {item.shortLabel}
-                                  </button>
-                                </div>
-                              );
-                            })}
-                          </div>
-
-                          {/* Active Overlay Field Position & Typography Controls */}
-                          <div className="p-2.5 rounded-xl bg-slate-900/90 border border-slate-800 space-y-2.5">
-                            <div className="flex items-center justify-between gap-2">
-                              <span className="text-[11px] font-bold text-white">
-                                Positioning: <span className="text-cyan-300">{activeFieldMeta?.label}</span>
-                              </span>
-                              <span className="text-[10px] font-mono text-purple-300">
-                                ({activeFieldCfg.xPct.toFixed(1)}%, {activeFieldCfg.yPct.toFixed(1)}%)
-                              </span>
-                            </div>
-
-                            <div className="grid grid-cols-2 gap-2 text-[10px] text-slate-300">
-                              <div>
-                                <div className="flex justify-between mb-0.5">
-                                  <span>X Position (%)</span>
-                                  <span className="font-mono text-cyan-300">{activeFieldCfg.xPct.toFixed(1)}%</span>
-                                </div>
-                                <input
-                                  type="range"
-                                  min="2"
-                                  max="98"
-                                  step="0.5"
-                                  value={activeFieldCfg.xPct}
-                                  onChange={(e) =>
-                                    updateActiveOverlayField(activeOverlayField, {
-                                      xPct: Number(e.target.value),
-                                    })
-                                  }
-                                  className="w-full accent-cyan-400"
-                                />
-                              </div>
-                              <div>
-                                <div className="flex justify-between mb-0.5">
-                                  <span>Y Position (%)</span>
-                                  <span className="font-mono text-cyan-300">{activeFieldCfg.yPct.toFixed(1)}%</span>
-                                </div>
-                                <input
-                                  type="range"
-                                  min="2"
-                                  max="98"
-                                  step="0.5"
-                                  value={activeFieldCfg.yPct}
-                                  onChange={(e) =>
-                                    updateActiveOverlayField(activeOverlayField, {
-                                      yPct: Number(e.target.value),
-                                    })
-                                  }
-                                  className="w-full accent-cyan-400"
-                                />
-                              </div>
-                            </div>
-
-                            {activeOverlayField === 'qrCode' ? (
-                              <div className="text-[10px] text-slate-300">
-                                <div className="flex justify-between mb-0.5">
-                                  <span>QR Size</span>
-                                  <span className="font-mono text-cyan-300">{activeFieldCfg.qrSize || 155}px</span>
-                                </div>
-                                <input
-                                  type="range"
-                                  min="80"
-                                  max="280"
-                                  step="5"
-                                  value={activeFieldCfg.qrSize || 155}
-                                  onChange={(e) =>
-                                    updateActiveOverlayField('qrCode', {
-                                      qrSize: Number(e.target.value),
-                                    })
-                                  }
-                                  className="w-full accent-purple-400"
-                                />
-                              </div>
-                            ) : (
-                              <>
-                                <div className="grid grid-cols-2 gap-2 text-[10px] text-slate-300">
-                                  <div>
-                                    <div className="flex justify-between mb-0.5">
-                                      <span>Font Size</span>
-                                      <span className="font-mono text-cyan-300">
-                                        {activeFieldCfg.fontSize || 48}px
-                                      </span>
-                                    </div>
-                                    <input
-                                      type="range"
-                                      min="18"
-                                      max="180"
-                                      step="2"
-                                      value={activeFieldCfg.fontSize || 48}
-                                      onChange={(e) =>
-                                        updateActiveOverlayField(activeOverlayField, {
-                                          fontSize: Number(e.target.value),
-                                        })
-                                      }
-                                      className="w-full accent-purple-400"
-                                    />
-                                  </div>
-                                  <div>
-                                    <div className="flex justify-between mb-0.5">
-                                      <span>Max Width %</span>
-                                      <span className="font-mono text-cyan-300">
-                                        {activeFieldCfg.maxWidthPct || 74}%
-                                      </span>
-                                    </div>
-                                    <input
-                                      type="range"
-                                      min="15"
-                                      max="95"
-                                      step="1"
-                                      value={activeFieldCfg.maxWidthPct || 74}
-                                      onChange={(e) =>
-                                        updateActiveOverlayField(activeOverlayField, {
-                                          maxWidthPct: Number(e.target.value),
-                                        })
-                                      }
-                                      className="w-full accent-purple-400"
-                                    />
-                                  </div>
-                                </div>
-
-                                <div className="grid grid-cols-2 gap-2 text-[10px]">
-                                  <select
-                                    value={activeFieldCfg.fontStyle || 'royal'}
-                                    onChange={(e) =>
-                                      updateActiveOverlayField(activeOverlayField, {
-                                        fontStyle: e.target.value as any,
-                                      })
-                                    }
-                                    className="px-2 py-1 rounded bg-slate-950 border border-slate-700 text-white outline-none"
-                                  >
-                                    <option value="royal">Royal Serif (Playfair / Cinzel)</option>
-                                    <option value="modern">Modern Sans (Outfit)</option>
-                                    <option value="classic">Classic Editorial (Georgia)</option>
-                                  </select>
-                                  <select
-                                    value={activeFieldCfg.fontWeight || 'bold'}
-                                    onChange={(e) =>
-                                      updateActiveOverlayField(activeOverlayField, {
-                                        fontWeight: e.target.value as any,
-                                      })
-                                    }
-                                    className="px-2 py-1 rounded bg-slate-950 border border-slate-700 text-white outline-none"
-                                  >
-                                    <option value="normal">Regular (400)</option>
-                                    <option value="medium">Medium (500)</option>
-                                    <option value="semibold">Semi-Bold (600)</option>
-                                    <option value="bold">Bold (700)</option>
-                                    <option value="extrabold">Extra Bold (800)</option>
-                                  </select>
-                                </div>
-
-                                <div className="flex flex-wrap items-center justify-between gap-2 text-[10px]">
-                                  <div className="flex items-center gap-1">
-                                    {(['left', 'center', 'right'] as const).map((al) => (
-                                      <button
-                                        key={al}
-                                        type="button"
-                                        onClick={() =>
-                                          updateActiveOverlayField(activeOverlayField, { align: al })
-                                        }
-                                        className={`px-2 py-0.5 rounded border font-bold uppercase ${
-                                          (activeFieldCfg.align || 'center') === al
-                                            ? 'bg-cyan-600 border-cyan-400 text-white'
-                                            : 'bg-slate-950 border-slate-700 text-slate-400'
-                                        }`}
-                                      >
-                                        {al[0]}
-                                      </button>
-                                    ))}
-                                    <button
-                                      type="button"
-                                      onClick={() =>
-                                        updateActiveOverlayField(activeOverlayField, {
-                                          italic: !activeFieldCfg.italic,
-                                        })
-                                      }
-                                      className={`px-2 py-0.5 rounded border italic font-serif ${
-                                        activeFieldCfg.italic
-                                          ? 'bg-purple-600 border-purple-400 text-white'
-                                          : 'bg-slate-950 border-slate-700 text-slate-400'
-                                      }`}
-                                    >
-                                      I
-                                    </button>
-                                    <button
-                                      type="button"
-                                      onClick={() =>
-                                        updateActiveOverlayField(activeOverlayField, {
-                                          uppercase: !activeFieldCfg.uppercase,
-                                        })
-                                      }
-                                      className={`px-2 py-0.5 rounded border font-bold ${
-                                        activeFieldCfg.uppercase
-                                          ? 'bg-purple-600 border-purple-400 text-white'
-                                          : 'bg-slate-950 border-slate-700 text-slate-400'
-                                      }`}
-                                    >
-                                      AA
-                                    </button>
-                                  </div>
-
-                                  <div className="flex items-center gap-1.5">
-                                    {['#2B161B', '#09090B', '#1E3A8A', '#854D0E', '#FFFFFF'].map(
-                                      (col) => (
-                                        <button
-                                          key={col}
-                                          type="button"
-                                          onClick={() =>
-                                            updateActiveOverlayField(activeOverlayField, { color: col })
-                                          }
-                                          style={{ backgroundColor: col }}
-                                          className="w-4 h-4 rounded border border-slate-600"
-                                          title={col}
-                                        />
-                                      )
-                                    )}
-                                    <input
-                                      type="color"
-                                      value={activeFieldCfg.color || '#2B161B'}
-                                      onChange={(e) =>
-                                        updateActiveOverlayField(activeOverlayField, {
-                                          color: e.target.value,
-                                        })
-                                      }
-                                      className="w-5 h-5 rounded border border-slate-700 bg-transparent cursor-pointer"
-                                    />
-                                  </div>
-                                </div>
-
-                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 items-center text-[10px]">
-                                  <input
-                                    type="text"
-                                    value={activeFieldCfg.prefix ?? ''}
-                                    onChange={(e) =>
-                                      updateActiveOverlayField(activeOverlayField, {
-                                        prefix: e.target.value,
-                                      })
-                                    }
-                                    placeholder='Optional prefix (e.g. "Team: ")'
-                                    className="px-2 py-1 rounded bg-slate-950 border border-slate-700 text-white outline-none focus:border-cyan-400"
-                                  />
-                                  <label className="flex items-center gap-1.5 text-slate-300 cursor-pointer">
-                                    <input
-                                      type="checkbox"
-                                      checked={activeFieldCfg.optionalHideWhenEmpty !== false}
-                                      onChange={(e) =>
-                                        updateActiveOverlayField(activeOverlayField, {
-                                          optionalHideWhenEmpty: e.target.checked,
-                                        })
-                                      }
-                                      className="accent-cyan-400 rounded"
-                                    />
-                                    <span>Hide automatically if empty</span>
-                                  </label>
-                                </div>
-
-                                <label className="flex items-center gap-1.5 text-[10px] text-amber-200 cursor-pointer">
-                                  <input
-                                    type="checkbox"
-                                    checked={Boolean(activeFieldCfg.maskBehind)}
-                                    onChange={(e) =>
-                                      updateActiveOverlayField(activeOverlayField, {
-                                        maskBehind: e.target.checked,
-                                      })
-                                    }
-                                    className="accent-amber-400 rounded"
-                                  />
-                                  <span>
-                                    Cover placeholder text printed in PDF (auto-samples paper color behind field)
-                                  </span>
-                                </label>
-                              </>
-                            )}
-                          </div>
-                        </div>
-                      )}
+                      {isActiveUploaded &&
+                        renderCustomOverlayFieldsEditor(
+                          slot,
+                          activeOptionObj
+                            ? `Track Option: ${activeOptionObj.label}`
+                            : `Slot: ${activeSlotMeta?.label || activeRoleSlot}`
+                        )}
                     </div>
                   );
                 })()}
@@ -7442,7 +7732,7 @@ export default function EventSubplatformWorkspace({
                 })();
 
                 const customModeActiveOnPreview = Boolean(
-                  studioSubTab === 'CUSTOM_PDF' &&
+                  (studioSubTab === 'CUSTOM_PDF' || studioSubTab === 'TEXTS') &&
                     previewTemplateForCanvas?.customUploadedTemplate?.enabled &&
                     previewTemplateForCanvas?.customUploadedTemplate?.bgImageUrl
                 );
