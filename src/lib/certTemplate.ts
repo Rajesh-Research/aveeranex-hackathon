@@ -70,7 +70,10 @@ export function buildHostCertTemplate(
       saved.showBottomLogoDivider ||
       saved.customBgColor ||
       saved.textStyles ||
-      saved.sections
+      saved.sections ||
+      saved.topLogoStrip?.enabled ||
+      saved.bottomLogoStrip?.enabled ||
+      saved.borderConfig
   );
 
   if (!hasCustomization) return undefined;
@@ -117,6 +120,14 @@ export function buildHostCertTemplate(
     textOffsetY: saved.textOffsetY || 0,
     textStyles: saved.textStyles && typeof saved.textStyles === 'object' ? saved.textStyles : undefined,
     sections: saved.sections && typeof saved.sections === 'object' ? saved.sections : undefined,
+    topLogoStrip:
+      saved.topLogoStrip && typeof saved.topLogoStrip === 'object' ? saved.topLogoStrip : undefined,
+    bottomLogoStrip:
+      saved.bottomLogoStrip && typeof saved.bottomLogoStrip === 'object'
+        ? saved.bottomLogoStrip
+        : undefined,
+    borderConfig:
+      saved.borderConfig && typeof saved.borderConfig === 'object' ? saved.borderConfig : undefined,
     signatureYOffset: saved.signatureYOffset || 0,
     bottomLogosYOffset: saved.bottomLogosYOffset || 0,
     certificateOptions,
@@ -196,6 +207,19 @@ export function resolveOptionCertTemplate(
     sections: ov.sections
       ? { ...(baseTemplate.sections || {}), ...ov.sections }
       : baseTemplate.sections,
+    topLogoStrip: ov.topLogoStrip
+      ? { ...(baseTemplate.topLogoStrip || {}), ...ov.topLogoStrip }
+      : inheritLogos
+      ? baseTemplate.topLogoStrip
+      : undefined,
+    bottomLogoStrip: ov.bottomLogoStrip
+      ? { ...(baseTemplate.bottomLogoStrip || {}), ...ov.bottomLogoStrip }
+      : inheritLogos
+      ? baseTemplate.bottomLogoStrip
+      : undefined,
+    borderConfig: ov.borderConfig
+      ? { ...(baseTemplate.borderConfig || {}), ...ov.borderConfig }
+      : baseTemplate.borderConfig,
     isCleanDraft: true,
   };
 }

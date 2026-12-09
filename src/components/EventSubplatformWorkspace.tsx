@@ -58,6 +58,8 @@ import {
   CertificateTextStylesMap,
   CertificateSectionKey,
   CertificateSectionsMap,
+  CertificateLogoStripConfig,
+  CertificateBorderConfig,
   CertificateOptionItem,
   CertificateRequestRecord,
   CERTIFICATE_OPTION_TYPES,
@@ -208,6 +210,15 @@ export default function EventSubplatformWorkspace({
   );
   const [sections, setSections] = useState<CertificateSectionsMap>(
     () => (savedConfig.sections && typeof savedConfig.sections === 'object' ? savedConfig.sections : {})
+  );
+  const [topLogoStrip, setTopLogoStrip] = useState<CertificateLogoStripConfig>(
+    () => (savedConfig.topLogoStrip && typeof savedConfig.topLogoStrip === 'object' ? savedConfig.topLogoStrip : {})
+  );
+  const [bottomLogoStrip, setBottomLogoStrip] = useState<CertificateLogoStripConfig>(
+    () => (savedConfig.bottomLogoStrip && typeof savedConfig.bottomLogoStrip === 'object' ? savedConfig.bottomLogoStrip : {})
+  );
+  const [borderConfig, setBorderConfig] = useState<CertificateBorderConfig>(
+    () => (savedConfig.borderConfig && typeof savedConfig.borderConfig === 'object' ? savedConfig.borderConfig : {})
   );
   const [activeTextBlock, setActiveTextBlock] = useState<CertificateTextStyleKey>('title');
   const [signatureYOffset, setSignatureYOffset] = useState<number>(
@@ -526,6 +537,9 @@ export default function EventSubplatformWorkspace({
             setStampScale(ct.stampScale || 1.0);
             setTextStyles(ct.textStyles && typeof ct.textStyles === 'object' ? ct.textStyles : {});
             setSections(ct.sections && typeof ct.sections === 'object' ? ct.sections : {});
+            setTopLogoStrip(ct.topLogoStrip && typeof ct.topLogoStrip === 'object' ? ct.topLogoStrip : {});
+            setBottomLogoStrip(ct.bottomLogoStrip && typeof ct.bottomLogoStrip === 'object' ? ct.bottomLogoStrip : {});
+            setBorderConfig(ct.borderConfig && typeof ct.borderConfig === 'object' ? ct.borderConfig : {});
             setSignatureYOffset(ct.signatureYOffset || 0);
             setBottomLogosYOffset(ct.bottomLogosYOffset || 0);
             setCertificateOptions(Array.isArray(ct.certificateOptions) ? ct.certificateOptions : []);
@@ -1347,6 +1361,9 @@ export default function EventSubplatformWorkspace({
     setTextOffsetY(0);
     setTextStyles({});
     setSections({});
+    setTopLogoStrip({});
+    setBottomLogoStrip({});
+    setBorderConfig({});
     setSignatureYOffset(0);
     setBottomLogosYOffset(0);
     setCustomLogoUrl('');
@@ -1562,6 +1579,9 @@ export default function EventSubplatformWorkspace({
         textOffsetY,
         textStyles,
         sections,
+        topLogoStrip,
+        bottomLogoStrip,
+        borderConfig,
         signatureYOffset,
         bottomLogosYOffset,
         certificateOptions,
@@ -1636,6 +1656,9 @@ export default function EventSubplatformWorkspace({
     textOffsetY,
     textStyles,
     sections,
+    topLogoStrip,
+    bottomLogoStrip,
+    borderConfig,
     signatureYOffset,
     bottomLogosYOffset,
     certificateOptions,
@@ -1677,8 +1700,339 @@ export default function EventSubplatformWorkspace({
     if (patch.textOffsetY !== undefined) setTextOffsetY(patch.textOffsetY);
     if (patch.textStyles !== undefined) setTextStyles(patch.textStyles);
     if (patch.sections !== undefined) setSections(patch.sections);
+    if (patch.topLogoStrip !== undefined) setTopLogoStrip(patch.topLogoStrip);
+    if (patch.bottomLogoStrip !== undefined) setBottomLogoStrip(patch.bottomLogoStrip);
+    if (patch.borderConfig !== undefined) setBorderConfig(patch.borderConfig);
     if (patch.signatureYOffset !== undefined) setSignatureYOffset(patch.signatureYOffset);
     if (patch.bottomLogosYOffset !== undefined) setBottomLogosYOffset(patch.bottomLogosYOffset);
+  };
+
+  const renderLogoStripControls = (target: 'top' | 'bottom') => {
+    const isTop = target === 'top';
+    const current: CertificateLogoStripConfig =
+      (isTop ? studioDesign.topLogoStrip : studioDesign.bottomLogoStrip) || {};
+    const enabled = Boolean(current.enabled);
+    const defaultFill = '#09090B';
+    const defaultBorder = isTop ? studioDesign.accentColor || '#FFFFFF' : studioDesign.accentColor || '#09090B';
+
+    const updateStrip = (patch: Partial<CertificateLogoStripConfig>) => {
+      const next: CertificateLogoStripConfig = {
+        fillColor: current.fillColor || defaultFill,
+        borderColor: current.borderColor || defaultBorder,
+        borderWidth: current.borderWidth ?? 8,
+        span: current.span || 'inside',
+        height: current.height || (isTop ? 265 : 210),
+        yOffset: current.yOffset || 0,
+        cornerRadius: current.cornerRadius ?? 0,
+        ...current,
+        ...patch,
+      };
+      updateStudioFields(isTop ? { topLogoStrip: next } : { bottomLogoStrip: next });
+    };
+
+    return (
+      <div className="p-3 rounded-xl bg-slate-900/75 border border-slate-700/80 space-y-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <span className="text-[11px] font-bold text-white block">
+              {isTop ? 'Top Header Filled Border Strip' : 'Bottom Partner Filled Border Strip'}
+            </span>
+            <span className="text-[10px] text-slate-400">
+              Bold black, white, or custom colored strip so logos fit &amp; stand out clearly.
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={() => updateStrip({ enabled: !enabled })}
+            className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border transition-all ${
+              enabled
+                ? 'bg-emerald-600/25 border-emerald-400 text-emerald-300 shadow-sm'
+                : 'bg-slate-950 border-slate-700 text-slate-300 hover:border-cyan-500/60 hover:text-cyan-300'
+            }`}
+          >
+            {enabled ? 'Strip Enabled ✓' : '+ Add Filled Strip'}
+          </button>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-1.5">
+          <span className="text-[10px] text-slate-400 mr-0.5">Presets:</span>
+          <button
+            type="button"
+            onClick={() =>
+              updateStrip({
+                enabled: true,
+                fillColor: '#09090B',
+                borderColor: '#D4AF37',
+                borderWidth: 8,
+              })
+            }
+            className="px-2 py-0.5 rounded bg-zinc-950 border border-amber-400/70 text-amber-200 text-[10px] font-bold hover:brightness-125"
+          >
+            Black + Gold Border
+          </button>
+          <button
+            type="button"
+            onClick={() =>
+              updateStrip({
+                enabled: true,
+                fillColor: '#09090B',
+                borderColor: '#FFFFFF',
+                borderWidth: 8,
+              })
+            }
+            className="px-2 py-0.5 rounded bg-zinc-950 border border-white/80 text-white text-[10px] font-bold hover:brightness-125"
+          >
+            Bold Black + White
+          </button>
+          <button
+            type="button"
+            onClick={() =>
+              updateStrip({
+                enabled: true,
+                fillColor: '#FFFFFF',
+                borderColor: '#09090B',
+                borderWidth: 8,
+              })
+            }
+            className="px-2 py-0.5 rounded bg-white border-2 border-zinc-950 text-zinc-950 text-[10px] font-extrabold hover:opacity-90"
+          >
+            White + Bold Black
+          </button>
+          <button
+            type="button"
+            onClick={() =>
+              updateStrip({
+                enabled: true,
+                fillColor: studioDesign.accentColor || '#067F92',
+                borderColor: '#09090B',
+                borderWidth: 8,
+              })
+            }
+            className="px-2 py-0.5 rounded bg-cyan-950/70 border border-cyan-500/70 text-cyan-200 text-[10px] font-bold hover:brightness-110"
+          >
+            Theme Accent
+          </button>
+        </div>
+
+        {enabled && (
+          <div className="space-y-2.5 pt-2 border-t border-slate-800">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <div>
+                <div className="flex items-center justify-between text-[10px] text-slate-300 mb-1">
+                  <span>Strip Fill Color</span>
+                  <span className="font-mono text-slate-400">{current.fillColor || defaultFill}</span>
+                </div>
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  {['#09090B', '#FFFFFF', '#0F172A', '#5C0A28', '#D4AF37', studioDesign.accentColor || '#067F92'].map(
+                    (c, idx) => (
+                      <button
+                        key={`${c}-${idx}`}
+                        type="button"
+                        onClick={() => updateStrip({ fillColor: c })}
+                        style={{ backgroundColor: c }}
+                        className={`w-5 h-5 rounded-md border ${
+                          (current.fillColor || defaultFill).toLowerCase() === c.toLowerCase()
+                            ? 'ring-2 ring-cyan-400 border-white'
+                            : 'border-slate-600'
+                        }`}
+                        title={c}
+                      />
+                    )
+                  )}
+                  <input
+                    type="color"
+                    value={current.fillColor || defaultFill}
+                    onChange={(e) => updateStrip({ fillColor: e.target.value })}
+                    className="w-6 h-5 rounded border border-slate-700 bg-transparent cursor-pointer"
+                    title="Custom fill color"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <div className="flex items-center justify-between text-[10px] text-slate-300 mb-1">
+                  <span>Strip Border Color</span>
+                  <span className="font-mono text-slate-400">{current.borderColor || defaultBorder}</span>
+                </div>
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  {['#09090B', '#FFFFFF', '#D4AF37', studioDesign.accentColor || '#067F92', '#94A3B8'].map(
+                    (c, idx) => (
+                      <button
+                        key={`${c}-${idx}`}
+                        type="button"
+                        onClick={() => updateStrip({ borderColor: c })}
+                        style={{ backgroundColor: c }}
+                        className={`w-5 h-5 rounded-md border ${
+                          (current.borderColor || defaultBorder).toLowerCase() === c.toLowerCase()
+                            ? 'ring-2 ring-cyan-400 border-white'
+                            : 'border-slate-600'
+                        }`}
+                        title={c}
+                      />
+                    )
+                  )}
+                  <input
+                    type="color"
+                    value={current.borderColor || defaultBorder}
+                    onChange={(e) => updateStrip({ borderColor: e.target.value })}
+                    className="w-6 h-5 rounded border border-slate-700 bg-transparent cursor-pointer"
+                    title="Custom border color"
+                  />
+                </div>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <div>
+                <span className="block text-[10px] text-slate-400 mb-1">Strip Width Span</span>
+                <div className="grid grid-cols-3 gap-1">
+                  {(
+                    [
+                      { id: 'inside', label: 'Inside Frame' },
+                      { id: 'full', label: 'Full Width' },
+                      { id: 'band', label: 'Center Band' },
+                    ] as const
+                  ).map((sp) => (
+                    <button
+                      key={sp.id}
+                      type="button"
+                      onClick={() => updateStrip({ span: sp.id })}
+                      className={`py-1 px-1 rounded text-[10px] font-bold border ${
+                        (current.span || 'inside') === sp.id
+                          ? 'bg-cyan-600/30 border-cyan-400 text-cyan-200'
+                          : 'bg-slate-950 border-slate-800 text-slate-400 hover:text-white'
+                      }`}
+                    >
+                      {sp.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div>
+                <div className="flex justify-between text-[10px] text-slate-400 mb-1">
+                  <span>Bold Border Width</span>
+                  <span className="font-mono text-cyan-300">{current.borderWidth ?? 8}px</span>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  {[0, 4, 8, 14].map((bw) => (
+                    <button
+                      key={bw}
+                      type="button"
+                      onClick={() => updateStrip({ borderWidth: bw })}
+                      className={`px-1.5 py-0.5 rounded text-[10px] font-bold border ${
+                        (current.borderWidth ?? 8) === bw
+                          ? 'bg-purple-600 border-purple-400 text-white'
+                          : 'bg-slate-950 border-slate-800 text-slate-400'
+                      }`}
+                    >
+                      {bw === 0 ? 'None' : bw === 8 ? 'Bold' : `${bw}px`}
+                    </button>
+                  ))}
+                  <input
+                    type="range"
+                    min="0"
+                    max="20"
+                    step="2"
+                    value={current.borderWidth ?? 8}
+                    onChange={(e) => updateStrip({ borderWidth: Number(e.target.value) })}
+                    className="flex-1 accent-purple-400"
+                  />
+                </div>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-3 gap-2 text-[10px] text-slate-400">
+              <div>
+                <div className="flex justify-between mb-0.5">
+                  <span>Strip Height</span>
+                  <span className="font-mono text-cyan-300">{current.height || (isTop ? 265 : 210)}px</span>
+                </div>
+                <input
+                  type="range"
+                  min="130"
+                  max={isTop ? 440 : 340}
+                  step="5"
+                  value={current.height || (isTop ? 265 : 210)}
+                  onChange={(e) => updateStrip({ height: Number(e.target.value) })}
+                  className="w-full accent-cyan-400"
+                />
+              </div>
+              <div>
+                <div className="flex justify-between mb-0.5">
+                  <span>Up / Down Y</span>
+                  <span className="font-mono text-cyan-300">{current.yOffset || 0}px</span>
+                </div>
+                <input
+                  type="range"
+                  min="-100"
+                  max="100"
+                  step="5"
+                  value={current.yOffset || 0}
+                  onChange={(e) => updateStrip({ yOffset: Number(e.target.value) })}
+                  className="w-full accent-cyan-400"
+                />
+              </div>
+              <div>
+                <div className="flex justify-between mb-0.5">
+                  <span>Radius</span>
+                  <span className="font-mono text-cyan-300">{current.cornerRadius ?? 0}px</span>
+                </div>
+                <input
+                  type="range"
+                  min="0"
+                  max="36"
+                  step="2"
+                  value={current.cornerRadius ?? 0}
+                  onChange={(e) => updateStrip({ cornerRadius: Number(e.target.value) })}
+                  className="w-full accent-cyan-400"
+                />
+              </div>
+            </div>
+
+            {!isTop && (
+              <div className="grid grid-cols-2 gap-2 text-[10px] text-slate-400 pt-1 border-t border-slate-800/80">
+                <div>
+                  <div className="flex justify-between mb-0.5">
+                    <span>Logo Gap Spacing</span>
+                    <span className="font-mono text-cyan-300">{current.logoGap ?? 44}px</span>
+                  </div>
+                  <input
+                    type="range"
+                    min="14"
+                    max="100"
+                    step="2"
+                    value={current.logoGap ?? 44}
+                    onChange={(e) => updateStrip({ logoGap: Number(e.target.value) })}
+                    className="w-full accent-cyan-400"
+                  />
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <span>Label Color</span>
+                  <div className="flex items-center gap-1.5">
+                    <input
+                      type="color"
+                      value={current.labelColor || '#F8FAFC'}
+                      onChange={(e) => updateStrip({ labelColor: e.target.value })}
+                      className="w-6 h-5 rounded border border-slate-700 bg-transparent cursor-pointer"
+                    />
+                    {current.labelColor && (
+                      <button
+                        type="button"
+                        onClick={() => updateStrip({ labelColor: '' })}
+                        className="text-[10px] text-slate-400 hover:text-white"
+                      >
+                        Auto
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+    );
   };
 
   const isSectionEnabled = (key: CertificateSectionKey) => {
@@ -4720,12 +5074,96 @@ export default function EventSubplatformWorkspace({
                         />
                       </div>
                     </div>
+
+                    {/* Certificate Frame Border Styling */}
+                    <div className="p-3 rounded-xl bg-slate-950 border border-slate-800 space-y-2.5">
+                      <div className="flex items-center justify-between">
+                        <span className="text-xs font-semibold text-slate-300">
+                          Certificate Frame Border Style
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => updateStudioFields({ borderConfig: {} })}
+                          className="text-[10px] text-slate-400 hover:text-cyan-300"
+                        >
+                          Default
+                        </button>
+                      </div>
+                      <div>
+                        <div className="flex justify-between text-[10px] text-slate-400 mb-1">
+                          <span>Outer Border Thickness</span>
+                          <span className="font-mono text-cyan-300">
+                            {studioDesign.borderConfig?.outerWidth ?? 14}px
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-1.5">
+                          {[0, 8, 14, 24, 34].map((w) => (
+                            <button
+                              key={w}
+                              type="button"
+                              onClick={() =>
+                                updateStudioFields({
+                                  borderConfig: {
+                                    ...(studioDesign.borderConfig || {}),
+                                    outerWidth: w,
+                                  },
+                                })
+                              }
+                              className={`px-2 py-0.5 rounded text-[10px] font-bold border ${
+                                (studioDesign.borderConfig?.outerWidth ?? 14) === w
+                                  ? 'bg-purple-600 border-purple-400 text-white'
+                                  : 'bg-slate-900 border-slate-800 text-slate-400'
+                              }`}
+                            >
+                              {w === 0 ? 'None' : w === 14 ? 'Std' : w === 24 ? 'Bold' : w === 34 ? 'Extra' : `${w}px`}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                      <div className="grid grid-cols-2 gap-2 text-[10px] text-slate-400">
+                        <div className="flex items-center justify-between">
+                          <span>Outer Color</span>
+                          <input
+                            type="color"
+                            value={studioDesign.borderConfig?.outerColor || studioDesign.accentColor || '#09090B'}
+                            onChange={(e) =>
+                              updateStudioFields({
+                                borderConfig: {
+                                  ...(studioDesign.borderConfig || {}),
+                                  outerColor: e.target.value,
+                                },
+                              })
+                            }
+                            className="w-6 h-5 rounded border border-slate-700 bg-transparent cursor-pointer"
+                          />
+                        </div>
+                        <label className="flex items-center gap-1.5 justify-end cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={studioDesign.borderConfig?.showInnerBorder !== false}
+                            onChange={(e) =>
+                              updateStudioFields({
+                                borderConfig: {
+                                  ...(studioDesign.borderConfig || {}),
+                                  showInnerBorder: e.target.checked,
+                                },
+                              })
+                            }
+                            className="accent-purple-400 rounded"
+                          />
+                          <span>Show Inner Line</span>
+                        </label>
+                      </div>
+                    </div>
                   </div>
                 )}
 
                 {/* SUBTAB 2: LOGO MANAGEMENT & POSITIONING */}
                 {studioSubTab === 'LOGOS' && (
                   <div className="space-y-4 animate-in fade-in duration-150">
+                    {/* Top Header Filled Strip Option */}
+                    {renderLogoStripControls('top')}
+
                     {/* Primary Logo */}
                     <div className="p-3.5 rounded-xl bg-slate-950 border border-slate-800 space-y-3">
                       <div className="flex items-center justify-between">
@@ -5046,6 +5484,9 @@ export default function EventSubplatformWorkspace({
                           className="px-2.5 py-1 rounded-lg bg-slate-900 border border-slate-700 text-white text-[11px] outline-none focus:border-cyan-400"
                         />
                       </div>
+
+                      {/* Bottom Filled Strip Option */}
+                      {renderLogoStripControls('bottom')}
 
                       {bottomLogos.length === 0 ? (
                         <div className="p-3 rounded-lg bg-slate-900/60 border border-dashed border-slate-800 text-center text-[11px] text-slate-400">

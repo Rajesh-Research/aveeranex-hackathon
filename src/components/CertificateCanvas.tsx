@@ -12,6 +12,8 @@ import {
   CertificateTextStylesMap,
   CertificateSectionKey,
   CertificateSectionsMap,
+  CertificateLogoStripConfig,
+  CertificateBorderConfig,
   CertificateOptionItem,
 } from '@/lib/types';
 
@@ -88,6 +90,9 @@ export interface CertificateTemplateConfig {
   textOffsetY?: number;
   textStyles?: CertificateTextStylesMap;
   sections?: CertificateSectionsMap;
+  topLogoStrip?: CertificateLogoStripConfig;
+  bottomLogoStrip?: CertificateLogoStripConfig;
+  borderConfig?: CertificateBorderConfig;
   signatureYOffset?: number;
   bottomLogosYOffset?: number;
   certificateOptions?: CertificateOptionItem[];
@@ -291,8 +296,8 @@ function createTransparentSignature(
 }
 
 /**
- * Trims transparent or white outer padding from any logo image so it always
- * renders at exact, predictable dimensions regardless of source padding.
+ * Trims transparent or edge-connected white paper padding from any logo image
+ * while preserving interior white lettering/icons cleanly (especially on dark strips).
  */
 function createTrimmedLogo(img: HTMLImageElement): HTMLCanvasElement {
   const off = document.createElement('canvas');
@@ -305,17 +310,63 @@ function createTrimmedLogo(img: HTMLImageElement): HTMLCanvasElement {
   try {
     const imgData = octx.getImageData(0, 0, off.width, off.height);
     const { data, width, height } = imgData;
+    const total = width * height;
+
+    // Detect if source already has an alpha channel with transparent background
+    let hasTransparency = false;
+    for (let i = 3; i < data.length; i += 4) {
+      if (data[i] < 240) {
+        hasTransparency = true;
+        break;
+      }
+    }
+
+    // Only remove edge-connected near-white paper if image is opaque (no alpha cutouts)
+    if (!hasTransparency && total > 0) {
+      const visited = new Uint8Array(total);
+      const stack = new Int32Array(total);
+      let top = 0;
+
+      const tryPush = (px: number, py: number) => {
+        if (px < 0 || px >= width || py < 0 || py >= height) return;
+        const pIdx = py * width + px;
+        if (visited[pIdx]) return;
+        const off4 = pIdx * 4;
+        const r = data[off4], g = data[off4 + 1], b = data[off4 + 2], a = data[off4 + 3];
+        const brightness = (r + g + b) / 3;
+        const maxDiff = Math.max(Math.abs(r - g), Math.abs(g - b), Math.abs(r - b));
+        if (a > 0 && brightness > 228 && maxDiff < 26) {
+          visited[pIdx] = 1;
+          stack[top++] = pIdx;
+        }
+      };
+
+      for (let x = 0; x < width; x++) {
+        tryPush(x, 0);
+        tryPush(x, height - 1);
+      }
+      for (let y = 1; y < height - 1; y++) {
+        tryPush(0, y);
+        tryPush(width - 1, y);
+      }
+
+      while (top > 0) {
+        const pIdx = stack[--top];
+        data[pIdx * 4 + 3] = 0;
+        const px = pIdx % width;
+        const py = (pIdx - px) / width;
+        tryPush(px + 1, py);
+        tryPush(px - 1, py);
+        tryPush(px, py + 1);
+        tryPush(px, py - 1);
+      }
+    }
+
     let minX = width, minY = height, maxX = -1, maxY = -1;
     for (let y = 0; y < height; y++) {
       for (let x = 0; x < width; x++) {
         const idx = (y * width + x) * 4;
-        const r = data[idx], g = data[idx + 1], b = data[idx + 2], a = data[idx + 3];
-        const brightness = (r + g + b) / 3;
-        const maxDiff = Math.max(Math.abs(r - g), Math.abs(g - b), Math.abs(r - b));
-        const isWhiteOrPaper = brightness > 215 && maxDiff < 30;
-        if (isWhiteOrPaper) {
-          data[idx + 3] = 0;
-        } else if (a > 40) {
+        if (data[idx + 3] > 20) {
           if (x < minX) minX = x;
           if (x > maxX) maxX = x;
           if (y < minY) minY = y;
@@ -390,8 +441,8 @@ export default function CertificateCanvas({
   const fontStyle: 'royal' | 'modern' | 'classic' =
     template?.fontStyle || (isMentorJury || isWinnerOrRunner ? 'royal' : 'modern');
 
-  const certWidth = isPortrait ? 2400 : bgStyle === 'classic' ? 3508 : 3200;
-  const certHeight = isPortrait ? 3000 : bgStyle === 'classic' ? 2479 : 2150;
+  const certWidth = isPortrait ? 2400 : 3508;
+  const certHeight = isPortrait ? 3000 : 2479;
 
   const getThemeColor = () => {
     if (template?.accentColor) return template.accentColor;
@@ -439,6 +490,11 @@ export default function CertificateCanvas({
   const bottomLogosKey = JSON.stringify(template?.bottomLogos || []);
   const textStylesKey = JSON.stringify(template?.textStyles || {});
   const sectionsKey = JSON.stringify(template?.sections || {});
+  const stripsAndBordersKey = JSON.stringify({
+    top: template?.topLogoStrip || null,
+    bottom: template?.bottomLogoStrip || null,
+    border: template?.borderConfig || null,
+  });
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -537,18 +593,36 @@ export default function CertificateCanvas({
       const isMetallicBg = bgStyle === 'gold' || bgStyle === 'silver' || bgStyle === 'bronze';
       const hasPreprintedBackdrop = Boolean(baseTemplateImg);
 
+      const drawFrameBorders = (
+        defaultOuterColor: string,
+        defaultInnerColor: string,
+        insetOuter = 80,
+        insetInner = 116
+      ) => {
+        const bc = template?.borderConfig;
+        const outerWidth = bc?.outerWidth !== undefined ? bc.outerWidth : 14;
+        const innerWidth = bc?.innerWidth !== undefined ? bc.innerWidth : 4;
+        const showInner = bc?.showInnerBorder !== false;
+        const outerColor = bc?.outerColor || defaultOuterColor;
+        const innerColor = bc?.innerColor || defaultInnerColor;
+
+        if (outerWidth > 0) {
+          ctx.strokeStyle = outerColor;
+          ctx.lineWidth = outerWidth;
+          ctx.strokeRect(insetOuter, insetOuter, certWidth - insetOuter * 2, certHeight - insetOuter * 2);
+        }
+        if (showInner && innerWidth > 0) {
+          ctx.strokeStyle = innerColor;
+          ctx.lineWidth = innerWidth;
+          ctx.strokeRect(insetInner, insetInner, certWidth - insetInner * 2, certHeight - insetInner * 2);
+        }
+      };
+
       // 1. DRAW BACKGROUND
       if (template?.customBgColor) {
         ctx.fillStyle = template.customBgColor;
         ctx.fillRect(0, 0, certWidth, certHeight);
-
-        const borderColor = template.titleColor || themeColor;
-        ctx.strokeStyle = borderColor;
-        ctx.lineWidth = 14;
-        ctx.strokeRect(80, 80, certWidth - 160, certHeight - 160);
-        ctx.strokeStyle = template.accentColor || '#94A3B8';
-        ctx.lineWidth = 4;
-        ctx.strokeRect(116, 116, certWidth - 232, certHeight - 232);
+        drawFrameBorders(template.titleColor || themeColor, template.accentColor || '#94A3B8');
       } else if (isMetallicBg) {
         const grad = ctx.createLinearGradient(0, 0, certWidth, certHeight);
         if (bgStyle === 'gold') {
@@ -580,13 +654,7 @@ export default function CertificateCanvas({
         ctx.fillStyle = sheen;
         ctx.fillRect(0, 0, certWidth, certHeight);
 
-        ctx.strokeStyle = '#09090B';
-        ctx.lineWidth = 14;
-        ctx.strokeRect(85, 85, certWidth - 170, certHeight - 170);
-
-        ctx.strokeStyle = '#18181B';
-        ctx.lineWidth = 4;
-        ctx.strokeRect(118, 118, certWidth - 236, certHeight - 236);
+        drawFrameBorders('#09090B', '#18181B', 85, 118);
 
         const cornerSize = 90;
         const corners = [
@@ -595,7 +663,7 @@ export default function CertificateCanvas({
           [85, certHeight - 85 - cornerSize],
           [certWidth - 85 - cornerSize, certHeight - 85 - cornerSize],
         ];
-        ctx.strokeStyle = '#09090B';
+        ctx.strokeStyle = template?.borderConfig?.outerColor || '#09090B';
         ctx.lineWidth = 8;
         corners.forEach(([cx, cy]) => {
           ctx.strokeRect(cx, cy, cornerSize, cornerSize);
@@ -604,22 +672,11 @@ export default function CertificateCanvas({
         // Pure Black Background with White Font
         ctx.fillStyle = '#000000';
         ctx.fillRect(0, 0, certWidth, certHeight);
-
-        ctx.strokeStyle = template?.accentColor || '#FFFFFF';
-        ctx.lineWidth = 12;
-        ctx.strokeRect(80, 80, certWidth - 160, certHeight - 160);
-        ctx.lineWidth = 3;
-        ctx.strokeRect(112, 112, certWidth - 224, certHeight - 224);
+        drawFrameBorders(template?.accentColor || '#FFFFFF', template?.accentColor || '#FFFFFF', 80, 112);
       } else if (bgStyle === 'white' || (bgStyle === 'classic' && (isPortrait || isHostConsole))) {
         ctx.fillStyle = '#FFFFFF';
         ctx.fillRect(0, 0, certWidth, certHeight);
-
-        ctx.strokeStyle = themeColor;
-        ctx.lineWidth = 14;
-        ctx.strokeRect(80, 80, certWidth - 160, certHeight - 160);
-        ctx.strokeStyle = '#94A3B8';
-        ctx.lineWidth = 4;
-        ctx.strokeRect(116, 116, certWidth - 232, certHeight - 232);
+        drawFrameBorders(themeColor, '#94A3B8');
       } else if (baseTemplateImg) {
         ctx.drawImage(baseTemplateImg, 0, 0, certWidth, certHeight);
       } else {
@@ -700,6 +757,96 @@ export default function CertificateCanvas({
         }
       };
 
+      const isDarkHexColor = (hex?: string | null): boolean => {
+        if (!hex) return false;
+        const clean = hex.replace('#', '').trim();
+        const full = clean.length === 3 ? clean.split('').map((c) => c + c).join('') : clean;
+        if (full.length !== 6) return false;
+        const r = parseInt(full.slice(0, 2), 16);
+        const g = parseInt(full.slice(2, 4), 16);
+        const b = parseInt(full.slice(4, 6), 16);
+        if (Number.isNaN(r) || Number.isNaN(g) || Number.isNaN(b)) return false;
+        return 0.299 * r + 0.587 * g + 0.114 * b < 138;
+      };
+
+      const traceStripRect = (rx: number, ry: number, rw: number, rh: number, rad: number) => {
+        const r = Math.min(rad, rw / 2, rh / 2);
+        ctx.beginPath();
+        if (r <= 0) {
+          ctx.rect(rx, ry, rw, rh);
+        } else {
+          ctx.moveTo(rx + r, ry);
+          ctx.lineTo(rx + rw - r, ry);
+          ctx.quadraticCurveTo(rx + rw, ry, rx + rw, ry + r);
+          ctx.lineTo(rx + rw, ry + rh - r);
+          ctx.quadraticCurveTo(rx + rw, ry + rh, rx + rw - r, ry + rh);
+          ctx.lineTo(rx + r, ry + rh);
+          ctx.quadraticCurveTo(rx, ry + rh, rx, ry + rh - r);
+          ctx.lineTo(rx, ry + r);
+          ctx.quadraticCurveTo(rx, ry, rx + r, ry);
+          ctx.closePath();
+        }
+      };
+
+      const drawBorderedStrip = (opts: {
+        x: number;
+        y: number;
+        w: number;
+        h: number;
+        fillColor: string;
+        borderColor: string;
+        borderWidth: number;
+        radius: number;
+      }) => {
+        const { x, y, w, h, fillColor, borderColor, borderWidth, radius } = opts;
+        ctx.save();
+        traceStripRect(x, y, w, h, radius);
+        ctx.fillStyle = fillColor;
+        ctx.fill();
+        if (borderWidth > 0) {
+          const inset = borderWidth / 2;
+          traceStripRect(
+            x + inset,
+            y + inset,
+            w - borderWidth,
+            h - borderWidth,
+            Math.max(0, radius - inset)
+          );
+          ctx.strokeStyle = borderColor;
+          ctx.lineWidth = borderWidth;
+          ctx.stroke();
+        }
+        ctx.restore();
+      };
+
+      const resolveStripRect = (
+        strip: CertificateLogoStripConfig | undefined,
+        opts: {
+          defaultY: number;
+          defaultH: number;
+          bandWidth: number;
+          defaultFill: string;
+          defaultBorder: string;
+        }
+      ) => {
+        const span = strip?.span || 'inside';
+        const insetMargin = 118;
+        const w =
+          span === 'full'
+            ? certWidth
+            : span === 'band'
+            ? Math.min(certWidth - insetMargin * 2 - 40, opts.bandWidth)
+            : certWidth - insetMargin * 2;
+        const x = centerX - w / 2;
+        const h = Math.max(115, Math.min(500, strip?.height || opts.defaultH));
+        const y = (span === 'full' && opts.defaultY === 120 ? 0 : opts.defaultY) + (strip?.yOffset || 0);
+        const fillColor = strip?.fillColor || opts.defaultFill;
+        const borderWidth = strip?.borderWidth !== undefined ? strip.borderWidth : 8;
+        const borderColor = strip?.borderColor || opts.defaultBorder;
+        const radius = strip?.cornerRadius ?? (span === 'band' ? 18 : 0);
+        return { x, y, w, h, fillColor, borderColor, borderWidth, radius, span };
+      };
+
       const drawPlacedLogo = (
         img: HTMLImageElement | null,
         opts: {
@@ -711,24 +858,33 @@ export default function CertificateCanvas({
           maxH: number;
           marginX: number;
           baseY: number;
+          stripInnerH?: number;
+          leftBound?: number;
+          rightBound?: number;
         }
       ) => {
         if (!img) return;
         const trimmed = createTrimmedLogo(img);
         const scaleFactor = opts.scale || 1.0;
         const scaledMaxW = opts.maxW * scaleFactor;
-        const scaledMaxH = opts.maxH * scaleFactor;
+        const scaledMaxH = opts.stripInnerH
+          ? Math.min(opts.maxH * scaleFactor, opts.stripInnerH)
+          : opts.maxH * scaleFactor;
         const fitScale = Math.min(scaledMaxW / trimmed.width, scaledMaxH / trimmed.height);
         const drawW = trimmed.width * fitScale;
         const drawH = trimmed.height * fitScale;
+        const minLeft = opts.leftBound !== undefined ? opts.leftBound : opts.marginX;
+        const maxRight = opts.rightBound !== undefined ? opts.rightBound : certWidth - opts.marginX;
         let drawX = centerX - drawW / 2;
         if (opts.position === 'left' || opts.position === 'top-left') {
-          drawX = opts.marginX;
+          drawX = minLeft;
         } else if (opts.position === 'right' || opts.position === 'top-right') {
-          drawX = certWidth - opts.marginX - drawW;
+          drawX = maxRight - drawW;
         }
         drawX += opts.xOffset || 0;
-        const drawY = opts.baseY + (opts.yOffset || 0) + (scaledMaxH - drawH) / 2;
+        const drawY = opts.stripInnerH
+          ? opts.baseY + (opts.stripInnerH - drawH) / 2 + (opts.yOffset || 0)
+          : opts.baseY + (opts.yOffset || 0) + (opts.maxH * scaleFactor - drawH) / 2;
         ctx.drawImage(trimmed, drawX, drawY, drawW, drawH);
       };
 
@@ -738,16 +894,51 @@ export default function CertificateCanvas({
         primaryMaxW: number,
         secondaryMaxW: number,
         extraMaxW: number
-      ) => {
+      ): number | null => {
+        const tStrip = template?.topLogoStrip;
+        const stripActive = Boolean(tStrip?.enabled);
+        let logoBaseY = baseY;
+        let logoMarginX = marginX;
+        let stripInnerH: number | undefined;
+        let leftBound: number | undefined;
+        let rightBound: number | undefined;
+        let stripBottomY: number | null = null;
+
+        if (stripActive && tStrip) {
+          const rect = resolveStripRect(tStrip, {
+            defaultY: 120,
+            defaultH: isPortrait ? 270 : 265,
+            bandWidth: isPortrait ? 1960 : 2840,
+            defaultFill: '#09090B',
+            defaultBorder: accentText || '#FFFFFF',
+          });
+          drawBorderedStrip(rect);
+          const padY = rect.borderWidth + 18;
+          const padX = rect.borderWidth + 56;
+          stripInnerH = Math.max(80, rect.h - padY * 2);
+          logoBaseY = rect.y + padY;
+          leftBound = rect.x + padX;
+          rightBound = rect.x + rect.w - padX;
+          logoMarginX = Math.max(marginX, leftBound);
+          stripBottomY = rect.y + rect.h;
+        }
+
+        const primaryMaxH = stripInnerH ? Math.min(240, stripInnerH) : 215;
+        const secMaxH = stripInnerH ? Math.min(220, stripInnerH) : 200;
+        const extraMaxH = stripInnerH ? Math.min(210, stripInnerH) : 190;
+
         drawPlacedLogo(logoImg, {
           position: template?.logoPosition || 'top-center',
           xOffset: template?.logoXOffset || 0,
           yOffset: template?.logoYOffset || 0,
           scale: template?.logoScale || 1.0,
           maxW: primaryMaxW,
-          maxH: 215,
-          marginX,
-          baseY,
+          maxH: primaryMaxH,
+          marginX: logoMarginX,
+          baseY: logoBaseY,
+          stripInnerH,
+          leftBound,
+          rightBound,
         });
 
         const fallbackSecPos: CertificateLogoPlacement =
@@ -760,9 +951,12 @@ export default function CertificateCanvas({
           yOffset: template?.secondaryLogoYOffset ?? template?.logoYOffset ?? 0,
           scale: template?.secondaryLogoScale || template?.logoScale || 1.0,
           maxW: secondaryMaxW,
-          maxH: 200,
-          marginX,
-          baseY,
+          maxH: secMaxH,
+          marginX: logoMarginX,
+          baseY: logoBaseY,
+          stripInnerH,
+          leftBound,
+          rightBound,
         });
 
         extraLogoDefs.forEach((logoItem, idx) => {
@@ -772,11 +966,16 @@ export default function CertificateCanvas({
             yOffset: logoItem.yOffset || 0,
             scale: logoItem.scale || 1.0,
             maxW: extraMaxW,
-            maxH: 190,
-            marginX,
-            baseY,
+            maxH: extraMaxH,
+            marginX: logoMarginX,
+            baseY: logoBaseY,
+            stripInnerH,
+            leftBound,
+            rightBound,
           });
         });
+
+        return stripBottomY;
       };
 
       const cleanCollege = cleanPlaceholderText(college);
@@ -1085,12 +1284,79 @@ export default function CertificateCanvas({
       const validBottomPairs = bottomLogoDefs
         .map((def, idx) => ({ def, img: loadedBottomLogoImgs[idx] || null }))
         .filter((pair): pair is { def: CertificateLogoItem; img: HTMLImageElement } => Boolean(pair.img));
+      const hasBottomStrip = isSectionOn('bottomLogos') && Boolean(template?.bottomLogoStrip?.enabled);
       const hasBottomBand =
         isSectionOn('bottomLogos') &&
-        Boolean(validBottomPairs.length > 0 || template?.showBottomLogoDivider);
+        Boolean(validBottomPairs.length > 0 || template?.showBottomLogoDivider || hasBottomStrip);
 
       const drawBottomPartnerBand = (lineY: number, rowWidth: number, maxLogoH: number): number => {
         if (!hasBottomBand) return lineY;
+
+        const bStrip = template?.bottomLogoStrip;
+        const useStrip = Boolean(bStrip?.enabled);
+        const resolvedPartnerLabel =
+          template?.bottomLogosLabel !== undefined
+            ? template.bottomLogosLabel.trim()
+            : validBottomPairs.length > 0 || useStrip
+            ? 'COLLABORATORS & PARTNERS'
+            : '';
+
+        if (useStrip && bStrip) {
+          const rect = resolveStripRect(bStrip, {
+            defaultY: lineY,
+            defaultH: isPortrait ? 205 : 210,
+            bandWidth: rowWidth + 160,
+            defaultFill: '#09090B',
+            defaultBorder: accentText || '#09090B',
+          });
+          drawBorderedStrip(rect);
+
+          const isDarkStrip = isDarkHexColor(rect.fillColor);
+          const stripLabelColor =
+            bStrip.labelColor || (isDarkStrip ? '#F8FAFC' : '#0F172A');
+          const innerTop = rect.y + rect.borderWidth + 14;
+          const innerBottom = rect.y + rect.h - rect.borderWidth - 14;
+
+          let logoZoneTop = innerTop;
+          if (resolvedPartnerLabel) {
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillStyle = stripLabelColor;
+            ctx.font = `700 22px ${bodyFont}`;
+            ctx.fillText(resolvedPartnerLabel, centerX, innerTop + 14);
+            logoZoneTop = innerTop + 36;
+          }
+
+          const logoZoneH = Math.max(54, innerBottom - logoZoneTop);
+          if (validBottomPairs.length > 0) {
+            const safeRowW = Math.min(rowWidth, rect.w - rect.borderWidth * 2 - 96);
+            const count = validBottomPairs.length;
+            const gap = bStrip.logoGap ?? (count > 4 ? 32 : 52);
+            const maxSlotW = Math.min(340, (safeRowW - Math.max(0, count - 1) * gap) / count);
+            const totalW = count * maxSlotW + Math.max(0, count - 1) * gap;
+            const startX = centerX - totalW / 2;
+
+            validBottomPairs.forEach(({ def, img }, idx) => {
+              const trimmed = createTrimmedLogo(img);
+              const scaleFactor = def.scale || 1.0;
+              const availW = maxSlotW * scaleFactor;
+              const availH = Math.min(logoZoneH, Math.max(logoZoneH, maxLogoH) * scaleFactor);
+              const fit = Math.min(
+                availW / trimmed.width,
+                availH / trimmed.height,
+                logoZoneH / trimmed.height
+              );
+              const drawW = trimmed.width * fit;
+              const drawH = trimmed.height * fit;
+              const slotCenterX = startX + idx * (maxSlotW + gap) + maxSlotW / 2 + (def.xOffset || 0);
+              const drawX = slotCenterX - drawW / 2;
+              const drawY = logoZoneTop + (logoZoneH - drawH) / 2 + (def.yOffset || 0);
+              ctx.drawImage(trimmed, drawX, drawY, drawW, drawH);
+            });
+          }
+
+          return rect.y + rect.h;
+        }
 
         // Clean horizontal divider line directly beneath the signature row
         ctx.save();
@@ -1102,13 +1368,6 @@ export default function CertificateCanvas({
         ctx.lineTo(centerX + rowWidth / 2, lineY);
         ctx.stroke();
         ctx.restore();
-
-        const resolvedPartnerLabel =
-          template?.bottomLogosLabel !== undefined
-            ? template.bottomLogosLabel.trim()
-            : validBottomPairs.length > 0
-            ? 'COLLABORATORS & PARTNERS'
-            : '';
 
         let rowY = lineY + 24;
         if (resolvedPartnerLabel) {
@@ -1125,7 +1384,7 @@ export default function CertificateCanvas({
         }
 
         const count = validBottomPairs.length;
-        const gap = count > 4 ? 34 : 52;
+        const gap = bStrip?.logoGap ?? (count > 4 ? 34 : 52);
         const maxSlotW = Math.min(340, (rowWidth - Math.max(0, count - 1) * gap) / count);
         const totalW = count * maxSlotW + Math.max(0, count - 1) * gap;
         const startX = centerX - totalW / 2;
@@ -1152,15 +1411,16 @@ export default function CertificateCanvas({
         // ==================== VERTICAL PORTRAIT LAYOUT (2400 x 3000) ====================
         const textOffsetY = template?.textOffsetY || 0;
 
+        let portraitTopStripBottomY: number | null = null;
         if (isSectionOn('headerLogos')) {
-          drawAllHeaderLogos(200, 160, 980, 750, 650);
+          portraitTopStripBottomY = drawAllHeaderLogos(200, 160, 980, 750, 650);
         }
 
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
 
         const titleBlk = getBlockStyle('title');
-        let divY = 390 + textOffsetY;
+        let divY = (portraitTopStripBottomY ? portraitTopStripBottomY + 35 : 390) + textOffsetY;
         if (isSectionOn('title')) {
           const headerTitleRaw =
             resolvedCustomTitle ||
@@ -1184,11 +1444,15 @@ export default function CertificateCanvas({
             (sz) => makeBlockFont('title', 'display', sz, 700)
           );
           const titleMult = titleBlk.lineHeightMult && titleBlk.lineHeightMult > 0 ? titleBlk.lineHeightMult : 1.18;
+          const portraitTitleY =
+            Math.max(445, portraitTopStripBottomY ? portraitTopStripBottomY + 82 : 445) +
+            textOffsetY +
+            (titleBlk.yOffset || 0);
           const afterHeaderY = drawWrappedText(
             ctx,
             headerTitle,
             centerX,
-            445 + textOffsetY + (titleBlk.yOffset || 0),
+            portraitTitleY,
             1960,
             Math.round(headerFontSize * titleMult),
             makeBlockFont('title', 'display', headerFontSize, 700),
@@ -1331,11 +1595,25 @@ export default function CertificateCanvas({
 
         const sigShift = template?.signatureYOffset || 0;
         const botShift = template?.bottomLogosYOffset || 0;
+        const pStripHeightEst = hasBottomStrip
+          ? Math.max(115, Math.min(500, template?.bottomLogoStrip?.height || 205))
+          : 0;
+        const pFooterActive = Boolean(resolvedCustomFooter && isSectionOn('footer'));
+        const maxPBottomBandTopY = hasBottomStrip
+          ? Math.max(1960, 2540 - (pFooterActive ? 54 : 16) - pStripHeightEst)
+          : 2450;
+
         const flowEndY = drawFittedMiddleBlock({
           startY: hasIdentityBlock ? nameRuleY + 95 : nameRuleY + 55,
           maxW: 1920,
           maxBottomY:
-            (hasBottomBand ? (validBottomPairs.length > 0 ? 1965 : 2025) : 2085) + sigShift,
+            (hasBottomStrip
+              ? Math.min(1965, maxPBottomBandTopY - 375)
+              : hasBottomBand
+              ? validBottomPairs.length > 0
+                ? 1965
+                : 2025
+              : 2085) + sigShift,
           minIssueDateY: hasBottomBand ? 1845 : 1920,
           showIssueDate: isSectionOn('issueDate'),
         });
@@ -1343,15 +1621,20 @@ export default function CertificateCanvas({
         const portraitHasSigOrStamp =
           (isSectionOn('signatures') && sigList.length > 0) || shouldDrawStamp;
         const portraitSigBase = portraitHasSigOrStamp
-          ? Math.max(flowEndY + 40, hasBottomBand ? 2005 : 2120) + sigShift
+          ? Math.max(
+              flowEndY + 40,
+              hasBottomStrip ? Math.min(2005, maxPBottomBandTopY - 344) : hasBottomBand ? 2005 : 2120
+            ) + sigShift
           : flowEndY + 16 + sigShift;
         const portraitSigMax = hasBottomBand
-          ? validBottomPairs.length > 0
+          ? hasBottomStrip
+            ? Math.min(2120, maxPBottomBandTopY - 344)
+            : validBottomPairs.length > 0
             ? 2095
             : 2175
           : 2235;
         const portraitSigY = portraitHasSigOrStamp
-          ? Math.min(Math.max(portraitSigBase, flowEndY + 34), portraitSigMax)
+          ? Math.min(Math.max(portraitSigBase, flowEndY + 34), Math.max(flowEndY + 34, portraitSigMax))
           : Math.min(portraitSigBase, 2235);
         if (portraitHasSigOrStamp) {
           drawSignatures(portraitSigY);
@@ -1421,13 +1704,17 @@ export default function CertificateCanvas({
         const textOffsetY = template?.textOffsetY || 0;
         const showAnyCustomHeaderLogo = isSectionOn('headerLogos') && hasAnyCustomHeaderLogo;
 
-        if (isSectionOn('headerLogos') && (!hasPreprintedBackdrop || hasAnyCustomHeaderLogo)) {
+        let landscapeTopStripBottomY: number | null = null;
+        if (
+          isSectionOn('headerLogos') &&
+          (!hasPreprintedBackdrop || hasAnyCustomHeaderLogo || template?.topLogoStrip?.enabled)
+        ) {
           if (hasPreprintedBackdrop && hasAnyCustomHeaderLogo) {
             ctx.fillStyle = '#FFFFFF';
             ctx.fillRect(centerX - 550, 120, 1100, 230);
           }
 
-          drawAllHeaderLogos(240, 135, 1060, 800, 720);
+          landscapeTopStripBottomY = drawAllHeaderLogos(240, 135, 1060, 800, 720);
         }
 
         ctx.textAlign = 'center';
@@ -1442,8 +1729,13 @@ export default function CertificateCanvas({
         const sigShift = template?.signatureYOffset || 0;
         const botShift = template?.bottomLogosYOffset || 0;
 
+        const minLandscapeHeaderY = landscapeTopStripBottomY
+          ? landscapeTopStripBottomY + 82
+          : showAnyCustomHeaderLogo
+          ? 465
+          : 445;
         let cursorY =
-          (hasPreprintedBackdrop ? 680 : showAnyCustomHeaderLogo ? 465 : 445) + textOffsetY;
+          (hasPreprintedBackdrop ? 680 : Math.max(445, minLandscapeHeaderY)) + textOffsetY;
 
         if (!hasPreprintedBackdrop) {
           if (isSectionOn('title')) {
@@ -1480,12 +1772,14 @@ export default function CertificateCanvas({
               primaryText
             ) + (titleBlk.gapBelow || 0);
           } else {
-            cursorY = (showAnyCustomHeaderLogo ? 425 : 405) + textOffsetY;
+            cursorY = (landscapeTopStripBottomY ? landscapeTopStripBottomY + 42 : showAnyCustomHeaderLogo ? 425 : 405) + textOffsetY;
           }
 
           const presentedY =
-            Math.max(cursorY + 12, (isSectionOn('title') ? 560 : 455) + textOffsetY) +
-            (presBlk.yOffset || 0);
+            Math.max(
+              cursorY + 12,
+              (isSectionOn('title') ? 560 : 455) + textOffsetY
+            ) + (presBlk.yOffset || 0);
           const presText = isSectionOn('presentedTo')
             ? applyBlockTransform(resolvedPresentedTo, 'presentedTo')
             : '';
@@ -1640,9 +1934,19 @@ export default function CertificateCanvas({
           : showName
           ? nameY + 115 + (nameBlk.gapBelow || 0)
           : afterNameY + 24;
+        const bStripHeightEst = hasBottomStrip
+          ? Math.max(115, Math.min(500, template?.bottomLogoStrip?.height || 210))
+          : 0;
+        const hasFooterEnabled = Boolean(resolvedCustomFooter && isSectionOn('footer'));
+        const maxBottomBandTopY = hasBottomStrip
+          ? Math.max(1450, 2110 - (hasFooterEnabled ? 54 : 16) - bStripHeightEst)
+          : 1920;
+
         const maxBodyBottomY =
           (hasPreprintedBackdrop
             ? 1680
+            : hasBottomStrip
+            ? Math.min(1485, maxBottomBandTopY - 375)
             : hasBottomBand
             ? validBottomPairs.length > 0
               ? 1485
@@ -1661,18 +1965,24 @@ export default function CertificateCanvas({
         if (!hasPreprintedBackdrop) {
           const sigBlockActive =
             (isSectionOn('signatures') && sigList.length > 0) || shouldDrawStamp;
-          const sigFloorY = hasBottomBand ? 1500 : 1615;
+          const sigFloorY = hasBottomBand
+            ? hasBottomStrip
+              ? Math.min(1500, maxBottomBandTopY - 344)
+              : 1500
+            : 1615;
           const rawSigY = sigBlockActive
-            ? Math.max(bodyEndY + 42, sigFloorY) + sigShift
+            ? Math.max(bodyEndY + 40, sigFloorY) + sigShift
             : bodyEndY + 12 + sigShift;
-          const minSafeSigY = bodyEndY + 34;
+          const minSafeSigY = bodyEndY + 32;
           const maxSafeSigY = hasBottomBand
-            ? validBottomPairs.length > 0
+            ? hasBottomStrip
+              ? Math.min(1590, maxBottomBandTopY - 344)
+              : validBottomPairs.length > 0
               ? 1560
               : 1690
             : 1785;
           const sigBaseY = sigBlockActive
-            ? Math.min(Math.max(rawSigY, minSafeSigY), maxSafeSigY)
+            ? Math.min(Math.max(rawSigY, minSafeSigY), Math.max(minSafeSigY, maxSafeSigY))
             : Math.min(rawSigY, 1785);
           if (sigBlockActive) {
             drawSignatures(sigBaseY);
@@ -1681,11 +1991,11 @@ export default function CertificateCanvas({
           let afterPartnerBandY = sigBlockActive ? sigBaseY + 310 : bodyEndY + 20;
           if (hasBottomBand) {
             const partnerBaseY = sigBlockActive
-              ? sigBaseY + 348
-              : Math.max(bodyEndY + 56, 1580);
-            const partnerMinY = sigBlockActive ? sigBaseY + 332 : bodyEndY + 40;
+              ? sigBaseY + 344
+              : Math.max(bodyEndY + 54, hasBottomStrip ? Math.min(1580, maxBottomBandTopY) : 1580);
+            const partnerMinY = sigBlockActive ? sigBaseY + 328 : bodyEndY + 40;
             const partnerLineY = Math.max(partnerBaseY + botShift, partnerMinY);
-            const partnerMaxH = resolvedCustomFooter && isSectionOn('footer') ? 122 : 140;
+            const partnerMaxH = hasFooterEnabled ? 122 : 140;
             afterPartnerBandY = drawBottomPartnerBand(partnerLineY, 2140, partnerMaxH);
           }
 
@@ -1697,11 +2007,11 @@ export default function CertificateCanvas({
             const footerMult = footerBlk.lineHeightMult && footerBlk.lineHeightMult > 0 ? footerBlk.lineHeightMult : 1.38;
             const footerY = Math.min(
               (hasBottomBand
-                ? afterPartnerBandY + 30
+                ? afterPartnerBandY + 26
                 : sigBlockActive
                 ? sigBaseY + 340
                 : bodyEndY + 45) + (footerBlk.yOffset || 0),
-              2105
+              2112
             );
             drawWrappedText(
               ctx,
@@ -1727,15 +2037,21 @@ export default function CertificateCanvas({
           drawFooterAttribution(2285, 0);
 
           if (isSectionOn('qrCode') && qrImg) {
-            const qrX = certWidth - 375;
-            const qrY = 2000;
+            const stripSpansEdge =
+              hasBottomStrip && template?.bottomLogoStrip?.span !== 'band';
+            const rawQrY =
+              stripSpansEdge && afterPartnerBandY > 1985
+                ? Math.min(2135, afterPartnerBandY + 20)
+                : 2000;
+            const qrSize = rawQrY > 2050 ? 155 : 175;
+            const qrX = certWidth - 200 - qrSize;
             ctx.fillStyle = '#FFFFFF';
-            ctx.fillRect(qrX - 10, qrY - 10, 195, 195);
-            ctx.drawImage(qrImg, qrX, qrY, 175, 175);
+            ctx.fillRect(qrX - 10, rawQrY - 10, qrSize + 20, qrSize + 20);
+            ctx.drawImage(qrImg, qrX, rawQrY, qrSize, qrSize);
             ctx.textAlign = 'center';
             ctx.fillStyle = mutedText;
             ctx.font = `700 20px ${bodyFont}`;
-            ctx.fillText('SCAN TO VERIFY', qrX + 87, qrY + 206);
+            ctx.fillText('SCAN TO VERIFY', qrX + qrSize / 2, rawQrY + qrSize + 28);
           }
         } else {
           if (
@@ -1836,6 +2152,7 @@ export default function CertificateCanvas({
     template?.stampScale,
     textStylesKey,
     sectionsKey,
+    stripsAndBordersKey,
     template?.signatureYOffset,
     template?.bottomLogosYOffset,
     template?.bottomLogosLabel,

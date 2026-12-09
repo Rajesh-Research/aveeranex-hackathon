@@ -393,6 +393,27 @@ export type CertificateSectionKey =
 
 export type CertificateSectionsMap = Partial<Record<CertificateSectionKey, boolean>>;
 
+export interface CertificateLogoStripConfig {
+  enabled?: boolean;
+  fillColor?: string;
+  borderColor?: string;
+  borderWidth?: number;
+  span?: 'inside' | 'full' | 'band';
+  height?: number;
+  yOffset?: number;
+  cornerRadius?: number;
+  labelColor?: string;
+  logoGap?: number;
+}
+
+export interface CertificateBorderConfig {
+  outerWidth?: number;
+  outerColor?: string;
+  innerWidth?: number;
+  innerColor?: string;
+  showInnerBorder?: boolean;
+}
+
 export const CERTIFICATE_OPTION_TYPES = [
   'Hackathon',
   'Summit',
