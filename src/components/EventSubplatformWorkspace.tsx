@@ -1764,6 +1764,8 @@ export default function EventSubplatformWorkspace({
                 fillColor: '#09090B',
                 borderColor: '#D4AF37',
                 borderWidth: 8,
+                labelColor: '',
+                brightenDarkLogos: true,
               })
             }
             className="px-2 py-0.5 rounded bg-zinc-950 border border-amber-400/70 text-amber-200 text-[10px] font-bold hover:brightness-125"
@@ -1778,6 +1780,8 @@ export default function EventSubplatformWorkspace({
                 fillColor: '#09090B',
                 borderColor: '#FFFFFF',
                 borderWidth: 8,
+                labelColor: '',
+                brightenDarkLogos: true,
               })
             }
             className="px-2 py-0.5 rounded bg-zinc-950 border border-white/80 text-white text-[10px] font-bold hover:brightness-125"
@@ -1792,6 +1796,8 @@ export default function EventSubplatformWorkspace({
                 fillColor: '#FFFFFF',
                 borderColor: '#09090B',
                 borderWidth: 8,
+                labelColor: '',
+                brightenDarkLogos: false,
               })
             }
             className="px-2 py-0.5 rounded bg-white border-2 border-zinc-950 text-zinc-950 text-[10px] font-extrabold hover:opacity-90"
@@ -1806,6 +1812,8 @@ export default function EventSubplatformWorkspace({
                 fillColor: studioDesign.accentColor || '#067F92',
                 borderColor: '#09090B',
                 borderWidth: 8,
+                labelColor: '',
+                brightenDarkLogos: false,
               })
             }
             className="px-2 py-0.5 rounded bg-cyan-950/70 border border-cyan-500/70 text-cyan-200 text-[10px] font-bold hover:brightness-110"
@@ -1815,7 +1823,7 @@ export default function EventSubplatformWorkspace({
         </div>
 
         {enabled && (
-          <div className="space-y-2.5 pt-2 border-t border-slate-800">
+          <div className="space-y-2.5 pt-2 border-t border-slate-800 overflow-hidden">
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
               <div>
                 <div className="flex items-center justify-between text-[10px] text-slate-300 mb-1">
@@ -1909,18 +1917,18 @@ export default function EventSubplatformWorkspace({
                 </div>
               </div>
 
-              <div>
+              <div className="min-w-0">
                 <div className="flex justify-between text-[10px] text-slate-400 mb-1">
                   <span>Bold Border Width</span>
                   <span className="font-mono text-cyan-300">{current.borderWidth ?? 8}px</span>
                 </div>
-                <div className="flex items-center gap-1.5">
+                <div className="flex items-center gap-1 min-w-0">
                   {[0, 4, 8, 14].map((bw) => (
                     <button
                       key={bw}
                       type="button"
                       onClick={() => updateStrip({ borderWidth: bw })}
-                      className={`px-1.5 py-0.5 rounded text-[10px] font-bold border ${
+                      className={`px-1.5 py-0.5 rounded text-[10px] font-bold border shrink-0 ${
                         (current.borderWidth ?? 8) === bw
                           ? 'bg-purple-600 border-purple-400 text-white'
                           : 'bg-slate-950 border-slate-800 text-slate-400'
@@ -1936,11 +1944,21 @@ export default function EventSubplatformWorkspace({
                     step="2"
                     value={current.borderWidth ?? 8}
                     onChange={(e) => updateStrip({ borderWidth: Number(e.target.value) })}
-                    className="flex-1 accent-purple-400"
+                    className="min-w-0 flex-1 w-full accent-purple-400"
                   />
                 </div>
               </div>
             </div>
+
+            <label className="flex items-center gap-2 text-[10px] text-slate-300 cursor-pointer pt-0.5">
+              <input
+                type="checkbox"
+                checked={Boolean(current.brightenDarkLogos)}
+                onChange={(e) => updateStrip({ brightenDarkLogos: e.target.checked })}
+                className="accent-cyan-400 rounded"
+              />
+              <span>Auto-lighten black logo ink (keeps colored marks intact on dark strips)</span>
+            </label>
 
             <div className="grid grid-cols-3 gap-2 text-[10px] text-slate-400">
               <div>

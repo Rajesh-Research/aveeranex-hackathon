@@ -404,6 +404,7 @@ export interface CertificateLogoStripConfig {
   cornerRadius?: number;
   labelColor?: string;
   logoGap?: number;
+  brightenDarkLogos?: boolean;
 }
 
 export interface CertificateBorderConfig {

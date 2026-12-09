@@ -299,7 +299,7 @@ function createTransparentSignature(
  * Trims transparent or edge-connected white paper padding from any logo image
  * while preserving interior white lettering/icons cleanly (especially on dark strips).
  */
-function createTrimmedLogo(img: HTMLImageElement): HTMLCanvasElement {
+function createTrimmedLogo(img: HTMLImageElement, brightenDarkInk = false): HTMLCanvasElement {
   const off = document.createElement('canvas');
   off.width = img.width;
   off.height = img.height;
@@ -366,6 +366,16 @@ function createTrimmedLogo(img: HTMLImageElement): HTMLCanvasElement {
     for (let y = 0; y < height; y++) {
       for (let x = 0; x < width; x++) {
         const idx = (y * width + x) * 4;
+        if (brightenDarkInk && data[idx + 3] > 20) {
+          const r = data[idx], g = data[idx + 1], b = data[idx + 2];
+          const brightness = (r + g + b) / 3;
+          const maxDiff = Math.max(Math.abs(r - g), Math.abs(g - b), Math.abs(r - b));
+          if (brightness < 95 && maxDiff < 32) {
+            data[idx] = 248;
+            data[idx + 1] = 250;
+            data[idx + 2] = 252;
+          }
+        }
         if (data[idx + 3] > 20) {
           if (x < minX) minX = x;
           if (x > maxX) maxX = x;
@@ -861,10 +871,11 @@ export default function CertificateCanvas({
           stripInnerH?: number;
           leftBound?: number;
           rightBound?: number;
+          brightenDarkInk?: boolean;
         }
       ) => {
         if (!img) return;
-        const trimmed = createTrimmedLogo(img);
+        const trimmed = createTrimmedLogo(img, Boolean(opts.brightenDarkInk));
         const scaleFactor = opts.scale || 1.0;
         const scaledMaxW = opts.maxW * scaleFactor;
         const scaledMaxH = opts.stripInnerH
@@ -926,6 +937,7 @@ export default function CertificateCanvas({
         const primaryMaxH = stripInnerH ? Math.min(240, stripInnerH) : 215;
         const secMaxH = stripInnerH ? Math.min(220, stripInnerH) : 200;
         const extraMaxH = stripInnerH ? Math.min(210, stripInnerH) : 190;
+        const brightenHeaderDark = Boolean(stripActive && tStrip?.brightenDarkLogos);
 
         drawPlacedLogo(logoImg, {
           position: template?.logoPosition || 'top-center',
@@ -939,6 +951,7 @@ export default function CertificateCanvas({
           stripInnerH,
           leftBound,
           rightBound,
+          brightenDarkInk: brightenHeaderDark,
         });
 
         const fallbackSecPos: CertificateLogoPlacement =
@@ -957,6 +970,7 @@ export default function CertificateCanvas({
           stripInnerH,
           leftBound,
           rightBound,
+          brightenDarkInk: brightenHeaderDark,
         });
 
         extraLogoDefs.forEach((logoItem, idx) => {
@@ -972,6 +986,7 @@ export default function CertificateCanvas({
             stripInnerH,
             leftBound,
             rightBound,
+            brightenDarkInk: brightenHeaderDark,
           });
         });
 
@@ -1337,7 +1352,7 @@ export default function CertificateCanvas({
             const startX = centerX - totalW / 2;
 
             validBottomPairs.forEach(({ def, img }, idx) => {
-              const trimmed = createTrimmedLogo(img);
+              const trimmed = createTrimmedLogo(img, Boolean(bStrip.brightenDarkLogos));
               const scaleFactor = def.scale || 1.0;
               const availW = maxSlotW * scaleFactor;
               const availH = Math.min(logoZoneH, Math.max(logoZoneH, maxLogoH) * scaleFactor);
@@ -1350,7 +1365,11 @@ export default function CertificateCanvas({
               const drawH = trimmed.height * fit;
               const slotCenterX = startX + idx * (maxSlotW + gap) + maxSlotW / 2 + (def.xOffset || 0);
               const drawX = slotCenterX - drawW / 2;
-              const drawY = logoZoneTop + (logoZoneH - drawH) / 2 + (def.yOffset || 0);
+              const rawDrawY = logoZoneTop + (logoZoneH - drawH) / 2 + (def.yOffset || 0);
+              const drawY = Math.max(
+                logoZoneTop + 2,
+                Math.min(innerBottom - drawH, rawDrawY)
+              );
               ctx.drawImage(trimmed, drawX, drawY, drawW, drawH);
             });
           }
