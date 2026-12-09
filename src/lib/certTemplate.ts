@@ -42,6 +42,48 @@ export interface HostCertTemplateFields {
 }
 
 /**
+ * Strips blank/invalid certificate options and deduplicates repeated labels,
+ * keeping the last matching entry while preserving any uploaded custom PDF model.
+ */
+export function normalizeCertificateOptions(rawOptions: any): CertificateOptionItem[] {
+  if (!Array.isArray(rawOptions)) return [];
+  const byLabel = new Map<string, CertificateOptionItem>();
+
+  for (const raw of rawOptions) {
+    if (!raw || typeof raw !== 'object' || !raw.id) continue;
+    const rawLabel = typeof raw.label === 'string' ? raw.label.trim().replace(/\s+/g, ' ') : '';
+    if (!rawLabel) continue;
+    const key = rawLabel.toLowerCase();
+    const prev = byLabel.get(key);
+    const currTemplate = raw.template && typeof raw.template === 'object' ? { ...raw.template } : {};
+    const prevCustomPdf = prev?.template?.customUploadedTemplate;
+    const currHasPdf = Boolean(currTemplate.customUploadedTemplate?.bgImageUrl);
+    if (
+      raw.enabled === false &&
+      prev &&
+      prev.enabled !== false &&
+      prevCustomPdf?.bgImageUrl &&
+      !currHasPdf
+    ) {
+      continue;
+    }
+    if (!currHasPdf && prevCustomPdf?.bgImageUrl && raw.enabled !== false) {
+      currTemplate.customUploadedTemplate = prevCustomPdf;
+    }
+    const normalized: CertificateOptionItem = {
+      ...raw,
+      label: rawLabel,
+      template: currTemplate,
+    };
+    // Re-insert so iteration order reflects the most recent option position.
+    if (prev) byLabel.delete(key);
+    byLabel.set(key, normalized);
+  }
+
+  return Array.from(byLabel.values());
+}
+
+/**
  * Normalizes flat host `cert_*` fields + serialized `certSignatures` JSON into a
  * `CertificateTemplateConfig` consumed by `CertificateCanvas` and Studio.
  */
@@ -71,9 +113,9 @@ export function buildHostCertTemplate(
     ? saved.bottomLogos.filter((l: any) => Boolean(l?.imageUrl))
     : [];
   const signatures = Array.isArray(saved.signatures) ? saved.signatures : [];
-  const certificateOptions: CertificateOptionItem[] = Array.isArray(saved.certificateOptions)
-    ? saved.certificateOptions.filter((opt: any) => opt && opt.id && opt.label)
-    : [];
+  const certificateOptions: CertificateOptionItem[] = normalizeCertificateOptions(
+    saved.certificateOptions
+  );
 
   const hasCustomization = Boolean(
     source.certOrientation ||

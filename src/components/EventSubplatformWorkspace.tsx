@@ -71,6 +71,7 @@ import {
 } from '@/lib/types';
 import {
   CERT_ROLE_TARGET_SLOTS,
+  normalizeCertificateOptions,
   resolveOptionCertTemplate,
   resolveRecipientCertTemplate,
 } from '@/lib/certTemplate';
@@ -276,7 +277,7 @@ export default function EventSubplatformWorkspace({
     savedConfig.bottomLogosYOffset || 0
   );
   const [certificateOptions, setCertificateOptions] = useState<CertificateOptionItem[]>(
-    () => (Array.isArray(savedConfig.certificateOptions) ? savedConfig.certificateOptions : [])
+    () => normalizeCertificateOptions(savedConfig.certificateOptions)
   );
   const [activeOptionId, setActiveOptionId] = useState<string>('__MASTER__');
   const [eventCertRequests, setEventCertRequests] = useState<CertificateRequestRecord[]>([]);
@@ -599,7 +600,7 @@ export default function EventSubplatformWorkspace({
             setActiveRoleSlot('__MASTER__');
             setSignatureYOffset(ct.signatureYOffset || 0);
             setBottomLogosYOffset(ct.bottomLogosYOffset || 0);
-            setCertificateOptions(Array.isArray(ct.certificateOptions) ? ct.certificateOptions : []);
+            setCertificateOptions(normalizeCertificateOptions(ct.certificateOptions));
             setActiveOptionId('__MASTER__');
             setSignatures(Array.isArray(ct.signatures) ? ct.signatures : []);
           }
@@ -1489,7 +1490,23 @@ export default function EventSubplatformWorkspace({
   const handleAddCertificateOption = (optionType: string, customLabel?: string) => {
     const cleanType = (optionType || 'General').trim();
     const preset = DEFAULT_OPTION_PRESETS[cleanType];
-    const resolvedLabel = (customLabel || preset?.label || `${cleanType} Certificate`).trim();
+    const resolvedLabel = (
+      (customLabel ? customLabel.trim() : '') ||
+      preset?.label ||
+      `${cleanType} Certificate`
+    ).trim();
+    const normKey = resolvedLabel.replace(/\s+/g, ' ').toLowerCase();
+    const existing = certificateOptions.find(
+      (opt) => (opt.label || '').trim().replace(/\s+/g, ' ').toLowerCase() === normKey
+    );
+    if (existing) {
+      setActiveOptionId(existing.id);
+      setStudioSubTab('TEXTS');
+      setNewOptionCustomLabel('');
+      setStatusMsg(`Selected existing "${existing.label}" option (duplicate prevented).`);
+      return;
+    }
+
     const id = `opt_${cleanType.toLowerCase().replace(/[^a-z0-9]+/g, '_')}_${Date.now().toString(36).slice(-4)}`;
     const nextOption: CertificateOptionItem = {
       id,
@@ -1523,6 +1540,21 @@ export default function EventSubplatformWorkspace({
   const handleRemoveCertificateOption = (optionId: string) => {
     setCertificateOptions((prev) => prev.filter((opt) => opt.id !== optionId));
     if (activeOptionId === optionId) setActiveOptionId('__MASTER__');
+  };
+
+  const handleKeepOnlyOption = (optionId: string) => {
+    const target = certificateOptions.find((opt) => opt.id === optionId);
+    if (!target) return;
+    const cleanTarget: CertificateOptionItem = {
+      ...target,
+      label: target.label.trim() || `${target.optionType || 'Summit'} Participation`,
+      enabled: true,
+    };
+    setCertificateOptions([cleanTarget]);
+    setActiveOptionId(cleanTarget.id);
+    setStatusMsg(
+      `Kept only "${cleanTarget.label}" along with its saved certificate model — click Save Certificate Template to persist.`
+    );
   };
 
   const handleApproveCertRequest = async (
@@ -1611,6 +1643,7 @@ export default function EventSubplatformWorkspace({
     try {
       const persistedExtraLogos = extraLogos.filter((l) => Boolean(l.imageUrl));
       const persistedBottomLogos = bottomLogos.filter((l) => Boolean(l.imageUrl));
+      const persistedCertificateOptions = normalizeCertificateOptions(certificateOptions);
       const extendedPayload = {
         signatures,
         secondaryLogoUrl,
@@ -1646,7 +1679,7 @@ export default function EventSubplatformWorkspace({
         roleTemplates,
         signatureYOffset,
         bottomLogosYOffset,
-        certificateOptions,
+        certificateOptions: persistedCertificateOptions,
         isCleanDraft: true,
       };
 
@@ -1672,6 +1705,7 @@ export default function EventSubplatformWorkspace({
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'Failed to save template.');
+      setCertificateOptions(persistedCertificateOptions);
       setStatusMsg('Certificate template design & track options saved successfully!');
       if (onTemplateSaved && data.user) onTemplateSaved(data.user);
     } catch (err: any) {
@@ -5466,9 +5500,27 @@ export default function EventSubplatformWorkspace({
                     <span className="text-[11px] font-mono font-bold uppercase text-purple-300">
                       Participation &amp; Track Options ({certificateOptions.length})
                     </span>
-                    <span className="text-[10px] text-slate-400">
-                      Master logos auto-sync
-                    </span>
+                    <div className="flex items-center gap-2">
+                      {certificateOptions.length > 1 && (() => {
+                        const targetToKeep =
+                          activeOptionObj ||
+                          [...certificateOptions].reverse().find((o) => o.enabled !== false && o.label.trim());
+                        if (!targetToKeep) return null;
+                        return (
+                          <button
+                            type="button"
+                            onClick={() => handleKeepOnlyOption(targetToKeep.id)}
+                            title={`Remove all other options and keep only "${targetToKeep.label}"`}
+                            className="px-2 py-0.5 rounded bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/40 text-emerald-300 text-[10px] font-bold"
+                          >
+                            {activeOptionObj ? 'Keep Only Selected' : 'Keep Last Enabled'}
+                          </button>
+                        );
+                      })()}
+                      <span className="text-[10px] text-slate-400 hidden sm:inline">
+                        Master logos auto-sync
+                      </span>
+                    </div>
                   </div>
 
                   {/* Option / Track Pill Selector */}
@@ -5485,20 +5537,33 @@ export default function EventSubplatformWorkspace({
                       Master Event Template
                     </button>
                     {certificateOptions.map((opt) => (
-                      <button
+                      <div
                         key={opt.id}
-                        type="button"
-                        onClick={() => setActiveOptionId(opt.id)}
-                        className={`px-2.5 py-1 rounded-lg text-[10px] font-bold border transition-all inline-flex items-center gap-1 ${
+                        className={`inline-flex items-center rounded-lg border text-[10px] font-bold transition-all ${
                           activeOptionId === opt.id
                             ? 'bg-purple-600 text-white border-purple-400 shadow'
                             : opt.enabled
                             ? 'bg-slate-900 text-purple-200 border-slate-700 hover:border-purple-500/50'
-                            : 'bg-slate-900/50 text-slate-500 border-slate-800 line-through'
+                            : 'bg-slate-900/50 text-slate-500 border-slate-800'
                         }`}
                       >
-                        <span>{opt.label}</span>
-                      </button>
+                        <button
+                          type="button"
+                          onClick={() => setActiveOptionId(opt.id)}
+                          className={`px-2.5 py-1 text-left ${!opt.enabled ? 'line-through' : ''}`}
+                        >
+                          <span>{opt.label.trim() || `${opt.optionType || 'Track'} Option`}</span>
+                        </button>
+                        <button
+                          type="button"
+                          title={`Delete "${opt.label.trim() || 'Option'}"`}
+                          aria-label={`Delete ${opt.label.trim() || 'option'}`}
+                          onClick={() => handleRemoveCertificateOption(opt.id)}
+                          className="pr-1.5 pl-0.5 py-1 opacity-70 hover:opacity-100 hover:text-rose-300 transition-all"
+                        >
+                          <X className="w-3 h-3" />
+                        </button>
+                      </div>
                     ))}
                   </div>
 
@@ -5553,14 +5618,26 @@ export default function EventSubplatformWorkspace({
                         <span className="font-bold text-purple-200 truncate">
                           Editing Option: {activeOptionObj.label}
                         </span>
-                        <button
-                          type="button"
-                          onClick={() => handleRemoveCertificateOption(activeOptionObj.id)}
-                          className="text-rose-400 hover:text-rose-300 text-[10px] font-bold inline-flex items-center gap-0.5 shrink-0"
-                        >
-                          <Trash2 className="w-3 h-3" />
-                          <span>Remove</span>
-                        </button>
+                        <div className="flex items-center gap-2 shrink-0">
+                          {certificateOptions.length > 1 && (
+                            <button
+                              type="button"
+                              onClick={() => handleKeepOnlyOption(activeOptionObj.id)}
+                              title="Remove all other track options and keep only this active option with its saved certificate model"
+                              className="px-2 py-0.5 rounded bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/40 text-emerald-300 text-[10px] font-bold"
+                            >
+                              Keep Only This
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => handleRemoveCertificateOption(activeOptionObj.id)}
+                            className="text-rose-400 hover:text-rose-300 text-[10px] font-bold inline-flex items-center gap-0.5 shrink-0"
+                          >
+                            <Trash2 className="w-3 h-3" />
+                            <span>Remove</span>
+                          </button>
+                        </div>
                       </div>
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
                         <input
