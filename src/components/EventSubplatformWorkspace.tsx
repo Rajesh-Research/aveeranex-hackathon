@@ -1738,92 +1738,103 @@ export default function EventSubplatformWorkspace({
               {isTop ? 'Top Header Filled Border Strip' : 'Bottom Partner Filled Border Strip'}
             </span>
             <span className="text-[10px] text-slate-400">
-              Bold black, white, or custom colored strip so logos fit &amp; stand out clearly.
+              {enabled
+                ? 'Bold black, white, or custom colored strip behind logos.'
+                : 'Optional filled strip behind logos — click + Add Strip to insert.'}
             </span>
           </div>
-          <button
-            type="button"
-            onClick={() => updateStrip({ enabled: !enabled })}
-            className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border transition-all ${
-              enabled
-                ? 'bg-emerald-600/25 border-emerald-400 text-emerald-300 shadow-sm'
-                : 'bg-slate-950 border-slate-700 text-slate-300 hover:border-cyan-500/60 hover:text-cyan-300'
-            }`}
-          >
-            {enabled ? 'Strip Enabled ✓' : '+ Add Filled Strip'}
-          </button>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-1.5">
-          <span className="text-[10px] text-slate-400 mr-0.5">Presets:</span>
-          <button
-            type="button"
-            onClick={() =>
-              updateStrip({
-                enabled: true,
-                fillColor: '#09090B',
-                borderColor: '#D4AF37',
-                borderWidth: 8,
-                labelColor: '',
-                brightenDarkLogos: true,
-              })
-            }
-            className="px-2 py-0.5 rounded bg-zinc-950 border border-amber-400/70 text-amber-200 text-[10px] font-bold hover:brightness-125"
-          >
-            Black + Gold Border
-          </button>
-          <button
-            type="button"
-            onClick={() =>
-              updateStrip({
-                enabled: true,
-                fillColor: '#09090B',
-                borderColor: '#FFFFFF',
-                borderWidth: 8,
-                labelColor: '',
-                brightenDarkLogos: true,
-              })
-            }
-            className="px-2 py-0.5 rounded bg-zinc-950 border border-white/80 text-white text-[10px] font-bold hover:brightness-125"
-          >
-            Bold Black + White
-          </button>
-          <button
-            type="button"
-            onClick={() =>
-              updateStrip({
-                enabled: true,
-                fillColor: '#FFFFFF',
-                borderColor: '#09090B',
-                borderWidth: 8,
-                labelColor: '',
-                brightenDarkLogos: false,
-              })
-            }
-            className="px-2 py-0.5 rounded bg-white border-2 border-zinc-950 text-zinc-950 text-[10px] font-extrabold hover:opacity-90"
-          >
-            White + Bold Black
-          </button>
-          <button
-            type="button"
-            onClick={() =>
-              updateStrip({
-                enabled: true,
-                fillColor: studioDesign.accentColor || '#067F92',
-                borderColor: '#09090B',
-                borderWidth: 8,
-                labelColor: '',
-                brightenDarkLogos: false,
-              })
-            }
-            className="px-2 py-0.5 rounded bg-cyan-950/70 border border-cyan-500/70 text-cyan-200 text-[10px] font-bold hover:brightness-110"
-          >
-            Theme Accent
-          </button>
+          {enabled ? (
+            <button
+              type="button"
+              onClick={() => updateStrip({ enabled: false })}
+              className="px-2.5 py-1 rounded-lg text-[11px] font-bold bg-rose-950/60 hover:bg-rose-900 text-rose-300 border border-rose-800/80 inline-flex items-center gap-1 transition-all"
+            >
+              <Trash2 className="w-3 h-3" />
+              <span>Delete Strip</span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => updateStrip({ enabled: true })}
+              className="px-2.5 py-1 rounded-lg text-[11px] font-bold bg-emerald-950/75 hover:bg-emerald-900 text-emerald-300 border border-emerald-700/80 inline-flex items-center gap-1 transition-all"
+            >
+              <Plus className="w-3 h-3" />
+              <span>Add Strip</span>
+            </button>
+          )}
         </div>
 
         {enabled && (
-          <div className="space-y-2.5 pt-2 border-t border-slate-800 overflow-hidden">
+          <>
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="text-[10px] text-slate-400 mr-0.5">Presets:</span>
+              <button
+                type="button"
+                onClick={() =>
+                  updateStrip({
+                    enabled: true,
+                    fillColor: '#09090B',
+                    borderColor: '#D4AF37',
+                    borderWidth: 8,
+                    labelColor: '',
+                    brightenDarkLogos: true,
+                  })
+                }
+                className="px-2 py-0.5 rounded bg-zinc-950 border border-amber-400/70 text-amber-200 text-[10px] font-bold hover:brightness-125"
+              >
+                Black + Gold Border
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  updateStrip({
+                    enabled: true,
+                    fillColor: '#09090B',
+                    borderColor: '#FFFFFF',
+                    borderWidth: 8,
+                    labelColor: '',
+                    brightenDarkLogos: true,
+                  })
+                }
+                className="px-2 py-0.5 rounded bg-zinc-950 border border-white/80 text-white text-[10px] font-bold hover:brightness-125"
+              >
+                Bold Black + White
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  updateStrip({
+                    enabled: true,
+                    fillColor: '#FFFFFF',
+                    borderColor: '#09090B',
+                    borderWidth: 8,
+                    labelColor: '',
+                    brightenDarkLogos: false,
+                  })
+                }
+                className="px-2 py-0.5 rounded bg-white border-2 border-zinc-950 text-zinc-950 text-[10px] font-extrabold hover:opacity-90"
+              >
+                White + Bold Black
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  updateStrip({
+                    enabled: true,
+                    fillColor: studioDesign.accentColor || '#067F92',
+                    borderColor: '#09090B',
+                    borderWidth: 8,
+                    labelColor: '',
+                    brightenDarkLogos: false,
+                  })
+                }
+                className="px-2 py-0.5 rounded bg-cyan-950/70 border border-cyan-500/70 text-cyan-200 text-[10px] font-bold hover:brightness-110"
+              >
+                Theme Accent
+              </button>
+            </div>
+
+            <div className="space-y-2.5 pt-2 border-t border-slate-800 overflow-hidden">
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
               <div>
                 <div className="flex items-center justify-between text-[10px] text-slate-300 mb-1">
@@ -2048,6 +2059,7 @@ export default function EventSubplatformWorkspace({
               </div>
             )}
           </div>
+          </>
         )}
       </div>
     );
@@ -6483,6 +6495,95 @@ export default function EventSubplatformWorkspace({
                             <span>Restore All</span>
                           </button>
                         )}
+                      </div>
+
+                      <div className="p-2.5 rounded-xl bg-slate-950 border border-slate-800 space-y-2">
+                        <div className="text-[11px] font-bold text-cyan-300 flex items-center justify-between">
+                          <span>Bordered Filled Logo Strips (Top &amp; Bottom)</span>
+                          <button
+                            type="button"
+                            onClick={() => setStudioSubTab('LOGOS')}
+                            className="text-[10px] text-purple-300 hover:underline font-semibold"
+                          >
+                            Customize in Logos →
+                          </button>
+                        </div>
+                        <div className="space-y-1.5">
+                          {(
+                            [
+                              {
+                                key: 'top' as const,
+                                label: 'Top Header Filled Strip',
+                                desc: 'Bold black, white, or custom color bar behind top header logos',
+                                cfg: studioDesign.topLogoStrip,
+                              },
+                              {
+                                key: 'bottom' as const,
+                                label: 'Bottom Partner Filled Strip',
+                                desc: 'Bold filled strip behind Collaborators & Partners logos',
+                                cfg: studioDesign.bottomLogoStrip,
+                              },
+                            ]
+                          ).map((row) => {
+                            const active = Boolean(row.cfg?.enabled);
+                            const nextCfg: CertificateLogoStripConfig = {
+                              fillColor: row.cfg?.fillColor || '#09090B',
+                              borderColor:
+                                row.cfg?.borderColor ||
+                                (row.key === 'top' ? '#FFFFFF' : studioDesign.accentColor || '#D4AF37'),
+                              borderWidth: row.cfg?.borderWidth ?? 8,
+                              span: row.cfg?.span || 'inside',
+                              height: row.cfg?.height || (row.key === 'top' ? 265 : 210),
+                              yOffset: row.cfg?.yOffset || 0,
+                              cornerRadius: row.cfg?.cornerRadius ?? 0,
+                              brightenDarkLogos: row.cfg?.brightenDarkLogos ?? true,
+                              ...row.cfg,
+                              enabled: !active,
+                            };
+                            return (
+                              <div
+                                key={row.key}
+                                className="flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg bg-slate-900/70 border border-slate-800"
+                              >
+                                <div className="min-w-0">
+                                  <div className="text-xs font-semibold text-white truncate">{row.label}</div>
+                                  <div className="text-[10px] text-slate-400 truncate">{row.desc}</div>
+                                </div>
+                                {active ? (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      updateStudioFields(
+                                        row.key === 'top'
+                                          ? { topLogoStrip: nextCfg }
+                                          : { bottomLogoStrip: nextCfg }
+                                      )
+                                    }
+                                    className="px-2 py-1 rounded-lg bg-rose-950/60 hover:bg-rose-900 text-rose-300 border border-rose-800/80 text-[10px] font-bold flex items-center gap-1 shrink-0"
+                                  >
+                                    <Trash2 className="w-3 h-3" />
+                                    <span>Delete</span>
+                                  </button>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      updateStudioFields(
+                                        row.key === 'top'
+                                          ? { topLogoStrip: nextCfg }
+                                          : { bottomLogoStrip: nextCfg }
+                                      )
+                                    }
+                                    className="px-2 py-1 rounded-lg bg-emerald-950/80 hover:bg-emerald-900 text-emerald-300 border border-emerald-700/80 text-[10px] font-bold flex items-center gap-1 shrink-0"
+                                  >
+                                    <Plus className="w-3 h-3" />
+                                    <span>Add Strip</span>
+                                  </button>
+                                )}
+                              </div>
+                            );
+                          })}
+                        </div>
                       </div>
 
                       {deletedSecs.length > 0 && (
