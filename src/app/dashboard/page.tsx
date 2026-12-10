@@ -61,6 +61,7 @@ import {
 import { resolveEventSocialLinks } from '@/lib/ticketBulkUtils';
 import CertificateCanvas, { CertificateTemplateConfig } from '@/components/CertificateCanvas';
 import SocialShareCard from '@/components/SocialShareCard';
+import type { SocialShareConfig } from '@/lib/types';
 import EventSubplatformWorkspace from '@/components/EventSubplatformWorkspace';
 import EventTicketCanvas from '@/components/EventTicketCanvas';
 import TicketSocialShareCard from '@/components/TicketSocialShareCard';
@@ -1132,6 +1133,32 @@ export default function DashboardPage() {
     eventSocialLinksByEvent,
     resolvedHostTicketConfig
   );
+
+  const handleSaveEventSocialShareConfig = async (
+    targetEventName: string,
+    nextConfig: SocialShareConfig
+  ) => {
+    const res = await fetch('/api/event/template', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        partialSocialShareOnly: true,
+        targetEventName,
+        socialShareConfig: nextConfig,
+      }),
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      throw new Error(data.error || 'Failed to save social share links and text.');
+    }
+    const evKey = normalizeEventName(targetEventName);
+    if (evKey && data.hostCertTemplate) {
+      setHostCertTemplatesByEvent((prev) => ({
+        ...prev,
+        [evKey]: data.hostCertTemplate,
+      }));
+    }
+  };
 
   const isTicketApproved = Boolean(
     effectiveRecord.ticketId &&
@@ -3498,12 +3525,36 @@ export default function DashboardPage() {
             </div>
 
             {/* Social Share & Tagging Card */}
-            <SocialShareCard
-              participantName={effectiveRecord.name}
-              teamName={effectiveRecord.teamName}
-              topicTitle={effectiveRecord.topicTitle || effectiveRecord.assignedEvent}
-              certificateId={effectiveRecord.certificateId}
-            />
+            {(() => {
+              const shareEventName = (
+                effectiveRecord.assignedEvent ||
+                effectiveRecord.presentedOn ||
+                ''
+              ).trim();
+              const shareEventKey = normalizeEventName(shareEventName);
+              const baseShareTemplate = shareEventKey
+                ? hostCertTemplatesByEvent[shareEventKey]
+                : undefined;
+              const canSaveSocial = Boolean(
+                isSuperAdmin || category === 'ADMIN' || category === 'EVENT_COORDINATOR'
+              );
+              return (
+                <SocialShareCard
+                  participantName={effectiveRecord.name}
+                  teamName={effectiveRecord.teamName || ''}
+                  topicTitle={effectiveRecord.topicTitle || ''}
+                  organization={effectiveRecord.college || effectiveRecord.organization || ''}
+                  eventName={shareEventName}
+                  certificateId={effectiveRecord.certificateId}
+                  socialShareConfig={baseShareTemplate?.socialShareConfig}
+                  fallbackHostSocial={activeEventSocialLinks}
+                  canSaveToEvent={canSaveSocial}
+                  onSaveEventConfig={(cfg) =>
+                    handleSaveEventSocialShareConfig(shareEventName, cfg)
+                  }
+                />
+              );
+            })()}
           </div>
         )}
 
@@ -3749,6 +3800,41 @@ export default function DashboardPage() {
                   </div>
                 );
               })}
+
+              {approvedRequests.length > 0 &&
+                !(effectiveRecord.certificateStatus === 'APPROVED' && effectiveRecord.certificateId) && (() => {
+                  const firstApprovedTrack = approvedRequests[0];
+                  const trackEv = (firstApprovedTrack.eventName || trackEventName || '').trim();
+                  const canSaveTrackSocial = Boolean(
+                    isSuperAdmin || category === 'ADMIN' || category === 'EVENT_COORDINATOR'
+                  );
+                  return (
+                    <SocialShareCard
+                      participantName={effectiveRecord.name}
+                      teamName={firstApprovedTrack.teamName || effectiveRecord.teamName || ''}
+                      topicTitle={
+                        firstApprovedTrack.topicTitle ||
+                        effectiveRecord.topicTitle ||
+                        firstApprovedTrack.optionLabel
+                      }
+                      organization={
+                        firstApprovedTrack.college ||
+                        firstApprovedTrack.organization ||
+                        effectiveRecord.college ||
+                        effectiveRecord.organization ||
+                        ''
+                      }
+                      eventName={trackEv}
+                      certificateId={firstApprovedTrack.certificateId || ''}
+                      socialShareConfig={hostBaseTemplate?.socialShareConfig}
+                      fallbackHostSocial={activeEventSocialLinks}
+                      canSaveToEvent={canSaveTrackSocial}
+                      onSaveEventConfig={(cfg) =>
+                        handleSaveEventSocialShareConfig(trackEv, cfg)
+                      }
+                    />
+                  );
+                })()}
             </div>
           );
         })()}

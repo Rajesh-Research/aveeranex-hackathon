@@ -20,6 +20,7 @@ import {
   CustomUploadedTemplateSlot,
   DEFAULT_CUSTOM_OVERLAY_FIELDS,
   CertificateOptionItem,
+  SocialShareConfig,
 } from '@/lib/types';
 import { resolveCustomUploadedSlot } from '@/lib/certTemplate';
 
@@ -107,6 +108,7 @@ export interface CertificateTemplateConfig {
   bottomLogosYOffset?: number;
   certificateOptions?: CertificateOptionItem[];
   signatures?: CertificateSignatureItem[];
+  socialShareConfig?: SocialShareConfig;
   isCleanDraft?: boolean;
 }
 

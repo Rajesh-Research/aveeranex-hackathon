@@ -339,6 +339,37 @@ export interface EventSocialLinks {
   instagramUrl?: string;
 }
 
+export type SocialLinkPlatform =
+  | 'linkedin'
+  | 'instagram'
+  | 'youtube'
+  | 'x'
+  | 'facebook'
+  | 'github'
+  | 'discord'
+  | 'whatsapp'
+  | 'website'
+  | 'learn'
+  | 'custom';
+
+export interface SocialShareLinkItem {
+  id: string;
+  platform: SocialLinkPlatform;
+  name: string;
+  handle: string;
+  url: string;
+  badge?: string;
+  enabled?: boolean;
+}
+
+export interface SocialShareConfig {
+  badgeLabel?: string;
+  heading?: string;
+  subtitle?: string;
+  links?: SocialShareLinkItem[];
+  captionTemplate?: string;
+}
+
 export interface HomeShowcaseItem {
   eventKey: string;
   eventName: string;

@@ -2,6 +2,8 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getAuthUserFromRequest, toPublicUser } from '@/lib/auth';
 import { getAllUsers, updateUser } from '@/lib/db';
 import { isEventHostOrCoordinator, isSameEvent, isSuperAdminUser } from '@/lib/eventStatus';
+import { normalizeSocialShareConfig } from '@/lib/socialShareUtils';
+import { buildHostCertTemplate } from '@/lib/certTemplate';
 
 export const dynamic = 'force-dynamic';
 
@@ -42,6 +44,7 @@ export async function POST(request: NextRequest) {
       certSignatures,
     } = body;
 
+    const allUsers = await getAllUsers();
     let saveTargetUserId = caller.id;
     if (
       callerIsSuperAdmin &&
@@ -49,7 +52,6 @@ export async function POST(request: NextRequest) {
       targetEventName.trim() &&
       targetEventName.trim() !== '__ALL__'
     ) {
-      const allUsers = await getAllUsers();
       const eventHost = allUsers.find(
         (u) =>
           !isSuperAdminUser(u) &&
@@ -59,6 +61,37 @@ export async function POST(request: NextRequest) {
       if (eventHost) {
         saveTargetUserId = eventHost.id;
       }
+    }
+
+    if (body.partialSocialShareOnly === true) {
+      const targetUser = allUsers.find((u) => u.id === saveTargetUserId) || caller;
+      let existingExtended: Record<string, any> = {};
+      if (targetUser?.certSignatures) {
+        try {
+          const parsed = JSON.parse(targetUser.certSignatures);
+          if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+            existingExtended = parsed;
+          } else if (Array.isArray(parsed)) {
+            existingExtended = { signatures: parsed };
+          }
+        } catch {}
+      }
+      const cleanSocial = normalizeSocialShareConfig(body.socialShareConfig);
+      const mergedExtended = {
+        ...existingExtended,
+        socialShareConfig: cleanSocial,
+      };
+      const updatedSocialUser = await updateUser(saveTargetUserId, {
+        certSignatures: JSON.stringify(mergedExtended),
+      });
+      if (!updatedSocialUser) {
+        return NextResponse.json({ error: 'Failed to save social share settings.' }, { status: 500 });
+      }
+      return NextResponse.json({
+        message: 'Social media links & share caption saved for this event!',
+        user: toPublicUser(updatedSocialUser),
+        hostCertTemplate: buildHostCertTemplate(updatedSocialUser),
+      });
     }
 
     const updated = await updateUser(saveTargetUserId, {

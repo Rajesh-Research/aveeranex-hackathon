@@ -68,7 +68,14 @@ import {
   CertificateOptionItem,
   CertificateRequestRecord,
   CERTIFICATE_OPTION_TYPES,
+  SocialShareConfig,
 } from '@/lib/types';
+import {
+  buildSmartDefaultCaptionTemplate,
+  normalizeSocialShareConfig,
+  resolveInitialSocialShareLinks,
+} from '@/lib/socialShareUtils';
+import { SocialShareStudioEditor } from '@/components/SocialShareEditor';
 import {
   CERT_ROLE_TARGET_SLOTS,
   normalizeCertificateOptions,
@@ -357,7 +364,10 @@ export default function EventSubplatformWorkspace({
     return []; // Clean empty draft by default!
   });
   const [savingTemplate, setSavingTemplate] = useState(false);
-  const [studioSubTab, setStudioSubTab] = useState<'THEME' | 'LOGOS' | 'SIGNATURES' | 'TEXTS' | 'CUSTOM_PDF' | 'SECTIONS'>('THEME');
+  const [socialShareConfig, setSocialShareConfig] = useState<SocialShareConfig>(
+    () => normalizeSocialShareConfig(savedConfig.socialShareConfig) || {}
+  );
+  const [studioSubTab, setStudioSubTab] = useState<'THEME' | 'LOGOS' | 'SIGNATURES' | 'TEXTS' | 'CUSTOM_PDF' | 'SECTIONS' | 'SOCIALS'>('THEME');
   const [previewAward, setPreviewAward] = useState<AwardLevel>('PARTICIPATION');
   const [previewRecipientId, setPreviewRecipientId] = useState<string>('__AUTO__');
   const bodyTextareaRef = useRef<HTMLTextAreaElement>(null);
@@ -603,6 +613,7 @@ export default function EventSubplatformWorkspace({
             setCertificateOptions(normalizeCertificateOptions(ct.certificateOptions));
             setActiveOptionId('__MASTER__');
             setSignatures(Array.isArray(ct.signatures) ? ct.signatures : []);
+            setSocialShareConfig(normalizeSocialShareConfig(ct.socialShareConfig) || {});
           }
         }
       }
@@ -1644,6 +1655,7 @@ export default function EventSubplatformWorkspace({
       const persistedExtraLogos = extraLogos.filter((l) => Boolean(l.imageUrl));
       const persistedBottomLogos = bottomLogos.filter((l) => Boolean(l.imageUrl));
       const persistedCertificateOptions = normalizeCertificateOptions(certificateOptions);
+      const persistedSocialShareConfig = normalizeSocialShareConfig(socialShareConfig);
       const extendedPayload = {
         signatures,
         secondaryLogoUrl,
@@ -1680,6 +1692,7 @@ export default function EventSubplatformWorkspace({
         signatureYOffset,
         bottomLogosYOffset,
         certificateOptions: persistedCertificateOptions,
+        socialShareConfig: persistedSocialShareConfig,
         isCleanDraft: true,
       };
 
@@ -1761,6 +1774,7 @@ export default function EventSubplatformWorkspace({
     bottomLogosYOffset,
     certificateOptions,
     signatures,
+    socialShareConfig,
     isCleanDraft: true,
   };
 
@@ -5784,6 +5798,22 @@ export default function EventSubplatformWorkspace({
                           </span>
                         )}
                       </button>
+                      <button
+                        type="button"
+                        onClick={() => setStudioSubTab('SOCIALS')}
+                        className={`col-span-3 py-1.5 rounded-lg transition-all flex items-center justify-center gap-1.5 ${
+                          studioSubTab === 'SOCIALS'
+                            ? 'bg-gradient-to-r from-cyan-600 to-teal-600 text-white shadow'
+                            : 'text-cyan-300 hover:text-white bg-slate-900/70'
+                        }`}
+                      >
+                        <span>Social Media Links &amp; Share Caption</span>
+                        {(socialShareConfig.links?.length || 0) > 0 && (
+                          <span className="px-1.5 rounded bg-cyan-500/25 text-cyan-200 text-[9px] font-mono">
+                            {socialShareConfig.links?.length}
+                          </span>
+                        )}
+                      </button>
                     </div>
                   );
                 })()}
@@ -7738,6 +7768,27 @@ export default function EventSubplatformWorkspace({
                     </div>
                   );
                 })()}
+
+                {/* SUBTAB 7: SOCIAL MEDIA LINKS & SHARE CAPTION */}
+                {studioSubTab === 'SOCIALS' && (
+                  <div className="space-y-3 animate-in fade-in duration-150">
+                    <div className="p-2.5 rounded-xl bg-cyan-950/35 border border-cyan-500/30 text-[11px] text-cyan-200">
+                      Configure multiple social media links (LinkedIn, Instagram, YouTube, X, Facebook, GitHub, Discord, WhatsApp, Website, Custom) and edit the heading/caption text displayed under approved participant certificates.
+                    </div>
+                    <SocialShareStudioEditor
+                      config={socialShareConfig}
+                      activeLinks={resolveInitialSocialShareLinks(socialShareConfig, {
+                        linkedinUrl: ticketSocialLinkedin || undefined,
+                        instagramUrl: ticketSocialInstagram || undefined,
+                      })}
+                      defaultCaptionTemplate={buildSmartDefaultCaptionTemplate({
+                        eventName: eventTitle,
+                      })}
+                      onUpdateConfig={setSocialShareConfig}
+                      compact
+                    />
+                  </div>
+                )}
 
                 {/* Save Button */}
                 <div className="pt-2 border-t border-slate-800">

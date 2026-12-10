@@ -4,8 +4,10 @@ import type {
   CertificateOptionItem,
   CertificateTargetSlotKey,
   CustomUploadedTemplateSlot,
+  SocialShareConfig,
   UserCategory,
 } from '@/lib/types';
+import { normalizeSocialShareConfig } from '@/lib/socialShareUtils';
 
 export const CERT_ROLE_TARGET_SLOTS: Array<{
   key: CertificateTargetSlotKey;
@@ -116,6 +118,9 @@ export function buildHostCertTemplate(
   const certificateOptions: CertificateOptionItem[] = normalizeCertificateOptions(
     saved.certificateOptions
   );
+  const socialShareConfig: SocialShareConfig | undefined = normalizeSocialShareConfig(
+    saved.socialShareConfig
+  );
 
   const hasCustomization = Boolean(
     source.certOrientation ||
@@ -132,6 +137,7 @@ export function buildHostCertTemplate(
       extraLogos.length > 0 ||
       bottomLogos.length > 0 ||
       certificateOptions.length > 0 ||
+      Boolean(socialShareConfig) ||
       saved.secondaryLogoUrl ||
       saved.customFooterText ||
       saved.presentedToLabel !== undefined ||
@@ -210,6 +216,7 @@ export function buildHostCertTemplate(
     bottomLogosYOffset: saved.bottomLogosYOffset || 0,
     certificateOptions,
     signatures,
+    socialShareConfig,
     isCleanDraft: saved.isCleanDraft !== undefined ? Boolean(saved.isCleanDraft) : true,
   };
 }
