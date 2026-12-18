@@ -83,6 +83,53 @@ let memoryUsers: User[] = [];
 let memoryInitialized = false;
 let memoryEnrollments: EventEnrollment[] = [];
 let enrollmentsMemoryInitialized = false;
+
+export interface HostCertOptionSummaryItem {
+  id: string;
+  optionType: string;
+  label: string;
+  description?: string;
+}
+
+const DB_READ_CACHE_TTL_MS = 60_000;
+const DB_PUBLIC_CACHE_TTL_MS = 30_000;
+
+const gDbCache = globalThis as typeof globalThis & {
+  __avxDbReadCache?: {
+    hostTicketConfigs?: { data: HostTicketConfigSummary[]; expiresAt: number };
+    hostCertTemplates?: { data: HostCertTemplateSummary[]; expiresAt: number };
+    hostCertOptionSummaries?: {
+      data: Record<string, HostCertOptionSummaryItem[]>;
+      expiresAt: number;
+    };
+    homeShowcase?: { data: HomeShowcaseItem[]; expiresAt: number };
+    approvedPublic?: { data: PublicApprovedRecord[]; expiresAt: number };
+  };
+};
+
+function getDbReadCache() {
+  if (!gDbCache.__avxDbReadCache) {
+    gDbCache.__avxDbReadCache = {};
+  }
+  return gDbCache.__avxDbReadCache;
+}
+
+export function invalidateDbReadCache(
+  scope: 'all' | 'hostMeta' | 'showcase' | 'approved' = 'all'
+) {
+  const c = getDbReadCache();
+  if (scope === 'all' || scope === 'hostMeta') {
+    c.hostTicketConfigs = undefined;
+    c.hostCertTemplates = undefined;
+    c.hostCertOptionSummaries = undefined;
+  }
+  if (scope === 'all' || scope === 'showcase') {
+    c.homeShowcase = undefined;
+  }
+  if (scope === 'all' || scope === 'approved') {
+    c.approvedPublic = undefined;
+  }
+}
 let memoryHomeShowcase: HomeShowcaseItem[] = [];
 let homeShowcaseMemoryInitialized = false;
 let memoryCertRequests: CertificateRequestRecord[] = [];
@@ -442,6 +489,7 @@ function rowToUser(row: any): User {
     certCustomBodyText: row.cert_custom_body_text || undefined,
     certSignatures: row.cert_signatures || undefined,
     submissionFileUrl: row.submission_file_url || undefined,
+    hasSubmissionFile: Boolean(row.has_submission_file || row.submission_file_url),
     submissionFileName: row.submission_file_name || undefined,
     submissionFileSize: row.submission_file_size || undefined,
     submissionFileType: row.submission_file_type || undefined,
@@ -513,6 +561,7 @@ function rowToEnrollment(row: any): EventEnrollment {
     ticketAttendanceMode: (row.ticket_attendance_mode || undefined) as TicketAttendanceMode | undefined,
     ticketRemarks: row.ticket_remarks || undefined,
     submissionFileUrl: row.submission_file_url || undefined,
+    hasSubmissionFile: Boolean(row.has_submission_file || row.submission_file_url),
     submissionFileName: row.submission_file_name || undefined,
     submissionFileSize: row.submission_file_size || undefined,
     submissionFileType: row.submission_file_type || undefined,
@@ -974,7 +1023,13 @@ const LIGHTWEIGHT_USER_COLUMNS = `
   cert_orientation, cert_bg_style, cert_font_style, cert_accent_color, cert_custom_title,
   cert_host_signatory, NULL::text AS cert_custom_logo_url, cert_logo_position,
   cert_custom_ribbon_text, cert_custom_body_text, NULL::text AS cert_signatures,
-  NULL::text AS submission_file_url, submission_file_name, submission_file_size, submission_file_type,
+  CASE
+    WHEN submission_file_url IS NOT NULL AND submission_file_url NOT LIKE 'data:%'
+    THEN submission_file_url
+    ELSE NULL
+  END AS submission_file_url,
+  (submission_file_url IS NOT NULL AND submission_file_url <> '') AS has_submission_file,
+  submission_file_name, submission_file_size, submission_file_type,
   submission_github_url, submission_notes, submission_round, submission_status, submission_feedback,
   score_innovation, score_technical, score_presentation, score_impact,
   leaderboard_score, leaderboard_rank, is_finalist, is_leaderboard_published,
@@ -1023,7 +1078,11 @@ export async function getAllUsersLightweight(): Promise<User[]> {
   }
   return memoryUsers.map((u) => ({
     ...u,
-    submissionFileUrl: undefined,
+    hasSubmissionFile: Boolean(u.hasSubmissionFile || u.submissionFileUrl),
+    submissionFileUrl:
+      u.submissionFileUrl && !u.submissionFileUrl.startsWith('data:')
+        ? u.submissionFileUrl
+        : undefined,
     certCustomLogoUrl: undefined,
     certSignatures: undefined,
   }));
@@ -1031,6 +1090,12 @@ export async function getAllUsersLightweight(): Promise<User[]> {
 
 export async function getHostTicketConfigs(): Promise<HostTicketConfigSummary[]> {
   await initDatabase();
+  const cache = getDbReadCache();
+  const now = Date.now();
+  if (cache.hostTicketConfigs && cache.hostTicketConfigs.expiresAt > now) {
+    return cache.hostTicketConfigs.data;
+  }
+
   const p = getPool();
   if (p) {
     try {
@@ -1039,7 +1104,7 @@ export async function getHostTicketConfigs(): Promise<HostTicketConfigSummary[]>
          FROM users
          WHERE category IN ('ADMIN', 'EVENT_COORDINATOR') AND ticket_config IS NOT NULL`
       );
-      return res.rows.map((row: any) => ({
+      const list = res.rows.map((row: any) => ({
         id: row.id,
         name: row.name,
         role: (row.role || 'user') as 'user' | 'admin' | 'super_admin',
@@ -1048,6 +1113,8 @@ export async function getHostTicketConfigs(): Promise<HostTicketConfigSummary[]>
         presentedOn: row.presented_on || '',
         ticketConfig: row.ticket_config || undefined,
       }));
+      cache.hostTicketConfigs = { data: list, expiresAt: now + DB_READ_CACHE_TTL_MS };
+      return list;
     } catch (err: any) {
       console.error('Postgres getHostTicketConfigs error:', err);
       throw new DatabaseUnavailableError(
@@ -1072,77 +1139,184 @@ export async function getHostTicketConfigs(): Promise<HostTicketConfigSummary[]>
     }));
 }
 
-export async function getHostCertTemplates(): Promise<HostCertTemplateSummary[]> {
+export async function getHostCertOptionSummaries(): Promise<
+  Record<string, HostCertOptionSummaryItem[]>
+> {
   await initDatabase();
+  const cache = getDbReadCache();
+  const now = Date.now();
+  if (cache.hostCertOptionSummaries && cache.hostCertOptionSummaries.expiresAt > now) {
+    return cache.hostCertOptionSummaries.data;
+  }
+
+  let rows: Array<{
+    role?: string;
+    assignedEvent?: string;
+    presentedOn?: string;
+    certSignatures?: string;
+  }> = [];
+
   const p = getPool();
   if (p) {
     try {
       const res = await p.query(
-        `SELECT id, name, role, category, assigned_event, presented_on,
-                cert_orientation, cert_bg_style, cert_font_style, cert_accent_color,
-                cert_custom_title, cert_host_signatory, cert_custom_logo_url,
-                cert_logo_position, cert_custom_ribbon_text, cert_custom_body_text,
-                cert_signatures
+        `SELECT role, assigned_event, presented_on, cert_signatures
          FROM users
          WHERE category IN ('ADMIN', 'EVENT_COORDINATOR')
-           AND (
-             cert_custom_title IS NOT NULL
-             OR cert_custom_logo_url IS NOT NULL
-             OR cert_custom_body_text IS NOT NULL
-             OR cert_signatures IS NOT NULL
-             OR cert_bg_style IS NOT NULL
-             OR cert_orientation IS NOT NULL
-           )`
+           AND cert_signatures IS NOT NULL`
       );
-      return res.rows.map((row: any) => ({
-        id: row.id,
-        name: row.name,
-        role: (row.role || 'user') as 'user' | 'admin' | 'super_admin',
-        category: (row.category || 'ADMIN') as UserCategory,
-        assignedEvent: row.assigned_event || undefined,
-        presentedOn: row.presented_on || '',
-        certOrientation: (row.cert_orientation || undefined) as 'landscape' | 'portrait' | undefined,
-        certBgStyle: row.cert_bg_style || undefined,
-        certFontStyle: row.cert_font_style || undefined,
-        certAccentColor: row.cert_accent_color || undefined,
-        certCustomTitle: row.cert_custom_title || undefined,
-        certHostSignatory: row.cert_host_signatory || undefined,
-        certCustomLogoUrl: row.cert_custom_logo_url || undefined,
-        certLogoPosition: row.cert_logo_position || undefined,
-        certCustomRibbonText: row.cert_custom_ribbon_text || undefined,
-        certCustomBodyText: row.cert_custom_body_text || undefined,
-        certSignatures: row.cert_signatures || undefined,
+      rows = res.rows.map((r: any) => ({
+        role: r.role,
+        assignedEvent: r.assigned_event || undefined,
+        presentedOn: r.presented_on || '',
+        certSignatures: r.cert_signatures || undefined,
       }));
     } catch (err: any) {
-      console.error('Postgres getHostCertTemplates error:', err);
-      return [];
+      console.error('Postgres getHostCertOptionSummaries error:', err);
+      return {};
+    }
+  } else {
+    rows = memoryUsers.filter(
+      (u) => (u.category === 'ADMIN' || u.category === 'EVENT_COORDINATOR') && Boolean(u.certSignatures)
+    );
+  }
+
+  const sorted = [...rows].sort(
+    (a, b) => (a.role === 'super_admin' ? 1 : 0) - (b.role === 'super_admin' ? 1 : 0)
+  );
+  const result: Record<string, HostCertOptionSummaryItem[]> = {};
+  for (const row of sorted) {
+    const evKey = normalizeEventName(row.assignedEvent || row.presentedOn);
+    if (!evKey || result[evKey] || !row.certSignatures) continue;
+    try {
+      const parsed = JSON.parse(row.certSignatures);
+      const rawOpts = Array.isArray(parsed?.certificateOptions) ? parsed.certificateOptions : [];
+      const dedup = new Map<string, HostCertOptionSummaryItem>();
+      for (const opt of rawOpts) {
+        if (!opt || !opt.id || opt.enabled === false) continue;
+        const lbl = typeof opt.label === 'string' ? opt.label.trim().replace(/\s+/g, ' ') : '';
+        if (!lbl) continue;
+        dedup.set(lbl.toLowerCase(), {
+          id: String(opt.id),
+          optionType: String(opt.optionType || 'General'),
+          label: lbl,
+          description: typeof opt.description === 'string' ? opt.description : undefined,
+        });
+      }
+      if (dedup.size > 0) {
+        result[evKey] = Array.from(dedup.values());
+      }
+    } catch {}
+  }
+
+  cache.hostCertOptionSummaries = {
+    data: result,
+    expiresAt: now + DB_READ_CACHE_TTL_MS * 2,
+  };
+  return result;
+}
+
+export async function getHostCertTemplates(
+  filterEventNames?: string[]
+): Promise<HostCertTemplateSummary[]> {
+  await initDatabase();
+  const cache = getDbReadCache();
+  const now = Date.now();
+  let allTemplates: HostCertTemplateSummary[] | null = null;
+
+  if (cache.hostCertTemplates && cache.hostCertTemplates.expiresAt > now) {
+    allTemplates = cache.hostCertTemplates.data;
+  } else {
+    const p = getPool();
+    if (p) {
+      try {
+        const res = await p.query(
+          `SELECT id, name, role, category, assigned_event, presented_on,
+                  cert_orientation, cert_bg_style, cert_font_style, cert_accent_color,
+                  cert_custom_title, cert_host_signatory, cert_custom_logo_url,
+                  cert_logo_position, cert_custom_ribbon_text, cert_custom_body_text,
+                  cert_signatures
+           FROM users
+           WHERE category IN ('ADMIN', 'EVENT_COORDINATOR')
+             AND (
+               cert_custom_title IS NOT NULL
+               OR cert_custom_logo_url IS NOT NULL
+               OR cert_custom_body_text IS NOT NULL
+               OR cert_signatures IS NOT NULL
+               OR cert_bg_style IS NOT NULL
+               OR cert_orientation IS NOT NULL
+             )`
+        );
+        allTemplates = res.rows.map((row: any) => ({
+          id: row.id,
+          name: row.name,
+          role: (row.role || 'user') as 'user' | 'admin' | 'super_admin',
+          category: (row.category || 'ADMIN') as UserCategory,
+          assignedEvent: row.assigned_event || undefined,
+          presentedOn: row.presented_on || '',
+          certOrientation: (row.cert_orientation || undefined) as 'landscape' | 'portrait' | undefined,
+          certBgStyle: row.cert_bg_style || undefined,
+          certFontStyle: row.cert_font_style || undefined,
+          certAccentColor: row.cert_accent_color || undefined,
+          certCustomTitle: row.cert_custom_title || undefined,
+          certHostSignatory: row.cert_host_signatory || undefined,
+          certCustomLogoUrl: row.cert_custom_logo_url || undefined,
+          certLogoPosition: row.cert_logo_position || undefined,
+          certCustomRibbonText: row.cert_custom_ribbon_text || undefined,
+          certCustomBodyText: row.cert_custom_body_text || undefined,
+          certSignatures: row.cert_signatures || undefined,
+        }));
+        cache.hostCertTemplates = { data: allTemplates, expiresAt: now + DB_READ_CACHE_TTL_MS };
+      } catch (err: any) {
+        console.error('Postgres getHostCertTemplates error:', err);
+        return [];
+      }
     }
   }
-  return memoryUsers
-    .filter((u) => u.category === 'ADMIN' || u.category === 'EVENT_COORDINATOR')
-    .map((u) => ({
-      id: u.id,
-      name: u.name,
-      role: u.role,
-      category: u.category || 'ADMIN',
-      assignedEvent: u.assignedEvent,
-      presentedOn: u.presentedOn,
-      certOrientation: u.certOrientation,
-      certBgStyle: u.certBgStyle,
-      certFontStyle: u.certFontStyle,
-      certAccentColor: u.certAccentColor,
-      certCustomTitle: u.certCustomTitle,
-      certHostSignatory: u.certHostSignatory,
-      certCustomLogoUrl: u.certCustomLogoUrl,
-      certLogoPosition: u.certLogoPosition,
-      certCustomRibbonText: u.certCustomRibbonText,
-      certCustomBodyText: u.certCustomBodyText,
-      certSignatures: u.certSignatures,
-    }));
+
+  const resolvedList =
+    allTemplates ||
+    memoryUsers
+      .filter((u) => u.category === 'ADMIN' || u.category === 'EVENT_COORDINATOR')
+      .map((u) => ({
+        id: u.id,
+        name: u.name,
+        role: u.role,
+        category: u.category || 'ADMIN',
+        assignedEvent: u.assignedEvent,
+        presentedOn: u.presentedOn,
+        certOrientation: u.certOrientation,
+        certBgStyle: u.certBgStyle,
+        certFontStyle: u.certFontStyle,
+        certAccentColor: u.certAccentColor,
+        certCustomTitle: u.certCustomTitle,
+        certHostSignatory: u.certHostSignatory,
+        certCustomLogoUrl: u.certCustomLogoUrl,
+        certLogoPosition: u.certLogoPosition,
+        certCustomRibbonText: u.certCustomRibbonText,
+        certCustomBodyText: u.certCustomBodyText,
+        certSignatures: u.certSignatures,
+      }));
+
+  if (!filterEventNames || filterEventNames.length === 0) {
+    return resolvedList;
+  }
+  const cleanTargets = filterEventNames.map((n) => (n || '').trim()).filter(Boolean);
+  if (cleanTargets.length === 0) return [];
+  return resolvedList.filter((tpl) => {
+    const ev = tpl.assignedEvent || tpl.presentedOn || '';
+    return cleanTargets.some((t) => isSameEvent(ev, t));
+  });
 }
 
 export async function getApprovedUsersPublic(): Promise<PublicApprovedRecord[]> {
   await initDatabase();
+  const cache = getDbReadCache();
+  const now = Date.now();
+  if (cache.approvedPublic && cache.approvedPublic.expiresAt > now) {
+    return cache.approvedPublic.data;
+  }
+
   const p = getPool();
   if (p) {
     try {
@@ -1154,7 +1328,7 @@ export async function getApprovedUsersPublic(): Promise<PublicApprovedRecord[]> 
          WHERE certificate_status = 'APPROVED' AND LOWER(email) <> 'info@aveeranex.com'
          ORDER BY COALESCE(certificate_approved_at, created_at) DESC`
       );
-      return res.rows.map((row: any) => {
+      const mapped = res.rows.map((row: any) => {
         const category = (row.category || 'PARTICIPANT') as UserCategory;
         return {
           id: row.id,
@@ -1176,6 +1350,8 @@ export async function getApprovedUsersPublic(): Promise<PublicApprovedRecord[]> 
             : new Date().toISOString(),
         };
       });
+      cache.approvedPublic = { data: mapped, expiresAt: now + DB_PUBLIC_CACHE_TTL_MS };
+      return mapped;
     } catch (err: any) {
       console.error('Postgres getApprovedUsersPublic error:', err);
       throw new DatabaseUnavailableError(
@@ -1245,6 +1421,154 @@ export async function getUserById(id: string): Promise<User | undefined> {
     }
   }
   return memoryUsers.find((u) => u.id === id);
+}
+
+export async function getUserByIdLightweight(id: string): Promise<User | undefined> {
+  if (!id) return undefined;
+  await initDatabase();
+  const p = getPool();
+  if (p) {
+    try {
+      const res = await p.query(
+        `SELECT ${LIGHTWEIGHT_USER_COLUMNS} FROM users WHERE id = $1 LIMIT 1`,
+        [id]
+      );
+      if (res.rows.length > 0) {
+        return rowToUser(res.rows[0]);
+      }
+      return undefined;
+    } catch (err: any) {
+      console.error('Postgres getUserByIdLightweight error:', err);
+      throw new DatabaseUnavailableError(
+        'Database read error: ' + (err?.message || 'Unable to look up user')
+      );
+    }
+  }
+  const u = memoryUsers.find((m) => m.id === id);
+  if (!u) return undefined;
+  return {
+    ...u,
+    hasSubmissionFile: Boolean(u.hasSubmissionFile || u.submissionFileUrl),
+    submissionFileUrl:
+      u.submissionFileUrl && !u.submissionFileUrl.startsWith('data:')
+        ? u.submissionFileUrl
+        : undefined,
+    certCustomLogoUrl: undefined,
+    certSignatures: undefined,
+  };
+}
+
+export async function getEventHostUsersLightweight(): Promise<User[]> {
+  await initDatabase();
+  const p = getPool();
+  if (p) {
+    try {
+      const res = await p.query(
+        `SELECT ${LIGHTWEIGHT_USER_COLUMNS}
+         FROM users
+         WHERE category IN ('ADMIN', 'EVENT_COORDINATOR')
+            OR role IN ('admin', 'super_admin')
+         ORDER BY created_at DESC`
+      );
+      return res.rows.map(rowToUser);
+    } catch (err: any) {
+      console.error('Postgres getEventHostUsersLightweight error:', err);
+      throw new DatabaseUnavailableError(
+        'Database read error: ' + (err?.message || 'Unable to load host users')
+      );
+    }
+  }
+  return memoryUsers
+    .filter(
+      (u) =>
+        u.category === 'ADMIN' ||
+        u.category === 'EVENT_COORDINATOR' ||
+        u.role === 'admin' ||
+        u.role === 'super_admin'
+    )
+    .map((u) => ({
+      ...u,
+      hasSubmissionFile: Boolean(u.submissionFileUrl),
+      submissionFileUrl: undefined,
+      certCustomLogoUrl: undefined,
+      certSignatures: undefined,
+    }));
+}
+
+export async function getSubmissionDownloadRecord(
+  userId: string,
+  enrollmentId?: string
+): Promise<{
+  userId: string;
+  eventName: string;
+  submissionFileUrl?: string;
+  submissionFileName?: string;
+  submissionFileType?: string;
+} | null> {
+  if (!userId && !enrollmentId) return null;
+  await initDatabase();
+  const p = getPool();
+  if (p) {
+    if (enrollmentId && enrollmentId.startsWith('enr_')) {
+      const res = await p.query(
+        `SELECT user_id, event_name, submission_file_url, submission_file_name, submission_file_type
+         FROM event_enrollments
+         WHERE id = $1 LIMIT 1`,
+        [enrollmentId]
+      );
+      if (res.rows.length > 0) {
+        const r = res.rows[0];
+        return {
+          userId: r.user_id,
+          eventName: r.event_name || '',
+          submissionFileUrl: r.submission_file_url || undefined,
+          submissionFileName: r.submission_file_name || undefined,
+          submissionFileType: r.submission_file_type || undefined,
+        };
+      }
+    }
+    if (userId) {
+      const res = await p.query(
+        `SELECT id, assigned_event, presented_on, submission_file_url, submission_file_name, submission_file_type
+         FROM users
+         WHERE id = $1 LIMIT 1`,
+        [userId]
+      );
+      if (res.rows.length > 0) {
+        const r = res.rows[0];
+        return {
+          userId: r.id,
+          eventName: r.assigned_event || r.presented_on || '',
+          submissionFileUrl: r.submission_file_url || undefined,
+          submissionFileName: r.submission_file_name || undefined,
+          submissionFileType: r.submission_file_type || undefined,
+        };
+      }
+    }
+    return null;
+  }
+
+  if (enrollmentId && enrollmentId.startsWith('enr_')) {
+    const enr = memoryEnrollments.find((e) => e.id === enrollmentId);
+    if (enr) {
+      return {
+        userId: enr.userId,
+        eventName: enr.eventName,
+        submissionFileUrl: enr.submissionFileUrl,
+        submissionFileName: enr.submissionFileName,
+        submissionFileType: enr.submissionFileType,
+      };
+    }
+  }
+  const usr = memoryUsers.find((u) => u.id === userId);
+  if (!usr) return null;
+  return {
+    userId: usr.id,
+    eventName: usr.assignedEvent || usr.presentedOn,
+    submissionFileUrl: usr.submissionFileUrl,
+    submissionFileName: usr.submissionFileName,
+    submissionFileType: usr.submissionFileType,
+  };
 }
 
 export async function getUserByCertificateId(certId: string): Promise<User | undefined> {
@@ -1533,6 +1857,7 @@ export async function createUser(
     memoryUsers.unshift(newUser);
   }
   saveUsersToDisk(memoryUsers);
+  invalidateDbReadCache('all');
 
   return newUser;
 }
@@ -1725,6 +2050,7 @@ export async function updateUser(id: string, updates: Partial<User>): Promise<Us
         memoryUsers[memIdx] = merged;
       }
       saveUsersToDisk(memoryUsers);
+      invalidateDbReadCache('all');
       return merged;
     } catch (err: any) {
       if (err instanceof DatabaseUnavailableError) throw err;
@@ -1744,6 +2070,7 @@ export async function updateUser(id: string, updates: Partial<User>): Promise<Us
     ...updates,
   };
   saveUsersToDisk(memoryUsers);
+  invalidateDbReadCache('all');
   return memoryUsers[index];
 }
 
@@ -2021,7 +2348,13 @@ const LIGHTWEIGHT_ENROLLMENT_COLUMNS = `
   ticket_id, ticket_status, ticket_issued_at, ticket_issued_by, ticket_pass_type,
   ticket_venue, ticket_event_date, ticket_gate, ticket_theme, ticket_config,
   ticket_attendance_mode, ticket_remarks,
-  NULL::text AS submission_file_url, submission_file_name, submission_file_size,
+  CASE
+    WHEN submission_file_url IS NOT NULL AND submission_file_url NOT LIKE 'data:%'
+    THEN submission_file_url
+    ELSE NULL
+  END AS submission_file_url,
+  (submission_file_url IS NOT NULL AND submission_file_url <> '') AS has_submission_file,
+  submission_file_name, submission_file_size,
   submission_file_type, submission_github_url, submission_notes, submission_round,
   submission_status, submission_feedback, submitted_at,
   score_innovation, score_technical, score_presentation, score_impact,
@@ -2068,7 +2401,11 @@ export async function getAllEnrollmentsLightweight(): Promise<EventEnrollment[]>
   }
   return memoryEnrollments.map((e) => ({
     ...e,
-    submissionFileUrl: undefined,
+    hasSubmissionFile: Boolean(e.hasSubmissionFile || e.submissionFileUrl),
+    submissionFileUrl:
+      e.submissionFileUrl && !e.submissionFileUrl.startsWith('data:')
+        ? e.submissionFileUrl
+        : undefined,
   }));
 }
 
@@ -2176,6 +2513,7 @@ export async function createEventEnrollment(data: {
 
   memoryEnrollments = [newEnrollment, ...memoryEnrollments.filter((e) => e.id !== newEnrollment.id)];
   saveEnrollmentsToDisk(memoryEnrollments);
+  invalidateDbReadCache('all');
   return newEnrollment;
 }
 
@@ -2308,6 +2646,7 @@ export async function updateEventEnrollment(
     memoryEnrollments.unshift(merged);
   }
   saveEnrollmentsToDisk(memoryEnrollments);
+  invalidateDbReadCache('all');
   return merged;
 }
 
@@ -2495,6 +2834,7 @@ export function buildEffectiveEnrollmentsForUser(
       ticketAttendanceMode: user.ticketAttendanceMode,
       ticketRemarks: user.ticketRemarks,
       submissionFileUrl: user.submissionFileUrl,
+      hasSubmissionFile: Boolean(user.hasSubmissionFile || user.submissionFileUrl),
       submissionFileName: user.submissionFileName,
       submissionFileSize: user.submissionFileSize,
       submissionFileType: user.submissionFileType,
@@ -2554,6 +2894,7 @@ export function projectUserWithEnrollment(
     ticketAttendanceMode: enrollment.ticketAttendanceMode,
     ticketRemarks: enrollment.ticketRemarks,
     submissionFileUrl: enrollment.submissionFileUrl,
+    hasSubmissionFile: Boolean(enrollment.hasSubmissionFile || enrollment.submissionFileUrl),
     submissionFileName: enrollment.submissionFileName,
     submissionFileSize: enrollment.submissionFileSize,
     submissionFileType: enrollment.submissionFileType,
@@ -2585,6 +2926,12 @@ export function projectUserWithEnrollment(
 export async function getHomeShowcaseConfig(): Promise<HomeShowcaseItem[]> {
   await initDatabase();
   initHomeShowcaseMemory();
+  const cache = getDbReadCache();
+  const now = Date.now();
+  if (cache.homeShowcase && cache.homeShowcase.expiresAt > now) {
+    return cache.homeShowcase.data;
+  }
+
   const p = getPool();
   if (p) {
     try {
@@ -2593,6 +2940,7 @@ export async function getHomeShowcaseConfig(): Promise<HomeShowcaseItem[]> {
       );
       const items = res.rows.map(rowToHomeShowcase);
       memoryHomeShowcase = items;
+      cache.homeShowcase = { data: items, expiresAt: now + DB_PUBLIC_CACHE_TTL_MS };
       return items;
     } catch (err: any) {
       console.error('Postgres getHomeShowcaseConfig error:', err);
@@ -2644,6 +2992,7 @@ export async function upsertHomeShowcaseItem(
         const idx = memoryHomeShowcase.findIndex((i) => i.eventKey === cleanKey);
         if (idx >= 0) memoryHomeShowcase[idx] = saved;
         else memoryHomeShowcase.push(saved);
+        invalidateDbReadCache('showcase');
         return saved;
       }
       throw new Error('Failed to persist showcase configuration');
@@ -2710,6 +3059,7 @@ export async function setEventCertificatesEnabled(
         const idx = memoryHomeShowcase.findIndex((i) => i.eventKey === cleanKey);
         if (idx >= 0) memoryHomeShowcase[idx] = saved;
         else memoryHomeShowcase.push(saved);
+        invalidateDbReadCache('showcase');
         return saved;
       }
       throw new Error('Failed to persist certificate visibility');
@@ -2777,6 +3127,7 @@ export async function setEventSocialLinks(
         const idx = memoryHomeShowcase.findIndex((i) => i.eventKey === cleanKey);
         if (idx >= 0) memoryHomeShowcase[idx] = saved;
         else memoryHomeShowcase.push(saved);
+        invalidateDbReadCache('showcase');
         return saved;
       }
       throw new Error('Failed to persist social links');

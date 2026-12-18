@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getAuthUserFromRequest } from '@/lib/auth';
-import { getAllUsers } from '@/lib/db';
+import { getAllUsersLightweight } from '@/lib/db';
 import { syncToGoogleSheets, syncApprovalToGoogleSheets } from '@/lib/notifications';
 import { isSuperAdminUser } from '@/lib/eventStatus';
 
@@ -13,7 +13,7 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: 'Forbidden. Super Admin access required.' }, { status: 403 });
     }
 
-    const allUsers = await getAllUsers();
+    const allUsers = await getAllUsersLightweight();
     const participants = allUsers.filter(
       (u) => !isSuperAdminUser(u) && u.role !== 'admin'
     );

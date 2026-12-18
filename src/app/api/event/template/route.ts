@@ -1,15 +1,16 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getAuthUserFromRequest, toPublicUser } from '@/lib/auth';
-import { getAllUsers, updateUser } from '@/lib/db';
-import { isEventHostOrCoordinator, isSameEvent, isSuperAdminUser } from '@/lib/eventStatus';
+import { getEventHostUsersLightweight, getUserById, updateUser } from '@/lib/db';
+import { isEventHostOrCoordinator, isSameEvent, isSuperAdminUser, normalizeEventName } from '@/lib/eventStatus';
 import { normalizeSocialShareConfig } from '@/lib/socialShareUtils';
 import { buildHostCertTemplate } from '@/lib/certTemplate';
+import { offloadCertTemplateMediaToBlob } from '@/lib/blobStorage';
 
 export const dynamic = 'force-dynamic';
 
 export async function POST(request: NextRequest) {
   try {
-    const caller = await getAuthUserFromRequest(request);
+    const caller = await getAuthUserFromRequest(request, { lite: true });
     if (!caller) {
       return NextResponse.json({ error: 'Unauthorized.' }, { status: 401 });
     }
@@ -44,15 +45,19 @@ export async function POST(request: NextRequest) {
       certSignatures,
     } = body;
 
-    const allUsers = await getAllUsers();
     let saveTargetUserId = caller.id;
+    let resolvedEventName =
+      typeof targetEventName === 'string' && targetEventName.trim()
+        ? targetEventName.trim()
+        : caller.assignedEvent || caller.presentedOn || 'master';
     if (
       callerIsSuperAdmin &&
       typeof targetEventName === 'string' &&
       targetEventName.trim() &&
       targetEventName.trim() !== '__ALL__'
     ) {
-      const eventHost = allUsers.find(
+      const hostUsers = await getEventHostUsersLightweight();
+      const eventHost = hostUsers.find(
         (u) =>
           !isSuperAdminUser(u) &&
           isEventHostOrCoordinator(u) &&
@@ -60,11 +65,12 @@ export async function POST(request: NextRequest) {
       );
       if (eventHost) {
         saveTargetUserId = eventHost.id;
+        resolvedEventName = eventHost.assignedEvent || eventHost.presentedOn || resolvedEventName;
       }
     }
 
     if (body.partialSocialShareOnly === true) {
-      const targetUser = allUsers.find((u) => u.id === saveTargetUserId) || caller;
+      const targetUser = (await getUserById(saveTargetUserId)) || caller;
       let existingExtended: Record<string, any> = {};
       if (targetUser?.certSignatures) {
         try {
@@ -94,6 +100,17 @@ export async function POST(request: NextRequest) {
       });
     }
 
+    const rawCertSig = certSignatures
+      ? typeof certSignatures === 'string'
+        ? certSignatures
+        : JSON.stringify(certSignatures)
+      : undefined;
+    const offloaded = await offloadCertTemplateMediaToBlob(
+      certCustomLogoUrl || undefined,
+      rawCertSig,
+      normalizeEventName(resolvedEventName) || 'master'
+    );
+
     const updated = await updateUser(saveTargetUserId, {
       certOrientation: certOrientation || 'landscape',
       certBgStyle: certBgStyle || 'classic',
@@ -101,11 +118,11 @@ export async function POST(request: NextRequest) {
       certAccentColor: certAccentColor || '#067F92',
       certCustomTitle: certCustomTitle?.trim() || undefined,
       certHostSignatory: certHostSignatory?.trim() || undefined,
-      certCustomLogoUrl: certCustomLogoUrl || undefined,
+      certCustomLogoUrl: offloaded.certCustomLogoUrl,
       certLogoPosition: certLogoPosition || 'center',
       certCustomRibbonText: certCustomRibbonText?.trim() || undefined,
       certCustomBodyText: certCustomBodyText?.trim() || undefined,
-      certSignatures: certSignatures ? (typeof certSignatures === 'string' ? certSignatures : JSON.stringify(certSignatures)) : undefined,
+      certSignatures: offloaded.certSignaturesStr,
     });
 
     if (!updated) {

@@ -10,6 +10,7 @@
   },
   "dependencies": {
     "@neondatabase/serverless": "^1.2.1",
+    "@vercel/blob": "^2.9.0",
     "@vercel/postgres": "^0.10.0",
     "bcryptjs": "^2.4.3",
     "canvas-confetti": "^1.9.3",

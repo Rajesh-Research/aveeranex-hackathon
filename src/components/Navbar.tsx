@@ -29,7 +29,7 @@ export default function Navbar() {
 
   const fetchUser = async () => {
     try {
-      const res = await fetch('/api/auth/me', { cache: 'no-store' });
+      const res = await fetch('/api/auth/me?lite=1', { cache: 'no-store' });
       if (res.ok) {
         const data = await res.json();
         setCurrentUser(data.user);

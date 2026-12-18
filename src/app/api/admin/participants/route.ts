@@ -2,8 +2,8 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getAuthUserFromRequest, toPublicUser } from '@/lib/auth';
 import {
   buildEffectiveEnrollmentsForUser,
-  getAllEnrollments,
-  getAllUsers,
+  getAllEnrollmentsLightweight,
+  getAllUsersLightweight,
   getCertificatesEnabledMap,
   isPostgresConnected,
   projectUserWithEnrollment,
@@ -19,7 +19,7 @@ export const dynamic = 'force-dynamic';
 
 export async function GET(request: NextRequest) {
   try {
-    const caller = await getAuthUserFromRequest(request);
+    const caller = await getAuthUserFromRequest(request, { lite: true });
     if (!caller) {
       return NextResponse.json({ error: 'Unauthorized.' }, { status: 401 });
     }
@@ -35,8 +35,8 @@ export async function GET(request: NextRequest) {
     }
 
     const [allUsers, allEnrollments, certificatesEnabledByEvent] = await Promise.all([
-      getAllUsers(),
-      getAllEnrollments(),
+      getAllUsersLightweight(),
+      getAllEnrollmentsLightweight(),
       getCertificatesEnabledMap(),
     ]);
     // Exclude all Super Admins from user lists

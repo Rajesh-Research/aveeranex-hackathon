@@ -182,6 +182,21 @@ export default function EventSubplatformWorkspace({
     Boolean(hostUser.isLeaderboardPublished)
   );
   const [certificatesEnabled, setCertificatesEnabled] = useState(false);
+  const [submissionDriveFolderUrl, setSubmissionDriveFolderUrl] = useState(() => {
+    try {
+      return hostUser.ticketConfig ? JSON.parse(hostUser.ticketConfig)?.submissionDriveFolderUrl || '' : '';
+    } catch {
+      return '';
+    }
+  });
+  const [submissionDriveWebhookUrl, setSubmissionDriveWebhookUrl] = useState(() => {
+    try {
+      return hostUser.ticketConfig ? JSON.parse(hostUser.ticketConfig)?.submissionDriveWebhookUrl || '' : '';
+    } catch {
+      return '';
+    }
+  });
+  const [showDriveScriptHelper, setShowDriveScriptHelper] = useState(false);
   const [togglingCerts, setTogglingCerts] = useState(false);
   const [savingEvent, setSavingEvent] = useState(false);
 
@@ -557,6 +572,8 @@ export default function EventSubplatformWorkspace({
             }
             if (tc.customNote !== undefined) setTicketCustomNote(tc.customNote || '');
             if (tc.eventType) setEventType(tc.eventType);
+            setSubmissionDriveFolderUrl(tc.submissionDriveFolderUrl || '');
+            setSubmissionDriveWebhookUrl(tc.submissionDriveWebhookUrl || '');
           }
           if (scopeOverride !== undefined && data.event.certTemplate) {
             const ct = data.event.certTemplate as CertificateTemplateConfig;
@@ -684,6 +701,8 @@ export default function EventSubplatformWorkspace({
           bannerUrl: eventBannerUrl,
           description: eventDescription,
           isLeaderboardPublished,
+          submissionDriveFolderUrl,
+          submissionDriveWebhookUrl,
         }),
       });
       const data = await res.json();
@@ -987,6 +1006,8 @@ export default function EventSubplatformWorkspace({
     eventType,
     socialLinkedinUrl: ticketSocialLinkedin.trim() || undefined,
     socialInstagramUrl: ticketSocialInstagram.trim() || undefined,
+    submissionDriveFolderUrl: submissionDriveFolderUrl.trim() || undefined,
+    submissionDriveWebhookUrl: submissionDriveWebhookUrl.trim() || undefined,
   };
 
   const toggleTicketField = (fieldKey: TicketFieldKey) => {
@@ -2989,7 +3010,7 @@ export default function EventSubplatformWorkspace({
   const pendingTicketsCount = ticketEligibleUsers.length - issuedTicketsCount;
   const pendingSubmissionsCount = allParticipants.filter(
     (p) =>
-      Boolean(p.submissionFileUrl || p.submissionGithubUrl || p.submittedAt) &&
+      Boolean(p.submissionFileUrl || p.hasSubmissionFile || p.submissionGithubUrl || p.submittedAt) &&
       (!p.submissionStatus || p.submissionStatus === 'PENDING_REVIEW')
   ).length;
   const pendingTrackCertRequestsCount = eventCertRequests.filter(
@@ -3049,7 +3070,7 @@ export default function EventSubplatformWorkspace({
 
     const matchRound =
       roundFilter === 'ALL' ||
-      (roundFilter === 'SUBMITTED' && (p.submissionFileUrl || p.submissionGithubUrl)) ||
+      (roundFilter === 'SUBMITTED' && (p.submissionFileUrl || p.hasSubmissionFile || p.submissionGithubUrl)) ||
       (roundFilter === 'FINALIST' && p.isFinalist) ||
       (roundFilter === 'APPROVED' && p.certificateStatus === 'APPROVED');
 
@@ -3939,8 +3960,19 @@ export default function EventSubplatformWorkspace({
           {/* Submissions List */}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             {filteredParticipants.map((p) => {
-              const hasFile = Boolean(p.submissionFileUrl);
+              const hasFile = Boolean(p.submissionFileUrl || p.hasSubmissionFile);
               const hasGithub = Boolean(p.submissionGithubUrl);
+              const isDriveSubmission = Boolean(
+                p.submissionFileUrl &&
+                  /drive\.google\.com|docs\.google\.com/i.test(p.submissionFileUrl)
+              );
+              const resolvedDownloadUrl =
+                p.submissionFileUrl ||
+                `/api/submission/download?userId=${encodeURIComponent(p.id)}${
+                  p.enrollmentId?.startsWith('enr_')
+                    ? `&enrollmentId=${encodeURIComponent(p.enrollmentId)}`
+                    : ''
+                }`;
 
               return (
                 <div
@@ -4007,13 +4039,21 @@ export default function EventSubplatformWorkspace({
                   <div className="flex flex-wrap items-center gap-2 pt-1">
                     {hasFile ? (
                       <a
-                        href={p.submissionFileUrl}
+                        href={resolvedDownloadUrl}
                         target="_blank"
                         rel="noreferrer"
                         className="px-3 py-1.5 rounded-lg bg-cyan-600 hover:bg-cyan-500 text-white text-xs font-bold flex items-center gap-1.5 shadow"
                       >
-                        <Download className="w-3.5 h-3.5" />
-                        <span>Download Presentation ({p.submissionFileType || 'PPT'})</span>
+                        {isDriveSubmission ? (
+                          <ExternalLink className="w-3.5 h-3.5" />
+                        ) : (
+                          <Download className="w-3.5 h-3.5" />
+                        )}
+                        <span>
+                          {isDriveSubmission
+                            ? `Open in Google Drive (${p.submissionFileType || 'PDF/PPT'})`
+                            : `Download Presentation (${p.submissionFileType || 'PPT'})`}
+                        </span>
                       </a>
                     ) : (
                       <span className="text-[11px] text-slate-500 italic">No presentation file uploaded yet</span>
@@ -8097,6 +8137,72 @@ export default function EventSubplatformWorkspace({
                 onChange={(e) => setEventDescription(e.target.value)}
                 className="w-full p-3 rounded-xl bg-slate-950 border border-slate-700 text-white text-xs outline-none focus:border-cyan-400"
               />
+            </div>
+
+            {/* Direct Host Google Drive Connections for PDF / PPT Submissions & Approvals */}
+            <div className="md:col-span-2 p-4 rounded-2xl bg-slate-950/90 border border-emerald-500/30 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <div className="text-xs font-bold text-emerald-300 uppercase tracking-wider font-mono">
+                    Google Drive Submissions (Zero DB Storage &amp; Direct Host Control)
+                  </div>
+                  <p className="text-[11px] text-slate-400 mt-0.5">
+                    Connect your own Event Google Drive folder or Apps Script webhook so PDF/PPT submissions stay directly in your Drive while approvals stay here.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowDriveScriptHelper((v) => !v)}
+                  className="px-2.5 py-1 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/40 text-emerald-300 text-[10px] font-bold"
+                >
+                  {showDriveScriptHelper ? 'Hide Apps Script Guide' : '2-Min Drive Webhook Guide'}
+                </button>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-300 mb-1">
+                    Host Google Drive Submission Folder URL (Optional)
+                  </label>
+                  <input
+                    type="url"
+                    value={submissionDriveFolderUrl}
+                    onChange={(e) => setSubmissionDriveFolderUrl(e.target.value)}
+                    placeholder="https://drive.google.com/drive/folders/..."
+                    className="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-white text-xs outline-none focus:border-emerald-400"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-300 mb-1">
+                    Host Google Apps Script Drive Upload Webhook (Optional)
+                  </label>
+                  <input
+                    type="url"
+                    value={submissionDriveWebhookUrl}
+                    onChange={(e) => setSubmissionDriveWebhookUrl(e.target.value)}
+                    placeholder="https://script.google.com/macros/s/.../exec"
+                    className="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-white text-xs outline-none focus:border-emerald-400"
+                  />
+                </div>
+              </div>
+
+              {showDriveScriptHelper && (
+                <div className="p-3 rounded-xl bg-slate-900 border border-slate-800 space-y-2 text-[11px] text-slate-300">
+                  <div className="font-semibold text-cyan-300">
+                    Open script.google.com in your Host Google account, create a Web App (`Execute as: Me`, `Who has access: Anyone`), and paste:
+                  </div>
+                  <pre className="p-2.5 rounded-lg bg-black/80 text-[10px] font-mono text-emerald-300 overflow-x-auto select-all">{`function doPost(e) {
+  var body = JSON.parse(e.postData.contents);
+  var folderId = 'YOUR_DRIVE_FOLDER_ID';
+  var folder = DriveApp.getFolderById(folderId);
+  var bytes = Utilities.base64Decode(body.fileBase64);
+  var blob = Utilities.newBlob(bytes, body.mimeType, (body.teamName || body.participantName) + '_' + body.originalFileName);
+  var file = folder.createFile(blob);
+  file.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
+  return ContentService.createTextOutput(JSON.stringify({ url: file.getUrl() })).setMimeType(ContentService.MimeType.JSON);
+}`}</pre>
+                </div>
+              )}
             </div>
           </div>
 

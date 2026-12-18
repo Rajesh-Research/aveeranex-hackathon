@@ -1,7 +1,7 @@
 import jwt from 'jsonwebtoken';
 import { NextRequest } from 'next/server';
 import { User, PublicParticipantInfo } from './types';
-import { getUserById } from './db';
+import { getUserById, getUserByIdLightweight } from './db';
 
 const JWT_SECRET = process.env.JWT_SECRET || 'aveeranex-hackathon-super-secret-key-2026-prod';
 
@@ -34,7 +34,10 @@ export function verifyToken(token: string): {
   }
 }
 
-export async function getAuthUserFromRequest(request: NextRequest): Promise<User | null> {
+export async function getAuthUserFromRequest(
+  request: NextRequest,
+  options?: { lite?: boolean }
+): Promise<User | null> {
   const tokenFromCookie = request.cookies.get('avx_token')?.value;
   const authHeader = request.headers.get('authorization');
   const tokenFromHeader = authHeader?.startsWith('Bearer ') ? authHeader.substring(7) : null;
@@ -45,7 +48,9 @@ export async function getAuthUserFromRequest(request: NextRequest): Promise<User
   const decoded = verifyToken(token);
   if (!decoded || !decoded.userId) return null;
 
-  const user = await getUserById(decoded.userId);
+  const user = options?.lite
+    ? await getUserByIdLightweight(decoded.userId)
+    : await getUserById(decoded.userId);
   return user || null;
 }
 

@@ -84,6 +84,7 @@ export default function DashboardPage() {
   const [selectedEvent, setSelectedEvent] = useState(ONGOING_EVENTS[0]);
   const [selectedRound, setSelectedRound] = useState('Round 1: Abstract & PPT');
   const [submissionFile, setSubmissionFile] = useState<File | null>(null);
+  const [driveUrl, setDriveUrl] = useState('');
   const [githubUrl, setGithubUrl] = useState('');
   const [submissionNotes, setSubmissionNotes] = useState('');
   const [uploading, setUploading] = useState(false);
@@ -602,11 +603,17 @@ export default function DashboardPage() {
   const handleProjectSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     const currentSubmissionEnr = enrollments.find((item) => item.id === activeEnrollmentId);
-    const existingSubmissionName = currentSubmissionEnr
-      ? currentSubmissionEnr.submissionFileName
-      : user?.submissionFileName;
-    if (!submissionFile && !existingSubmissionName) {
-      setUploadError('Please select a PDF or PPT presentation file (max 10 MB) to upload.');
+    const hasSavedSubmission = Boolean(
+      currentSubmissionEnr
+        ? currentSubmissionEnr.submissionFileName ||
+          currentSubmissionEnr.submissionFileUrl ||
+          currentSubmissionEnr.hasSubmissionFile
+        : user?.submissionFileName || user?.submissionFileUrl || user?.hasSubmissionFile
+    );
+    if (!submissionFile && !driveUrl.trim() && !hasSavedSubmission) {
+      setUploadError(
+        'Please select a PDF/PPT file (max 10 MB) OR paste your Google Drive presentation link.'
+      );
       return;
     }
 
@@ -618,6 +625,9 @@ export default function DashboardPage() {
       const formData = new FormData();
       if (submissionFile) {
         formData.append('file', submissionFile);
+      }
+      if (driveUrl.trim()) {
+        formData.append('driveUrl', driveUrl.trim());
       }
       if (activeEnrollmentId && activeEnrollmentId.startsWith('enr_')) {
         formData.append('enrollmentId', activeEnrollmentId);
@@ -1082,6 +1092,7 @@ export default function DashboardPage() {
         ticketAttendanceMode: activeEnrollment.ticketAttendanceMode,
         ticketRemarks: activeEnrollment.ticketRemarks,
         submissionFileUrl: activeEnrollment.submissionFileUrl,
+        hasSubmissionFile: activeEnrollment.hasSubmissionFile,
         submissionFileName: activeEnrollment.submissionFileName,
         submissionFileSize: activeEnrollment.submissionFileSize,
         submissionFileType: activeEnrollment.submissionFileType,
@@ -1167,7 +1178,9 @@ export default function DashboardPage() {
   const isTicketPending = effectiveRecord.ticketStatus === 'PENDING_APPROVAL';
   const isTicketRevoked = effectiveRecord.ticketStatus === 'REVOKED';
   const hasSubmission = Boolean(
-    effectiveRecord.submissionFileName ||
+    effectiveRecord.submissionFileUrl ||
+      effectiveRecord.hasSubmissionFile ||
+      effectiveRecord.submissionFileName ||
       effectiveRecord.submissionGithubUrl ||
       effectiveRecord.submittedAt
   );
@@ -3026,6 +3039,24 @@ export default function DashboardPage() {
                       ? new Date(effectiveRecord.submittedAt).toLocaleDateString()
                       : 'Active'}
                   </div>
+                  {(effectiveRecord.submissionFileUrl || effectiveRecord.hasSubmissionFile) && (
+                    <a
+                      href={
+                        effectiveRecord.submissionFileUrl ||
+                        `/api/submission/download?userId=${encodeURIComponent(effectiveRecord.id)}${
+                          effectiveRecord.enrollmentId?.startsWith('enr_')
+                            ? `&enrollmentId=${encodeURIComponent(effectiveRecord.enrollmentId)}`
+                            : ''
+                        }`
+                      }
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-flex items-center gap-1 mt-1 text-[10px] font-bold text-cyan-300 hover:underline"
+                    >
+                      <ExternalLink className="w-3 h-3" />
+                      <span>Open Submitted File</span>
+                    </a>
+                  )}
                 </div>
               ) : (
                 <span className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-slate-800 border border-slate-700 text-slate-300 font-bold text-xs">
@@ -3170,10 +3201,39 @@ export default function DashboardPage() {
               </div>
             </div>
 
+            {/* Google Drive Direct Folder + Shareable Drive PDF / PPT Link */}
+            <div className="p-4 rounded-2xl bg-slate-950/70 border border-emerald-500/30 space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <label className="block text-xs font-semibold text-emerald-300">
+                    Google Drive PDF / PPT Link <span className="text-slate-400">(Recommended for large decks — zero portal size limits)</span>
+                  </label>
+                </div>
+                {resolvedHostTicketConfig?.submissionDriveFolderUrl && (
+                  <a
+                    href={resolvedHostTicketConfig.submissionDriveFolderUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/40 text-emerald-300 text-[11px] font-bold"
+                  >
+                    <ExternalLink className="w-3 h-3" />
+                    <span>Open Event Host Google Drive Folder</span>
+                  </a>
+                )}
+              </div>
+              <input
+                type="url"
+                value={driveUrl}
+                onChange={(e) => setDriveUrl(e.target.value)}
+                placeholder="https://drive.google.com/file/d/.../view (ensure Anyone with link can view)"
+                className="w-full px-3.5 py-2 rounded-xl bg-slate-900 border border-slate-700 text-white text-xs outline-none focus:border-emerald-400"
+              />
+            </div>
+
             {/* File Upload Box */}
             <div>
               <label className="block text-xs font-semibold text-slate-300 mb-1.5">
-                Upload Presentation / Documentation <span className="text-rose-400">* (PDF or PPT/PPTX within 10 MB)</span>
+                Or Upload Presentation / Documentation <span className="text-slate-400">(PDF or PPT/PPTX within 10 MB)</span>
               </label>
               <div className="relative border-2 border-dashed border-slate-700 hover:border-aveeranex-cyan rounded-2xl p-6 text-center bg-slate-950/60 transition-colors">
                 <input

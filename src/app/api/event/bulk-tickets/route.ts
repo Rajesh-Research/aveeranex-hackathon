@@ -4,8 +4,8 @@ import { getAuthUserFromRequest } from '@/lib/auth';
 import {
   createEventEnrollment,
   createUser,
-  getAllEnrollments,
-  getAllUsers,
+  getAllEnrollmentsLightweight,
+  getAllUsersLightweight,
   getEnrollmentsByUserId,
   getEventSocialLinksMap,
   getHomeShowcaseConfig,
@@ -113,7 +113,7 @@ function buildPersistedIssuedTickets(
 
 export async function GET(request: NextRequest) {
   try {
-    const caller = await getAuthUserFromRequest(request);
+    const caller = await getAuthUserFromRequest(request, { lite: true });
     if (!caller) {
       return NextResponse.json({ error: 'Unauthorized.' }, { status: 401 });
     }
@@ -131,8 +131,8 @@ export async function GET(request: NextRequest) {
     }
 
     const [allUsers, allEnrollments, showcaseConfig, socialLinksByEvent] = await Promise.all([
-      getAllUsers(),
-      getAllEnrollments(),
+      getAllUsersLightweight(),
+      getAllEnrollmentsLightweight(),
       getHomeShowcaseConfig(),
       getEventSocialLinksMap(),
     ]);
@@ -200,7 +200,7 @@ export async function GET(request: NextRequest) {
 
 export async function POST(request: NextRequest) {
   try {
-    const caller = await getAuthUserFromRequest(request);
+    const caller = await getAuthUserFromRequest(request, { lite: true });
     if (!caller) {
       return NextResponse.json({ error: 'Unauthorized.' }, { status: 401 });
     }

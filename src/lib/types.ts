@@ -71,6 +71,8 @@ export interface TicketConfigData {
   attendanceMode?: TicketAttendanceMode;
   socialLinkedinUrl?: string;
   socialInstagramUrl?: string;
+  submissionDriveFolderUrl?: string;
+  submissionDriveWebhookUrl?: string;
 }
 
 export interface User {
@@ -128,6 +130,7 @@ export interface User {
 
   // Submission details (Phase 1 evaluation)
   submissionFileUrl?: string;
+  hasSubmissionFile?: boolean;
   submissionFileName?: string;
   submissionFileSize?: string;
   submissionFileType?: string;
@@ -204,6 +207,7 @@ export interface EventEnrollment {
 
   // Submission & Evaluation
   submissionFileUrl?: string;
+  hasSubmissionFile?: boolean;
   submissionFileName?: string;
   submissionFileSize?: string;
   submissionFileType?: string;
@@ -286,6 +290,7 @@ export interface PublicParticipantInfo {
   certSignatures?: string; // JSON array of { name, title, imageUrl, position }
 
   submissionFileUrl?: string;
+  hasSubmissionFile?: boolean;
   submissionFileName?: string;
   submissionFileSize?: string;
   submissionFileType?: string;

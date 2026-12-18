@@ -22,18 +22,54 @@ export const dynamic = 'force-dynamic';
 
 export async function GET(request: NextRequest) {
   try {
-    const user = await getAuthUserFromRequest(request);
+    const isLite = request.nextUrl.searchParams.get('lite') === '1';
+    const user = await getAuthUserFromRequest(request, { lite: true });
     if (!user) {
       return NextResponse.json({ user: null }, { status: 401 });
     }
 
-    const [userEnrollments, certificatesEnabledByEvent, eventSocialLinksByEvent, certificateRequests] = await Promise.all([
+    const [userEnrollments, certificatesEnabledByEvent] = await Promise.all([
       getEnrollmentsByUserId(user.id),
       getCertificatesEnabledMap(),
+    ]);
+    const enrollments = buildEffectiveEnrollmentsForUser(user, userEnrollments);
+
+    if (isLite) {
+      return NextResponse.json(
+        {
+          user: toPublicUser(user),
+          enrollments: enrollments.map((e) => ({
+            id: e.id,
+            userId: e.userId,
+            eventName: e.eventName,
+            eventType: e.eventType,
+          })),
+          certificatesEnabledByEvent,
+        },
+        {
+          headers: {
+            'Cache-Control': 'no-store, max-age=0',
+          },
+        }
+      );
+    }
+
+    const [eventSocialLinksByEvent, certificateRequests] = await Promise.all([
       getEventSocialLinksMap(),
       getCertificateRequestsByUserId(user.id),
     ]);
-    const enrollments = buildEffectiveEnrollmentsForUser(user, userEnrollments);
+
+    const relevantEvents = Array.from(
+      new Set(
+        [
+          user.assignedEvent || '',
+          user.presentedOn || '',
+          ...enrollments.map((e) => e.eventName || ''),
+        ]
+          .map((s) => s.trim())
+          .filter(Boolean)
+      )
+    );
 
     let hostTicketConfig: string | null = user.ticketConfig || null;
     const hostTicketConfigsByEvent: Record<string, string> = {};
@@ -43,7 +79,7 @@ export async function GET(request: NextRequest) {
     try {
       const [allUsers, hostCertRows] = await Promise.all([
         getHostTicketConfigs(),
-        getHostCertTemplates(),
+        getHostCertTemplates(relevantEvents.length > 0 ? relevantEvents : undefined),
       ]);
 
       // Prefer non-super-admin host/coordinator templates first when mapping events

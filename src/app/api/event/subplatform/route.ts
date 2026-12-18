@@ -2,10 +2,12 @@ import { NextRequest, NextResponse } from 'next/server';
 import bcrypt from 'bcryptjs';
 import { getAuthUserFromRequest, toPublicUser } from '@/lib/auth';
 import {
-  getAllUsers,
-  getAllEnrollments,
+  getAllEnrollmentsLightweight,
+  getAllUsersLightweight,
   getEnrollmentsByUserId,
   getEnrollmentById,
+  getEventHostUsersLightweight,
+  getHostCertTemplates,
   createUser,
   getUserByEmail,
   getUserById,
@@ -45,12 +47,13 @@ import {
   normalizeEventName,
 } from '@/lib/eventStatus';
 import { normalizeSocialLink, resolveEventSocialLinks } from '@/lib/ticketBulkUtils';
+import { offloadTicketConfigMediaToBlob } from '@/lib/blobStorage';
 
 export const dynamic = 'force-dynamic';
 
 export async function GET(request: NextRequest) {
   try {
-    const caller = await getAuthUserFromRequest(request);
+    const caller = await getAuthUserFromRequest(request, { lite: true });
     if (!caller) {
       return NextResponse.json({ error: 'Unauthorized.' }, { status: 401 });
     }
@@ -74,14 +77,15 @@ export async function GET(request: NextRequest) {
         : requestedEventParam
       : (caller.assignedEvent || caller.presentedOn || '').trim();
 
-    const [allUsers, allEnrollments, enabledMap, socialLinksMap, showcaseConfig, allCertRequests] =
+    const [allUsers, allEnrollments, enabledMap, socialLinksMap, showcaseConfig, allCertRequests, hostCertRows] =
       await Promise.all([
-        getAllUsers(),
-        getAllEnrollments(),
+        getAllUsersLightweight(),
+        getAllEnrollmentsLightweight(),
         getCertificatesEnabledMap(),
         getEventSocialLinksMap(),
         getHomeShowcaseConfig(),
         getAllCertificateRequests().catch(() => []),
+        getHostCertTemplates(eventScope ? [eventScope] : undefined),
       ]);
     const userById = new Map(allUsers.map((u) => [u.id, u]));
 
@@ -120,7 +124,9 @@ export async function GET(request: NextRequest) {
     const eventUsers = Array.from(eventUsersMap.values());
 
     const participants = eventUsers.filter((u) => (u.category || 'PARTICIPANT') === 'PARTICIPANT');
-    const submissions = participants.filter((p) => Boolean(p.submissionFileUrl || p.submissionGithubUrl || p.submittedAt));
+    const submissions = participants.filter((p) =>
+      Boolean(p.submissionFileUrl || p.hasSubmissionFile || p.submissionGithubUrl || p.submittedAt)
+    );
     
     // Leaderboard sorted by rank (if set) then by score descending
     const leaderboard = [...participants].sort((a, b) => {
@@ -150,7 +156,15 @@ export async function GET(request: NextRequest) {
       ? 'All Platform Events'
       : eventScope || hostMetaSource.assignedEvent || hostMetaSource.presentedOn || 'My Hosted Event';
 
-    const hostCertTemplate = buildHostCertTemplate(hostMetaSource) || null;
+    const sortedCertRows = [...hostCertRows].sort(
+      (a, b) => (a.role === 'super_admin' ? 1 : 0) - (b.role === 'super_admin' ? 1 : 0)
+    );
+    const matchedCertSource = isAllEventsScope
+      ? sortedCertRows.find((r) => isSuperAdminUser(r) || r.id === caller.id) || hostMetaSource
+      : sortedCertRows.find((r) => isSameEvent(r.assignedEvent || r.presentedOn, eventScope)) ||
+        hostMetaSource;
+
+    const hostCertTemplate = buildHostCertTemplate(matchedCertSource) || null;
     const filteredCertRequests = allCertRequests
       .filter((cr) => isAllEventsScope || (eventScope && isSameEvent(eventScope, cr.eventName)))
       .map((cr) => {
@@ -217,7 +231,7 @@ export async function GET(request: NextRequest) {
 
 export async function POST(request: NextRequest) {
   try {
-    const caller = await getAuthUserFromRequest(request);
+    const caller = await getAuthUserFromRequest(request, { lite: true });
     if (!caller) {
       return NextResponse.json({ error: 'Unauthorized.' }, { status: 401 });
     }
@@ -305,17 +319,66 @@ export async function POST(request: NextRequest) {
 
     // 1. UPDATE EVENT CONFIGURATION
     if (action === 'UPDATE_EVENT') {
-      const { name, eventType, rounds, dates, prizes, bannerUrl, description, isLeaderboardPublished } = body;
-      const updatedCaller = await updateUser(caller.id, {
+      const {
+        name,
+        eventType,
+        rounds,
+        dates,
+        prizes,
+        bannerUrl,
+        description,
+        isLeaderboardPublished,
+        submissionDriveFolderUrl,
+        submissionDriveWebhookUrl,
+      } = body;
+
+      let targetHostUser = caller;
+      if (callerIsSuperAdmin && eventScope) {
+        const hostRows = await getEventHostUsersLightweight();
+        const matchedId = hostRows.find(
+          (r) => !isSuperAdminUser(r) && isSameEvent(r.assignedEvent || r.presentedOn, eventScope)
+        )?.id;
+        if (matchedId) {
+          targetHostUser = (await getUserById(matchedId)) || caller;
+        }
+      }
+
+      let nextTicketCfgStr = targetHostUser.ticketConfig;
+      if (submissionDriveFolderUrl !== undefined || submissionDriveWebhookUrl !== undefined) {
+        let parsedCfg: Record<string, any> = {};
+        if (targetHostUser.ticketConfig) {
+          try {
+            const p = JSON.parse(targetHostUser.ticketConfig);
+            if (p && typeof p === 'object') parsedCfg = p;
+          } catch {}
+        }
+        nextTicketCfgStr = JSON.stringify({
+          ...parsedCfg,
+          submissionDriveFolderUrl:
+            submissionDriveFolderUrl !== undefined
+              ? String(submissionDriveFolderUrl).trim() || undefined
+              : parsedCfg.submissionDriveFolderUrl,
+          submissionDriveWebhookUrl:
+            submissionDriveWebhookUrl !== undefined
+              ? String(submissionDriveWebhookUrl).trim() || undefined
+              : parsedCfg.submissionDriveWebhookUrl,
+        });
+      }
+
+      const updatedCaller = await updateUser(targetHostUser.id, {
         assignedEvent: name?.trim() || hostEventName,
         presentedOn: name?.trim() || hostEventName,
-        eventType: eventType?.trim() || caller.eventType || 'Hackathon',
+        eventType: eventType?.trim() || targetHostUser.eventType || 'Hackathon',
         eventRounds: rounds?.trim(),
         eventDates: dates?.trim(),
         eventPrizes: prizes?.trim(),
         eventBannerUrl: bannerUrl?.trim(),
         eventDescription: description?.trim(),
-        isLeaderboardPublished: isLeaderboardPublished !== undefined ? Boolean(isLeaderboardPublished) : caller.isLeaderboardPublished,
+        isLeaderboardPublished:
+          isLeaderboardPublished !== undefined
+            ? Boolean(isLeaderboardPublished)
+            : targetHostUser.isLeaderboardPublished,
+        ticketConfig: nextTicketCfgStr,
       });
 
       return NextResponse.json({
@@ -596,8 +659,8 @@ export async function POST(request: NextRequest) {
     if (action === 'BULK_APPROVE') {
       const { userIds, awardLevel } = body;
       const [allUsers, allEnrollments] = await Promise.all([
-        getAllUsers(),
-        getAllEnrollments(),
+        getAllUsersLightweight(),
+        getAllEnrollmentsLightweight(),
       ]);
       const userById = new Map(allUsers.map((u) => [u.id, u]));
       const idFilter = Array.isArray(userIds) ? new Set<string>(userIds) : null;
@@ -902,6 +965,10 @@ export async function POST(request: NextRequest) {
     if (action === 'UPDATE_TICKET_CONFIG') {
       const { venue, eventDate, passType, gate, theme, eventType, ticketConfig, socialLinkedinUrl, socialInstagramUrl } = body;
       const { hostTicketConfigStr } = buildTicketConfigStrings(ticketConfig, eventType);
+      const offloadedHostTicket = await offloadTicketConfigMediaToBlob(
+        hostTicketConfigStr,
+        normalizeEventName(hostEventName) || 'master'
+      );
       const updatedCaller = await updateUser(caller.id, {
         ticketVenue: venue?.trim() || caller.ticketVenue || 'Main Auditorium / Online Event Space',
         ticketEventDate: eventDate?.trim() || caller.ticketEventDate || caller.eventDates,
@@ -910,7 +977,9 @@ export async function POST(request: NextRequest) {
         ticketTheme: (theme as TicketTheme) || caller.ticketTheme || 'riseup',
         eventType: eventType?.trim() || caller.eventType || 'Hackathon',
         ticketConfig:
-          hostTicketConfigStr !== undefined ? hostTicketConfigStr : caller.ticketConfig,
+          offloadedHostTicket.ticketConfig !== undefined
+            ? offloadedHostTicket.ticketConfig
+            : caller.ticketConfig,
       });
       await syncEventSocialLinksFromTicketPayload(
         ticketConfig,
@@ -1029,8 +1098,8 @@ export async function POST(request: NextRequest) {
       );
 
       const [allUsers, allEnrollments] = await Promise.all([
-        getAllUsers(),
-        getAllEnrollments(),
+        getAllUsersLightweight(),
+        getAllEnrollmentsLightweight(),
       ]);
       const userById = new Map(allUsers.map((u) => [u.id, u]));
       const idFilter = Array.isArray(userIds) ? new Set<string>(userIds) : null;

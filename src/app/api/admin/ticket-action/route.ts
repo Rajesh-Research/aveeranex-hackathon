@@ -1,9 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getAuthUserFromRequest, toPublicUser } from '@/lib/auth';
 import {
-  getAllUsers,
   getEnrollmentById,
   getEnrollmentsByUserId,
+  getEventHostUsersLightweight,
   getUserById,
   issueEnrollmentTicket,
   issueEventTicket,
@@ -21,7 +21,7 @@ export const dynamic = 'force-dynamic';
 
 export async function POST(request: NextRequest) {
   try {
-    const caller = await getAuthUserFromRequest(request);
+    const caller = await getAuthUserFromRequest(request, { lite: true });
     if (!caller) {
       return NextResponse.json({ error: 'Unauthorized.' }, { status: 401 });
     }
@@ -80,7 +80,7 @@ export async function POST(request: NextRequest) {
       : true;
 
     if (action === 'APPROVE_TICKET') {
-      const allUsers = await getAllUsers();
+      const hostUsers = await getEventHostUsersLightweight();
       const targetEventName = (
         targetEnr?.eventName ||
         target.assignedEvent ||
@@ -89,7 +89,7 @@ export async function POST(request: NextRequest) {
       ).trim();
 
       const matchingHost = targetEventName
-        ? allUsers.find(
+        ? hostUsers.find(
             (u) =>
               isEventHostOrCoordinator(u) &&
               isSameEvent(u.assignedEvent || u.presentedOn, targetEventName)
