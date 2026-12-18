@@ -9,7 +9,8 @@ import {
   getCertificatesEnabledMap,
 } from '@/lib/db';
 import { signToken, toPublicUser } from '@/lib/auth';
-import { inferEventType, isCertGenerationEnabledForEvent } from '@/lib/eventStatus';
+import { inferEventType, isCertGenerationEnabledForEvent, normalizeEventName } from '@/lib/eventStatus';
+import { offloadDataUrlToVercelBlob } from '@/lib/blobStorage';
 import {
   sendRegistrationEmailAlert,
   syncToGoogleSheets,
@@ -166,7 +167,14 @@ export async function POST(request: NextRequest) {
       eventRounds: eventRounds?.trim(),
       eventDates: eventDates?.trim(),
       eventPrizes: eventPrizes?.trim(),
-      eventBannerUrl: eventBannerUrl?.trim(),
+      eventBannerUrl:
+        eventBannerUrl?.trim()?.startsWith('data:')
+          ? await offloadDataUrlToVercelBlob(
+              eventBannerUrl.trim(),
+              `banners-${normalizeEventName(resolvedEventName || 'event')}`,
+              'banner'
+            )
+          : eventBannerUrl?.trim(),
       eventDescription: eventDescription?.trim(),
       eventApproved: false,
       canApproveCertificates: false, // Must be granted by Super Admin!

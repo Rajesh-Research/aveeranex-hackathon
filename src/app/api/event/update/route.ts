@@ -1,7 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getAuthUserFromRequest, toPublicUser } from '@/lib/auth';
 import { updateUser } from '@/lib/db';
-import { isSuperAdminUser } from '@/lib/eventStatus';
+import { isSuperAdminUser, normalizeEventName } from '@/lib/eventStatus';
+import { isVercelBlobConfigured, uploadBufferToVercelBlob } from '@/lib/blobStorage';
 import fs from 'fs';
 import path from 'path';
 
@@ -46,21 +47,32 @@ export async function POST(request: NextRequest) {
 
       const bytes = await bannerFile.arrayBuffer();
       const buffer = Buffer.from(bytes);
+      const mimeType =
+        ext === '.png' ? 'image/png' : ext === '.webp' ? 'image/webp' : 'image/jpeg';
       const fileName = `banner_${caller.id.slice(0, 8)}_${Date.now()}${ext}`;
-      try {
-        if (process.env.VERCEL) {
-          throw new Error('Serverless read-only FS');
+      const blobUrl = isVercelBlobConfigured()
+        ? await uploadBufferToVercelBlob(
+            buffer,
+            `aveeranex/banners-${normalizeEventName(assignedEvent || 'event')}/${fileName}`,
+            mimeType
+          )
+        : null;
+      if (blobUrl) {
+        eventBannerUrl = blobUrl;
+      } else {
+        try {
+          if (process.env.VERCEL) {
+            throw new Error('Serverless read-only FS');
+          }
+          const bannersDir = path.join(process.cwd(), 'public', 'uploads', 'banners');
+          if (!fs.existsSync(bannersDir)) {
+            fs.mkdirSync(bannersDir, { recursive: true });
+          }
+          fs.writeFileSync(path.join(bannersDir, fileName), buffer);
+          eventBannerUrl = `/uploads/banners/${fileName}`;
+        } catch {
+          eventBannerUrl = `data:${mimeType};base64,${buffer.toString('base64')}`;
         }
-        const bannersDir = path.join(process.cwd(), 'public', 'uploads', 'banners');
-        if (!fs.existsSync(bannersDir)) {
-          fs.mkdirSync(bannersDir, { recursive: true });
-        }
-        fs.writeFileSync(path.join(bannersDir, fileName), buffer);
-        eventBannerUrl = `/uploads/banners/${fileName}`;
-      } catch {
-        const mimeType =
-          ext === '.png' ? 'image/png' : ext === '.webp' ? 'image/webp' : 'image/jpeg';
-        eventBannerUrl = `data:${mimeType};base64,${buffer.toString('base64')}`;
       }
     }
 

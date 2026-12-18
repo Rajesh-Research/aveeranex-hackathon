@@ -47,7 +47,7 @@ import {
   normalizeEventName,
 } from '@/lib/eventStatus';
 import { normalizeSocialLink, resolveEventSocialLinks } from '@/lib/ticketBulkUtils';
-import { offloadTicketConfigMediaToBlob } from '@/lib/blobStorage';
+import { offloadDataUrlToVercelBlob, offloadTicketConfigMediaToBlob } from '@/lib/blobStorage';
 
 export const dynamic = 'force-dynamic';
 
@@ -365,6 +365,20 @@ export async function POST(request: NextRequest) {
         });
       }
 
+      const trimmedBanner = typeof bannerUrl === 'string' ? bannerUrl.trim() : '';
+      let resolvedBannerUrl =
+        trimmedBanner && !trimmedBanner.startsWith('/api/event/banner?')
+          ? trimmedBanner
+          : targetHostUser.eventBannerUrl;
+      if (resolvedBannerUrl && resolvedBannerUrl.startsWith('data:')) {
+        resolvedBannerUrl =
+          (await offloadDataUrlToVercelBlob(
+            resolvedBannerUrl,
+            `banners-${normalizeEventName(name || hostEventName)}`,
+            'banner'
+          )) || resolvedBannerUrl;
+      }
+
       const updatedCaller = await updateUser(targetHostUser.id, {
         assignedEvent: name?.trim() || hostEventName,
         presentedOn: name?.trim() || hostEventName,
@@ -372,7 +386,7 @@ export async function POST(request: NextRequest) {
         eventRounds: rounds?.trim(),
         eventDates: dates?.trim(),
         eventPrizes: prizes?.trim(),
-        eventBannerUrl: bannerUrl?.trim(),
+        eventBannerUrl: resolvedBannerUrl,
         eventDescription: description?.trim(),
         isLeaderboardPublished:
           isLeaderboardPublished !== undefined

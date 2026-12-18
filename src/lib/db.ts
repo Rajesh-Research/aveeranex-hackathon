@@ -1019,7 +1019,13 @@ const LIGHTWEIGHT_USER_COLUMNS = `
   topic_title, topic_domain, presented_on, ''::text AS password_hash, role, category, award_level,
   award_orientation, runner_theme, organization, designation, specialization,
   technical_responsibility, committee_role, linkedin_url, can_approve_certificates,
-  assigned_event, event_rounds, event_dates, event_prizes, event_banner_url, event_description, event_approved,
+  assigned_event, event_rounds, event_dates, event_prizes,
+  CASE
+    WHEN event_banner_url IS NOT NULL AND event_banner_url LIKE 'data:%'
+    THEN '/api/event/banner?id=' || id
+    ELSE event_banner_url
+  END AS event_banner_url,
+  event_description, event_approved,
   cert_orientation, cert_bg_style, cert_font_style, cert_accent_color, cert_custom_title,
   cert_host_signatory, NULL::text AS cert_custom_logo_url, cert_logo_position,
   cert_custom_ribbon_text, cert_custom_body_text, NULL::text AS cert_signatures,
@@ -1078,6 +1084,10 @@ export async function getAllUsersLightweight(): Promise<User[]> {
   }
   return memoryUsers.map((u) => ({
     ...u,
+    eventBannerUrl:
+      u.eventBannerUrl && u.eventBannerUrl.startsWith('data:')
+        ? `/api/event/banner?id=${encodeURIComponent(u.id)}`
+        : u.eventBannerUrl,
     hasSubmissionFile: Boolean(u.hasSubmissionFile || u.submissionFileUrl),
     submissionFileUrl:
       u.submissionFileUrl && !u.submissionFileUrl.startsWith('data:')
@@ -1448,6 +1458,10 @@ export async function getUserByIdLightweight(id: string): Promise<User | undefin
   if (!u) return undefined;
   return {
     ...u,
+    eventBannerUrl:
+      u.eventBannerUrl && u.eventBannerUrl.startsWith('data:')
+        ? `/api/event/banner?id=${encodeURIComponent(u.id)}`
+        : u.eventBannerUrl,
     hasSubmissionFile: Boolean(u.hasSubmissionFile || u.submissionFileUrl),
     submissionFileUrl:
       u.submissionFileUrl && !u.submissionFileUrl.startsWith('data:')
@@ -1569,6 +1583,25 @@ export async function getSubmissionDownloadRecord(
     submissionFileName: usr.submissionFileName,
     submissionFileType: usr.submissionFileType,
   };
+}
+
+export async function getEventBannerByUserId(userId: string): Promise<string | null> {
+  if (!userId) return null;
+  await initDatabase();
+  const p = getPool();
+  if (p) {
+    try {
+      const res = await p.query('SELECT event_banner_url FROM users WHERE id = $1 LIMIT 1', [
+        userId,
+      ]);
+      return res.rows[0]?.event_banner_url || null;
+    } catch (err) {
+      console.error('Postgres getEventBannerByUserId error:', err);
+      return null;
+    }
+  }
+  const usr = memoryUsers.find((u) => u.id === userId);
+  return usr?.eventBannerUrl || null;
 }
 
 export async function getUserByCertificateId(certId: string): Promise<User | undefined> {
